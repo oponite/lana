@@ -1786,7 +1786,7 @@ fn resolve_structure_expression(node, environment) {
             array_push(resolved_values, item);
             effect_value = effects_combine(effect_value, item[2]); index = index + 1;
         }
-        // LIP-008 test seam: { prediction: t, uncertainty: u } is Uncertain<Tensor>.
+        // docs/spec/SPEC.md uncertainty-tensor contract test seam: { prediction: t, uncertainty: u } is Uncertain<Tensor>.
         if (array_length(node[1]) == 2) {
             let key0 = node[1][0][0]; let key1 = node[1][1][0];
             let pred_index = -1; let unc_index = -1;
@@ -1847,7 +1847,7 @@ fn resolve_information_operation(node, environment) {
         }
         if (node[1] == "derivation") { return typed(node, type_ordinary("map"), effect_value); }
         if (node[1] == "explain") {
-            // `explain(ds)` on a Dataset is the LIP-015 optimizer inspector, not
+            // `explain(ds)` on a Dataset is the docs/spec/SPEC.md plan inspector, not
             // the provenance explain. Rewrite to a dataset host call in place.
             if (array_length(resolved) > 0) {
                 if (is_dataset_type(resolved[0][1])) {
@@ -1858,11 +1858,11 @@ fn resolve_information_operation(node, environment) {
             return typed(node, type_ordinary("string"), effect_value);
         }
         if (node[1] == "append") {
-            // LIP-007: append of STATE tensors is a differentiable tensor op
-            // (HOST_CALL append). LIP-005: append of state values is a
+            // docs/spec/SPEC.md STATE-tensor contract: append of STATE tensors is a differentiable tensor op
+            // (HOST_CALL append). docs/spec/SPEC.md state linear-algebra contract: append of state values is a
             // state_dist relationship (APPEND opcode). Distinguish by argument
             // type: state values (state/nqubit_state/information) select the
-            // LIP-005 relationship; everything else (tensors, and function
+            // docs/spec/SPEC.md state linear-algebra contract relationship; everything else (tensors, and function
             // parameters typed unknown) selects the differentiable tensor op,
             // so rewrite the information node to a call node in place.
             if (array_length(resolved) == 2) {

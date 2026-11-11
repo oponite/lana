@@ -95,7 +95,7 @@ dependencies. See the [dataset contract](docs/spec/SPEC.md#dataset-history-calls
 
 ## Live programs
 
-Run `lana live examples/live.lana` to start a foreground session. The command
+Run `lana live path/to/program.lana` to start a foreground session. The command
 prints an opaque process-local handle. A live source calls
 `live_register("source", information(possibility([1, 2, 3])))` to retain a
 root, and can register pure derived values as well. Session commands are:
@@ -120,7 +120,10 @@ The Lana language, compiler, bytecode, and VM are under active development.
 Changes preserve the documented authority order, compatibility expectations,
 correctness, security, and data integrity.
 
-Language, bytecode, VM, and mathematical-contract changes require an accepted [LIP](docs/lip/README.md) before implementation; other work follows [GOVERNANCE.md](GOVERNANCE.md).
+Language, bytecode, VM, and mathematical-contract changes update the highest
+applicable authority before implementation. [GOVERNANCE.md](GOVERNANCE.md)
+defines the process, and [DECISIONS.md](DECISIONS.md) records implemented design
+decisions without overriding the specs.
 
 Use `lana new`, `build`, `run`, and `test` for ordinary projects.
 [Contributing](CONTRIBUTING.md) describes builds and developer checks.

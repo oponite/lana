@@ -5,9 +5,58 @@ This document defines how the Rust VM owns data, runs work, and handles failure.
 
 ## Rules shared by runtime operations
 
+The canonical implementation is the Rust CLI, bytecode loader, VM, and runtime.
+The supported process integration boundary is the JSON bridge; each ordinary
+request starts a fresh VM, while a worker may reuse the process without reusing
+VM state or retrying an ambiguous call. Lana distributes no public C runtime or
+C ABI. Capability-gated bounded native-library calls are a program feature, not
+a Lana embedding ABI.
+
+Tensor base storage is immutable and allocator-accounted. Views retain their
+base and carry shape, stride, and offset metadata. Native matrix operations
+pack non-contiguous cores into accounted scratch. CPU binary64 uses the native
+backend selected for the platform; narrower real operations use the accumulation
+rules in `SPEC.md`. Metal is an explicit approximate backend and records device
+and precision in provenance. It never weakens validation, cancellation checks,
+or the global memory and instruction budgets.
+
+Reverse-mode differentiation reuses the derivation DAG and shared immutable
+operation metadata. Training history, optimizer state, inference state,
+dataset identity, seed, and revision are retained as first-class immutable
+runtime values so replay and resume do not depend on unrecorded host state.
+
+The regular-expression runtime is a bounded Thompson NFA. The async runtime is
+a single-threaded FIFO ready queue over suspended frames. Both charge work to
+the active instruction and memory budgets. FFI and networking check capability,
+shape, size, and protocol constraints before crossing the host boundary.
+
+An ADT value owns a numeric variant tag and an immutable ordered field vector.
+The reserved unknown tag is `u32::MAX`. Construction copies the requested field
+registers only after the verifier has checked their range. Case dispatch compares
+the tag; field access rejects a non-ADT or an out-of-range index.
+
+A lazy value owns one verified function index and one materialization bound.
+`FORCE` accepts a finite nonnegative integer index below that bound, creates an
+ordinary one-argument call frame, and publishes its result only when the call
+returns. `force_all` is compiler-generated iteration over `FORCE`; it does not
+create a second runtime representation.
+
+Evidence status is derived from a `Derivation` rather than stored separately.
+An unresolved outcome is `unknown`; a successful observation is `observed`; an
+assumption or approximate derivation is `modeled`; a sample is `sampled`; every
+other successful exact derivation is `exact`. Combining derivations preserves
+the least-certain input status. The stable rendered names are lowercase.
+
+`BOOTSTRAP` reads its data array and count registers, calls the verified
+one-argument statistic function once for the point estimate and once per seeded
+resample, sorts the numeric results, and publishes a seven-field map only after
+all calls succeed. The omitted source count is compiled as `2000`. A non-array,
+empty array, non-positive or non-integral count, wrong-arity statistic, or
+non-number statistic result fails without publishing a map.
+
 Each VM owns its registers, heap, instruction budget, memory budget, random stream, and error state. Bytecode and constants are immutable and may be shared between tasks. VM-owned pointers never cross task heaps: transfer copies reachable data and preserves aliases and cycles with a memo table.
 
-Validate a complete result before publishing it. An invalid input, unsupported operation, cancellation, exhausted budget, allocation failure, or failed callback exposes no partial value, register update, store revision, or effect receipt. Operations charge their work and temporary memory to the active task. The compiler is limited to 512 MiB and 50,000,000 instructions (LIP-034); programs default to 256 MiB.
+Validate a complete result before publishing it. An invalid input, unsupported operation, cancellation, exhausted budget, allocation failure, or failed callback exposes no partial value, register update, store revision, or effect receipt. Operations charge their work and temporary memory to the active task. The compiler is limited to 512 MiB and 50,000,000 instructions (D035); programs default to 256 MiB.
 
 An I/O error before atomic replacement leaves the old file or store state intact. If directory sync fails after replacement, report `LANA_ERR_IO` with `durability: "uncertain"` and the path. Reopen and inspect the result before retrying. A complete journal commit record is also a publication boundary. A failed sync or later manifest write reports the same uncertain outcome. Before that boundary, failed writes truncate and sync back to the previous journal offset; a failed rollback is uncertain. An uncertain store handle releases its lock and rejects further operations until a fresh open.
 

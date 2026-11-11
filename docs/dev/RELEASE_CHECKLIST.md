@@ -28,8 +28,7 @@ content. A failed or skipped required gate remains open.
 - [ ] Review the authority files when language, bytecode, or VM behavior changes.
 - [ ] Record the candidate SHA and confirm the release tree has no uncommitted changes.
 - [ ] Confirm the required branch checks pass for the candidate SHA.
-- [ ] Protect the exact release tag before pushing it. Follow
-  [BRANCH_PROTECTION.md](../../.github/BRANCH_PROTECTION.md).
+- [ ] Protect the exact release tag before pushing it.
 
 Evidence (commit, checks, and tag protection): ________
 

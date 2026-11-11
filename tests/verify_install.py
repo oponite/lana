@@ -2,7 +2,6 @@
 import argparse
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -23,7 +22,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lana-clean-install-") as directory:
         directory = Path(directory)
         source = directory / "belief.lana"
-        shutil.copyfile(ROOT / "examples/basic-programs/belief.lana", source)
+        source.write_text('print("INSTALL_RUN_PASS");\n', encoding="utf-8")
         for binary in ("lana",):
             if args.architecture:
                 subprocess.run(["lipo", str(prefix / "bin" / binary), "-verify_arch", *args.architecture],
@@ -37,7 +36,7 @@ def main():
                 result = subprocess.run([*command, "run", str(source)], cwd=directory, env=env,
                                         capture_output=True, text=True, timeout=30)
                 assert result.returncode == 0 and result.stderr == "", result
-                assert result.stdout == "0.05\n", result.stdout
+                assert result.stdout == "INSTALL_RUN_PASS\n", result.stdout
         core_source = directory / "core-v5.lana"
         core_bytecode = directory / "core-v5.labc"
         core_source.write_text(

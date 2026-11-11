@@ -364,7 +364,7 @@ pub struct Adt {
     pub fields: Vec<Value>,
 }
 
-/// A suspended generator frame (LIP-022 §2), mirroring `struct LanaGenerator`
+/// A suspended generator frame (docs/spec/SPEC.md collections contract §2), mirroring `struct LanaGenerator`
 /// in `6aacbde2f67f:vm/include/value.h`. `registers` is the snapshot of the generator's
 /// frame registers; register 0 is reserved for the generator value itself and
 /// is never part of the saved state.
@@ -376,7 +376,7 @@ pub struct Generator {
     pub exhausted: bool,
 }
 
-/// A suspended async frame (LIP-024 §5), mirroring `struct LanaFuture` in
+/// A suspended async frame (docs/spec/SPEC.md async contract §5), mirroring `struct LanaFuture` in
 /// `6aacbde2f67f:vm/include/value.h`. `registers` is the snapshot of the async frame's
 /// registers; register 0 is reserved for the future value itself and is never
 /// part of the saved state. `ready` is false while the future is suspended on
@@ -394,7 +394,7 @@ pub struct Future {
     pub queued: bool,
 }
 
-/// An immutable set of ordinary values (LIP-022 §1), mirroring `struct LanaSet`
+/// An immutable set of ordinary values (docs/spec/SPEC.md collections contract §1), mirroring `struct LanaSet`
 /// in `6aacbde2f67f:vm/include/value.h`. Membership is linear over `items` (no hash
 /// function), matching the C11 VM. `STATE`, `STATE_DIST`, and `Information` are
 /// not set members.
@@ -417,7 +417,7 @@ impl Set {
     }
 }
 
-/// A compiled regular expression (LIP-021 §2), mirroring `struct LanaRegex` in
+/// A compiled regular expression (docs/spec/SPEC.md text contract §2), mirroring `struct LanaRegex` in
 /// `6aacbde2f67f:vm/include/value.h`: a Thompson NFA program plus its character classes.
 /// No `Value` references inside, so it is shared immutably through `Arc`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -452,7 +452,7 @@ pub struct Regex {
     pub classes: Vec<RegexClass>,
 }
 
-/// LIP-006 optimizer descriptor, mirroring `struct LanaOptimizer` in
+/// docs/spec/SPEC.md training contract optimizer descriptor, mirroring `struct LanaOptimizer` in
 /// `6aacbde2f67f:vm/include/value.h`. `name` is "sgd" or "adam". For SGD, `learning_rate`
 /// and `momentum` are used and the Adam fields are zero; for Adam,
 /// `learning_rate`, `beta1`, `beta2`, and `epsilon` are used and `momentum` is
@@ -467,11 +467,11 @@ pub struct Optimizer {
     pub epsilon: f64,
 }
 
-/// LIP-006 training result, mirroring `struct LanaTrainingResult` in
+/// docs/spec/SPEC.md training contract training result, mirroring `struct LanaTrainingResult` in
 /// `6aacbde2f67f:vm/include/value.h`: the trained parameters plus the per-step history.
-/// LIP-010 adds the model/loss function indices and the optimizer descriptor so
+/// docs/spec/SPEC.md incremental-training contract adds the model/loss function indices and the optimizer descriptor so
 /// an incremental `update` (or a reactive recomputation) can resume the
-/// optimizer from the last step map. LIP-014 adds the resolved dataset and the
+/// optimizer from the last step map. docs/spec/SPEC.md replay contract adds the resolved dataset and the
 /// effective batch size so `resume` can continue the run from any step.
 #[derive(Debug, Clone)]
 pub struct TrainingResult {
@@ -484,7 +484,7 @@ pub struct TrainingResult {
     pub batch_size: usize,
 }
 
-/// LIP-009 inference algorithm descriptor, mirroring
+/// docs/spec/SPEC.md inference contract inference algorithm descriptor, mirroring
 /// `struct LanaInferenceAlgorithm` in `6aacbde2f67f:vm/include/value.h`. `name` is "mcmc",
 /// "vi", or "smc". For MCMC, `samples` and `burn_in` are used; for VI, `family`
 /// ("gaussian"/"mean_field") and `iterations` are used; for SMC, `samples` is
@@ -498,7 +498,7 @@ pub struct InferenceAlgorithm {
     pub iterations: f64,
 }
 
-/// LIP-009 posterior, mirroring `struct LanaPosterior` in `6aacbde2f67f:vm/include/value.h`:
+/// docs/spec/SPEC.md inference contract posterior, mirroring `struct LanaPosterior` in `6aacbde2f67f:vm/include/value.h`:
 /// a distribution over parameters produced by `infer`. `mean` is the point
 /// estimate, `variance` the per-element uncertainty, `samples` the sample
 /// matrix (None for VI), `steps` the per-step provenance, and `seed` the RNG
@@ -512,7 +512,7 @@ pub struct Posterior {
     pub seed: u64,
 }
 
-/// LIP-015 lazy relational-algebra plan node, mirroring `struct LanaDataset` in
+/// docs/spec/SPEC.md lazy relational-algebra plan node, mirroring `struct LanaDataset` in
 /// `6aacbde2f67f:vm/include/value.h`. `op` selects the operator; `source` is the upstream
 /// plan (a `Lazy` value for `Source`, otherwise another `Dataset`). `function`
 /// is the predicate/transform function index for `Filter`/`Map`. `columns` is
@@ -556,7 +556,7 @@ pub enum DatasetOp {
 /// strides may be non-contiguous; every element access goes through `offset`
 /// and `strides`. Tensors are immutable once constructed, so `Arc` sharing
 /// (matching the C11 VM's GC-rooted base chain) is sound.
-/// LIP-027: tensor numeric dtype. `is_complex` is derived from this: a
+/// docs/spec/SPEC.md dtype contract: tensor numeric dtype. `is_complex` is derived from this: a
 /// `Complex` tensor has `is_complex == true`, every other dtype has it false.
 /// The default is `F64`, so existing programs are unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -606,16 +606,16 @@ pub struct Tensor {
     pub(crate) shape: Vec<usize>,
     pub(crate) strides: Vec<usize>,
     pub(crate) is_complex: bool,
-    /// LIP-027: numeric dtype (F64 default).
+    /// docs/spec/SPEC.md dtype contract: numeric dtype (F64 default).
     pub(crate) dtype: TensorDtype,
     pub(crate) device: TensorDevice,
     pub(crate) metal_buffer: Option<Arc<crate::metal::ResidentBuffer>>,
-    /// LIP-027: compact byte buffer, `prod(shape) * element_width` bytes.
+    /// docs/spec/SPEC.md dtype contract: compact byte buffer, `prod(shape) * element_width` bytes.
     /// Element access goes through the `tensor_get_*`/`tensor_set_*` helpers
     /// in `tensor.rs`, which convert between the storage dtype and f64.
     pub(crate) data: Arc<crate::heap::Buffer<u8>>,
     pub(crate) offset: usize,
-    /// LIP-007: a STATE tensor (each element is a density matrix).
+    /// docs/spec/SPEC.md STATE-tensor contract: a STATE tensor (each element is a density matrix).
     pub(crate) is_state: bool,
     pub(crate) _owner: crate::heap::Reservation,
     pub(crate) metal_charge: Option<Arc<crate::heap::Reservation>>,
@@ -749,7 +749,7 @@ pub struct Reactive {
     pub constants: [Option<Value>; 2],
     pub current: Option<Value>,
     pub history: Vec<ReactiveVersion>,
-    /// LIP-010: a training data root accepts a single [x, target] observation
+    /// docs/spec/SPEC.md incremental-training contract: a training data root accepts a single [x, target] observation
     /// on `observe` (its support is structural, not a membership test).
     pub is_training_data: bool,
 }

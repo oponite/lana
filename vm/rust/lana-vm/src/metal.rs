@@ -1,4 +1,4 @@
-//! Explicit GPU matmul (LIP-004 section 5): one float32 sgemm on the system
+//! Explicit GPU matmul (docs/spec/SPEC.md tensor contract section 5): one float32 sgemm on the system
 //! Metal device. The shader is embedded from `vm/metal/matmul.metal`.
 
 #[cfg(target_os = "macos")]

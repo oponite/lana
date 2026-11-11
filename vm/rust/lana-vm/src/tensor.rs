@@ -1,4 +1,4 @@
-//! LIP-004 tensor helpers, mirroring `6aacbde2f67f:vm/c/vm.c` lines 3163-3496.
+//! docs/spec/SPEC.md tensor contract tensor helpers, mirroring `6aacbde2f67f:vm/c/vm.c` lines 3163-3496.
 //!
 //! Payloads, view metadata, and scratch buffers reserve capacity on the caller's
 //! heap before allocation. Each owner releases its reservation on drop; views
@@ -21,7 +21,7 @@ pub fn tensor_dimension(n: f64) -> Result<usize, LanaError> {
     }
     Ok(n as usize)
 }
-/// LIP-027: convert a double to a binary16 (f16) bit pattern,
+/// docs/spec/SPEC.md dtype contract: convert a double to a binary16 (f16) bit pattern,
 /// round-to-nearest-even. Mirrors `f64_to_f16_bits` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn f64_to_f16_bits(x: f64) -> u16 {
     if x.is_nan() {
@@ -77,7 +77,7 @@ pub fn f64_to_f16_bits(x: f64) -> u16 {
     ((sign << 15) | sub_mant as u32) as u16
 }
 
-/// LIP-027: convert a binary16 (f16) bit pattern to a double. Mirrors
+/// docs/spec/SPEC.md dtype contract: convert a binary16 (f16) bit pattern to a double. Mirrors
 /// `f16_to_double` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn f16_bits_to_f64(h: u16) -> f64 {
     let sign = (h >> 15) & 1;
@@ -101,13 +101,13 @@ pub fn f16_bits_to_f64(h: u16) -> f64 {
     }
 }
 
-/// LIP-027: round a double to binary16 (f16) precision, round-to-nearest-even,
+/// docs/spec/SPEC.md dtype contract: round a double to binary16 (f16) precision, round-to-nearest-even,
 /// stored back as a double. Mirrors `round_f16` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn round_f16(x: f64) -> f64 {
     f16_bits_to_f64(f64_to_f16_bits(x))
 }
 
-/// LIP-027: convert a double to a bfloat16 (bf16) bit pattern,
+/// docs/spec/SPEC.md dtype contract: convert a double to a bfloat16 (bf16) bit pattern,
 /// round-to-nearest-even. Mirrors `f64_to_bf16_bits` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn f64_to_bf16_bits(x: f64) -> u16 {
     if x.is_nan() {
@@ -138,7 +138,7 @@ pub fn f64_to_bf16_bits(x: f64) -> u16 {
     (f.to_bits() >> 16) as u16
 }
 
-/// LIP-027: convert a bfloat16 (bf16) bit pattern to a double. bf16 is the top
+/// docs/spec/SPEC.md dtype contract: convert a bfloat16 (bf16) bit pattern to a double. bf16 is the top
 /// 16 bits of an f32, so widen the f32 to f64. Mirrors `bf16_to_double` in
 /// `6aacbde2f67f:vm/c/vm.c`.
 pub fn bf16_bits_to_f64(h: u16) -> f64 {
@@ -146,13 +146,13 @@ pub fn bf16_bits_to_f64(h: u16) -> f64 {
     f32::from_bits(f32_bits) as f64
 }
 
-/// LIP-027: round a double to bfloat16 (bf16) precision, round-to-nearest-even,
+/// docs/spec/SPEC.md dtype contract: round a double to bfloat16 (bf16) precision, round-to-nearest-even,
 /// stored back as a double. Mirrors `round_bf16` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn round_bf16(x: f64) -> f64 {
     bf16_bits_to_f64(f64_to_bf16_bits(x))
 }
 
-/// LIP-027: element width in bytes for a tensor's dtype.
+/// docs/spec/SPEC.md dtype contract: element width in bytes for a tensor's dtype.
 pub fn tensor_elem_bytes(t: &Tensor) -> usize {
     match t.dtype {
         TensorDtype::F32 => 4,
@@ -162,7 +162,7 @@ pub fn tensor_elem_bytes(t: &Tensor) -> usize {
     }
 }
 
-/// LIP-027: read the real part of element `i` (absolute element index, already
+/// docs/spec/SPEC.md dtype contract: read the real part of element `i` (absolute element index, already
 /// including `offset`), converting from the storage dtype to f64. Mirrors
 /// `tensor_get_real` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn tensor_get_real(t: &Tensor, i: usize) -> f64 {
@@ -195,7 +195,7 @@ pub fn tensor_get_real(t: &Tensor, i: usize) -> f64 {
     }
 }
 
-/// LIP-027: read the imaginary part of element `i` (0.0 for a real dtype).
+/// docs/spec/SPEC.md dtype contract: read the imaginary part of element `i` (0.0 for a real dtype).
 /// Mirrors `tensor_get_imag` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn tensor_get_imag(t: &Tensor, i: usize) -> f64 {
     if t.dtype != TensorDtype::Complex {
@@ -206,7 +206,7 @@ pub fn tensor_get_imag(t: &Tensor, i: usize) -> f64 {
     f64::from_ne_bytes(b)
 }
 
-/// LIP-027: write the real part of element `i`, converting from f64 to the
+/// docs/spec/SPEC.md dtype contract: write the real part of element `i`, converting from f64 to the
 /// storage dtype (round-to-nearest-even for f16/bf16). Mirrors
 /// `tensor_set_real` in `6aacbde2f67f:vm/c/vm.c`. Panics if the buffer is shared (a view);
 /// callers write only to freshly-created tensors, matching the existing
@@ -235,7 +235,7 @@ pub fn tensor_set_real(t: &mut Tensor, i: usize, v: f64) {
     }
 }
 
-/// LIP-027: write the imaginary part of element `i` (no-op for a real dtype).
+/// docs/spec/SPEC.md dtype contract: write the imaginary part of element `i` (no-op for a real dtype).
 /// Mirrors `tensor_set_imag` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn tensor_set_imag(t: &mut Tensor, i: usize, v: f64) {
     if t.dtype != TensorDtype::Complex {
@@ -397,7 +397,7 @@ fn promote_metal(alloc: &crate::heap::Heap, tensor: &mut Tensor) -> Result<(), L
     Ok(())
 }
 
-/// LIP-027: cast a tensor to another real dtype. Same-dtype is a no-op
+/// docs/spec/SPEC.md dtype contract: cast a tensor to another real dtype. Same-dtype is a no-op
 /// (returns the same tensor). Cast to/from complex is out of scope (`Type`).
 /// The result is a fresh base tensor; a view is never mutated.
 pub fn tensor_cast(
@@ -1056,7 +1056,7 @@ pub fn tensor_elementwise(
     b: &Tensor,
     op: u32,
 ) -> Result<Tensor, LanaError> {
-    // LIP-027: element-wise requires the same dtype; no silent promotion.
+    // docs/spec/SPEC.md dtype contract: element-wise requires the same dtype; no silent promotion.
     if a.device != b.device {
         return Err(LanaError::InvalidParameters);
     }
@@ -1157,7 +1157,7 @@ pub fn tensor_elementwise(
     Ok(r)
 }
 
-/// LIP-027: element-wise between a tensor and a scalar number. The scalar
+/// docs/spec/SPEC.md dtype contract: element-wise between a tensor and a scalar number. The scalar
 /// adopts the tensor's dtype (cast to it), so `f16_tensor + 1.0` is "f16".
 pub fn tensor_elementwise_scalar(
     alloc: &crate::heap::Heap,
@@ -1219,7 +1219,7 @@ pub fn tensor_elementwise_scalar(
 }
 
 /// General matmul following NumPy semantics, mirroring `tensor_matmul`.
-/// LIP-027: relative precision rank used to pick the default matmul output
+/// docs/spec/SPEC.md dtype contract: relative precision rank used to pick the default matmul output
 /// dtype for a mixed-dtype pair. Higher rank wins on a tie; f16 and bf16 are
 /// equal (both 16-bit). Complex is handled separately by the caller.
 fn dtype_rank(d: TensorDtype) -> i32 {
@@ -1231,7 +1231,7 @@ fn dtype_rank(d: TensorDtype) -> i32 {
     }
 }
 
-/// LIP-027: default matmul output dtype. Same dtype -> that dtype; otherwise
+/// docs/spec/SPEC.md dtype contract: default matmul output dtype. Same dtype -> that dtype; otherwise
 /// the higher-precision operand (f64/f32 mix -> f64, f32/f16 -> f32).
 pub fn matmul_default_dtype(a: &Tensor, b: &Tensor) -> TensorDtype {
     if a.dtype == b.dtype || dtype_rank(a.dtype) >= dtype_rank(b.dtype) {
@@ -1241,7 +1241,7 @@ pub fn matmul_default_dtype(a: &Tensor, b: &Tensor) -> TensorDtype {
     }
 }
 
-/// LIP-027: whether matmul accumulates in binary32. f16/bf16 inputs always
+/// docs/spec/SPEC.md dtype contract: whether matmul accumulates in binary32. f16/bf16 inputs always
 /// accumulate in fp32 regardless of the output dtype; f32 x f32 also uses fp32.
 /// A binary64 (or complex) input forces fp64 accumulation so it is never
 /// silently downcast.
@@ -1272,7 +1272,7 @@ pub fn tensor_matmul(
         return Err(LanaError::InvalidParameters);
     }
     let complex = a.is_complex;
-    // LIP-027: the output dtype must agree with the complexness of the inputs:
+    // docs/spec/SPEC.md dtype contract: the output dtype must agree with the complexness of the inputs:
     // complex inputs require a complex output, real inputs a real output.
     if complex != (out_dtype == TensorDtype::Complex) {
         return Err(LanaError::Type);
@@ -1393,8 +1393,8 @@ pub fn tensor_matmul(
     // BLAS needs row-major contiguous cores. A promoted vector is contiguous
     // when its one live stride is 1; a matrix operand when its column stride
     // is 1. Anything else is gathered into accounted scratch per batch
-    // element (LIP-004 section 5).
-    // LIP-027: a non-f64 real dtype stores compact bytes (2/4 per element), so
+    // element (docs/spec/SPEC.md tensor contract section 5).
+    // docs/spec/SPEC.md dtype contract: a non-f64 real dtype stores compact bytes (2/4 per element), so
     // the direct `*const f64` fast path is invalid; gather it into a double
     // scratch buffer via tensor_get_real. Complex (interleaved doubles) and
     // f64 read directly.
@@ -1419,7 +1419,7 @@ pub fn tensor_matmul(
     if pack_b && b_core > 0 {
         b_packed = crate::heap::Buffer::filled(alloc, b_core, 0.0)?;
     }
-    // LIP-027: the backend gemm accumulates in binary64. When the output dtype
+    // docs/spec/SPEC.md dtype contract: the backend gemm accumulates in binary64. When the output dtype
     // is narrower than f64 (f32/f16/bf16), the result is staged in a scratch
     // buffer and converted element-wise into the compact output buffer.
     let c_core = m * n * mult;
@@ -1503,7 +1503,7 @@ pub fn tensor_matmul(
     Ok(r)
 }
 
-/// Explicit GPU matmul (LIP-004 section 5). Mirrors `tensor_matmul`'s shape,
+/// Explicit GPU matmul (docs/spec/SPEC.md tensor contract section 5). Mirrors `tensor_matmul`'s shape,
 /// batch, and broadcasting logic, but dispatches each batch element to the
 /// Metal device in float32. Complex operands are rejected (float32 complex
 /// Metal is a later extension); the binary64 -> float32 downcast is explicit
@@ -1632,7 +1632,7 @@ pub fn tensor_gpu_matmul(
     let m = a_rows;
     let n = b_cols;
     // Metal needs contiguous row-major float32 cores, so the binary64 operands
-    // are downcast into float32 scratch per batch element (LIP-004 section 5:
+    // are downcast into float32 scratch per batch element (docs/spec/SPEC.md tensor contract section 5:
     // the downcast is explicit, never silent).
     let a_core = m * k;
     let b_core = k * n;
@@ -1695,7 +1695,7 @@ pub fn tensor_gpu_matmul(
 /// Reduce one strided fiber. `op`: 0=sum 1=mean 2=max 3=min. `offset` is
 /// relative to the tensor's first element; the tensor's own view offset is
 /// folded in here so every caller is automatically view-correct.
-/// LIP-027: sum/mean accumulate in binary32 for f16/bf16 inputs.
+/// docs/spec/SPEC.md dtype contract: sum/mean accumulate in binary32 for f16/bf16 inputs.
 fn reduction_accumulation_fp32(t: &Tensor) -> bool {
     t.dtype == TensorDtype::F16 || t.dtype == TensorDtype::Bf16
 }
@@ -1904,7 +1904,7 @@ pub fn tensor_shape_equal(a: &Tensor, b: &Tensor) -> bool {
     true
 }
 
-/* ===== LIP-008 uncertainty-carrying tensor helpers ===== */
+/* ===== docs/spec/SPEC.md uncertainty-tensor contract uncertainty-carrying tensor helpers ===== */
 
 /// Detect an uncertain tensor: a map with exactly the "prediction" and
 /// "uncertainty" keys, both tensors. Returns (prediction, variance, is_uncertain).
@@ -2330,7 +2330,7 @@ pub fn tensor_fill_complex(
     }
 }
 
-/// LIP-004 indexing: resolve one integer position against a dimension of
+/// docs/spec/SPEC.md tensor contract indexing: resolve one integer position against a dimension of
 /// length `dim`. Negative counts from the end; a non-integer or non-finite
 /// number is `Type`, an adjusted position outside `[0, dim)` is `Key`.
 fn tensor_resolve_index(n: f64, dim: usize) -> Result<usize, LanaError> {
@@ -2343,7 +2343,7 @@ fn tensor_resolve_index(n: f64, dim: usize) -> Result<usize, LanaError> {
     Ok((if n < 0.0 { n + dim as f64 } else { n }) as usize)
 }
 
-/// LIP-004 slicing: resolve one slice bound against a dimension of length
+/// docs/spec/SPEC.md tensor contract slicing: resolve one slice bound against a dimension of length
 /// `dim`. Negative counts from the end, then clamps into `[0, dim]`; slice
 /// bounds never range-error. Non-integer numbers are `Type`.
 fn tensor_resolve_slice_bound(n: f64, dim: usize) -> Result<usize, LanaError> {
@@ -2354,7 +2354,7 @@ fn tensor_resolve_slice_bound(n: f64, dim: usize) -> Result<usize, LanaError> {
     Ok(adjusted.clamp(0.0, dim as f64) as usize)
 }
 
-/// LIP-004 indexing and slicing: build a view (or scalar) of `t` from a spec,
+/// docs/spec/SPEC.md tensor contract indexing and slicing: build a view (or scalar) of `t` from a spec,
 /// mirroring `tensor_index` in `6aacbde2f67f:vm/c/vm.c`. The spec is a single number (one
 /// integer position) or an array of positions, each a number (integer) or a
 /// two-element array `[start, end]` (slice). Fewer positions than the rank
@@ -2545,7 +2545,7 @@ mod tests {
 
     #[test]
     fn memory_accounting_uses_element_width() {
-        // LIP-027 B18: a tensor's buffer accounts the actual element width, so
+        // docs/spec/SPEC.md dtype contract B18: a tensor's buffer accounts the actual element width, so
         // an f16 buffer is a quarter of an f64 buffer. The data-buffer
         // allocation dominates the struct/shape overhead.
         let heap16 = crate::heap::Heap::default();

@@ -71,7 +71,7 @@ Other bases support exact results for concrete States, but only sampling for Sta
 | `estimate_measure dist in x as probability with samples: N` | `estimate_measure` uses an explicit sample count. | Estimated probability without a confidence interval |
 | `transform target with invert();`<br>`transform target with neutralize();` | `invert` or `neutralize` replaces the target. | Updated State or State distribution, with no return value |
 
-References: [Information](spec/SPEC.md#information-and-named-joints), [measurement](spec/SPEC.md#basis-aware-measurement), and [State example](../examples/basic-programs/belief.lana).
+References: [Information](spec/SPEC.md#information-and-named-joints), [measurement](spec/SPEC.md#basis-aware-measurement), and [State fixture](../tests/regression/measure_canonical.lana).
 
 ## Decisions
 
@@ -80,7 +80,7 @@ Recommendation modes label inputs. They do not convert inputs or sample them.
 Decision quality and outcome quality remain separate.
 
 ```bash
-target/lana/bin/lana run examples/basic-programs/decision.lana
+target/lana/bin/lana run tests/regression/decision_value_of_information_pass.lana
 ```
 
 Recommendations do not authorize execution.
@@ -92,7 +92,7 @@ Recommendations do not authorize execution.
 | `decision.recommend_information(policy, input, evaluation)` ([reference](../tests/regression/decision_recommendation_pass.lana)) | Advisory decision map | Evaluates policy and labels Information mode. Does not authorize execution | Invalid policy or evaluation data |
 | `decision.recommend_definite(policy, input, evaluation)` | Advisory decision map | Labels definite mode. Does not convert the input or authorize execution | Invalid policy or evaluation data |
 | `decision.recommend_sampled(policy, input, evaluation)` | Advisory decision map | Labels sampled mode. Does not sample or authorize execution | Invalid policy or evaluation data |
-| `decision.value_of_information(prior, candidates, actions, utility, costs)` ([reference](../examples/basic-programs/decision.lana)) | Baseline, ranked candidates, recommendations | Scores explicit relationships. Pure advice, without execution | Invalid probabilities, duplicate names, missing utility pairs, non-finite or negative costs |
+| `decision.value_of_information(prior, candidates, actions, utility, costs)` ([reference](../tests/regression/decision_value_of_information_pass.lana)) | Baseline, ranked candidates, recommendations | Scores explicit relationships. Pure advice, without execution | Invalid probabilities, duplicate names, missing utility pairs, non-finite or negative costs |
 | `decision.decision_context(alternatives, utility, evidence_ids, provenance_ids, assumptions, evaluated_at, recommendation)` | Context map | Captures decision inputs without persistence or execution | Wrong input types; non-finite evaluation time |
 | `decision.review_outcome(context, outcome)` ([reference](../tests/regression/decision_review_pass.lana)) | Decision and outcome quality map | Reviews decision quality separately from outcome quality. Pure advice | Inputs other than maps; malformed context fields |
 | `decision.value_of_deliberation(value, direct_cost, delay_cost)` | Costs and net-value map | Subtracts direct and delay costs. Pure advice | Non-finite inputs; negative costs |

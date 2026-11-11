@@ -1,4 +1,4 @@
-//! LIP-029's narrow, origin-bound webhook execution boundary.
+//! docs/spec/SPEC.md execution contract's narrow, origin-bound webhook execution boundary.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, OpenOptions};

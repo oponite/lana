@@ -22,12 +22,14 @@ representation and resources belong to `VM.md`; instruction names and versioned
 encoding belong to `BYTECODE.md`. A mathematical definition does not by itself
 make a source feature available.
 
+`SYNTAX.md` additionally constrains every new or changed source form.
+
 Decimal number literals accept an optional `e` or `E` exponent with an optional
 sign and required digits, such as `1e-5` and `2.5E+3`. An incomplete exponent
 is a lexical error.
 
 A statement ends at a `;`, a `}`, the end of the file, or a line break outside
-`( )` and `[ ]` (LIP-035). Each `{` starts a fresh level. `;` is optional and is
+`( )` and `[ ]` (D036). Each `{` starts a fresh level. `;` is optional and is
 needed only to place two statements on one line. A binary operator, call `(`,
 index `[`, or field `.` that begins a line outside brackets starts a new
 statement; end the line with the operator to continue an expression. Required
@@ -1188,7 +1190,7 @@ Imports are relative `.lana` paths and must precede executable syntax. The
 native loader canonicalizes paths, rejects cycles and imported-module top-level
 statements, deduplicates modules, and resolves local and alias-qualified calls.
 Compiler execution uses explicit 512 MiB memory and 50,000,000-instruction
-policies (LIP-034); exhaustion is an error and never emits partial bytecode.
+policies (D035); exhaustion is an error and never emits partial bytecode.
 The compiler verifies complete output before replacing its destination.
 Parse, verifier, cancellation, limit, and allocation failures report
 `LANA_ERR_PARSE`, the applicable verifier error, `LANA_ERR_CANCELLED`,
@@ -1343,6 +1345,205 @@ requires an exact rule for expected probability. Missing exact support produces
 Lana operations and are rejected by the source compiler.
 
 ## Ordinary language and tasks
+
+### ADTs and bounded lazy data
+
+An algebraic data type declaration is
+`type Name<T, ...> = Variant(Type, ...) | Other | ...;`. At least one variant is
+required. Variant calls construct immutable values whose tag follows declaration
+order. Every ADT also has an explicit `unknown` variant. A `match` must cover
+every declared variant and `unknown`, or use `_`; missing coverage is a compile
+error. Generic type and function parameters are checked at compilation.
+Recursive ADTs, higher-kinded types, and GADTs are unsupported.
+
+`lazy(function, bound)` creates a lazy value over nonnegative integer indices.
+The function takes one index. The finite, nonnegative integer bound limits
+materialization work, not the value's mathematical cardinality. `force(value,
+index)` evaluates one index below the bound. `force_all(value)` evaluates every
+index from zero through `bound - 1` and returns one array. An invalid index,
+bound, function arity, or exhausted budget fails without returning a partial
+array.
+
+`independent(x, y)` declares a product law; Lana never infers independence.
+`correlated(x, y, d)` accepts two `STATE` values and a finite coefficient, then
+constructs the four-cell binary joint from the equation in
+`docs/papers/semantics.md`. It validates every cell before publication; a
+coefficient in `[-1,1]` can still be infeasible for the supplied marginals.
+The general form `correlated(x, y) with support : rows` uses an explicit finite
+joint law. Declarations are assertions by the caller, not relationships inferred
+from data.
+
+### Evidence and established statistical operations
+
+Evidence status is derived from immutable provenance as `unknown`, `sampled`,
+`modeled`, `exact`, or `observed`, ordered from least to most certain. A
+combining operation retains the least-certain input status. `derivation` and
+`explain` expose producer, logical time, inputs, and operation without changing
+the value. A dependency edge makes no causal claim; conditional relationships
+must be declared explicitly.
+
+`attenuate source by factor` returns a new `STATE` or lazily transformed
+`STATE_DIST`, preserves observable probability, and scales disposition by a
+finite factor in `[0,1]`. `trace_distance left right` accepts two concrete
+states and returns their distance in `[0,1]`; `STATE_DIST` inputs are unsupported
+because no coupling is declared.
+
+Relationship-aware APPEND uses
+`append left with right as independent`, `redundant strength`,
+`full_redundancy`, or `complementary strength`. Inputs are concrete states.
+Redundant strength is finite in `[0,1)`; complementary strength is finite in
+`[0,1]`; full redundancy requires equal observable probabilities. The result is
+a `STATE_DIST`. The compatibility call `append(left, right)` remains equivalent
+to independent APPEND. Synergistic APPEND and relationship-aware distributed
+inputs are unsupported.
+
+`bootstrap(data, statistic)` and `bootstrap(data, statistic, count)` accept a
+nonempty array and a one-argument function returning a finite number. The
+omitted count is exactly `2000`; an explicit count is a positive integer.
+Bootstrap returns exactly `{estimate, ci_low, ci_high, method, procedure,
+sample_count, seed}`. `method` is `"sampled"`, `procedure` is `"bootstrap"`,
+and interval endpoints use the non-interpolated indices defined in
+`docs/papers/semantics.md`. Statistic calls run through the ordinary VM call
+path. Failure exposes no partial result.
+
+`surprisal(probability)` returns natural-log surprisal in nats and returns
+positive infinity at zero. A non-finite number or number outside `[0,1]`
+returns `LANA_ERR_INVALID_PARAMETERS`; a non-number returns `LANA_ERR_TYPE`.
+Surprisal reports information only and never authorizes an effect.
+
+### Established numeric, learning, and systems surfaces
+
+The following established surfaces remain part of Lana. They use ordinary
+function calls or the source forms named here; none introduces an implicit
+conversion, effect, sample, capability, or backend change.
+
+`probability(p)` is exactly `state(p: p, d: 0.0)` and emits the same state-build
+instruction. `lana inspect PROGRAM --format json|dot` reads a returned
+`STATE_DIST` without measuring or changing it. Its deterministic output reports
+the graph shape, node and depth counts, APPEND and TRANSFORM counts, exact
+measurement support, sampling requirements, and available provenance.
+
+`Tensor` is an immutable numeric array with at most 32 dimensions. Scalar
+shape `[]` and zero dimensions are valid. Base storage is contiguous row-major;
+basic slicing returns a read-only strided view that retains its base. Integer
+indices reduce rank, negative indices count from the end, and slices are
+end-exclusive with clamped bounds. Ragged construction, invalid shapes,
+incompatible broadcasting or matrix multiplication, non-integral indices, and
+unsupported complex reductions fail explicitly. Element-wise arithmetic uses
+NumPy-compatible right-aligned broadcasting. `matmul` uses NumPy rank and batch
+semantics. Reductions accept an optional axis; negative axes count from the
+end. Tensor buffers, views, packing storage, and operation scratch count against
+the VM memory limit.
+
+Tensor dtypes are `f64`, `f32`, `f16`, `bf16`, and `complex`; `f64` is the
+default. Casts are explicit, f16/bf16 use round-to-nearest-even, and ordinary
+element-wise arithmetic requires equal dtypes. A scalar adopts the tensor dtype.
+Mixed-dtype matrix multiplication chooses the higher-precision real output;
+f16 and bf16 accumulate in f32, while any f64 or complex input prevents silent
+downcast. Mixed-device arithmetic is an error. `to_device(t, "metal", token)`
+is the only CPU-to-Metal transfer and requires an authorized `gpu` capability;
+`to_cpu` is explicit. An explicit unavailable or unsupported device fails rather
+than falling back. Device storage and staging remain within the memory limit.
+
+`density_operator`, `povm`, `channel`, and `observable` validate their defining
+matrix properties before publication. Density operators are Hermitian,
+positive semidefinite, unit trace, and limited to ten qubits. POVMs sum to the
+identity, channels are trace-preserving in Kraus form, and observables are
+Hermitian. `tensor_product`, `partial_trace`, generalized measurement, channel
+application, expectation, mixture, trace distance, and separability inspection
+are explicit operations. They never silently repair invalid inputs or conflate
+tensor product with APPEND.
+
+`grad(f, inputs)` and `vjp(f, inputs, cotangent)` perform reverse-mode
+automatic differentiation only for pure differentiable functions. The
+derivation graph is the tape; gradients retain provenance. Unsupported
+operations, impure functions, and shape mismatches fail without a partial
+gradient. STATE-tensor operations preserve density validity and differentiate
+through tensor product, channel application, expectation, mixture, and the
+supported measurement path.
+
+`sgd` and `adam` create explicit optimizer values. `train(model, data, loss,
+optimizer, initial_params, epochs:, batch_size:)` starts only from the supplied
+parameters and returns parameters plus ordered step history and replay data.
+`resume` continues from recorded optimizer, dataset, seed, and step state.
+`update` advances an existing training result with explicit new data.
+Allocation, validation, cancellation, capability, and instruction-limit
+failure expose no partial model. Seeded CPU replay is byte-stable only with the
+same CPU backend, platform family, inputs, seed, and Lana version. Metal replay
+is scoped to the same device, precision, OS/runtime family, and Lana version
+within the documented dtype tolerance.
+
+`infer(model, data, prior, algorithm)` accepts explicit MCMC, variational, or
+sequential Monte Carlo algorithm values and returns a posterior carrying method,
+parameters, samples or approximation, seed, inputs, and provenance. Invalid
+priors, unsupported algorithms, non-finite results, and exhausted bounds fail
+explicitly. `train`, `update`, `resume`, and `infer` are VM built-ins; Lana 4.1
+ships no `std/ml` module and makes no current source-availability claim for a
+separate regression, neural, Kalman, HMM, or jump-diffusion library.
+
+An uncertainty-carrying tensor is the exact pair `{prediction, uncertainty}`
+with equal shapes and nonnegative finite uncertainty. It is not implicitly a
+plain Tensor. Supported arithmetic propagates uncertainty by the documented
+first-order rules and records the originating values and operation.
+
+Shape-typed model graphs use ordinary ADTs and exhaustive matching. Layer
+connections and declared weights must agree at compile time; unknown variants
+remain explicit. No separate graph language or implicit initialization is
+introduced.
+
+Capabilities are inert, opaque values. `grant` creates distinct use or admin
+authority; revocation invalidates later use. Training and update/resume require
+the named `train` capability; inference requires `infer`; explicit Metal
+transfer requires `gpu`; native-library calls require `ffi`; networking requires
+`net`. The execution surface uses its separate host-configured origin-bound
+capability. A missing or revoked capability fails before the protected resource
+is opened and never silently selects another backend.
+
+`dataset(source)` creates a lazy relational plan over an array or bounded lazy
+source. Selection, limit, sort, group, aggregate, join, map, and filter create
+new plans without materializing their inputs. `materialize` evaluates the plan
+within its source bound and VM budgets; `explain` returns the plan. Unresolved
+predicates and keys fail instead of sampling. Dataset-history persistence uses
+the atomic-publication rules earlier in this document.
+
+The shipped source modules are `std/core`, `std/decision`, `std/evaluation`,
+`std/execution`, `std/future_messages`, `std/rules`, and `std/trees`. The
+reserved `std/` namespace grants no hidden privilege. Text, Unicode, formatting,
+regular expressions, JSON, and CSV are compiler/VM built-ins rather than
+separate source modules. The regular-expression engine is a bounded Thompson
+NFA without backtracking. JSON parsing rejects trailing input and preserves
+integers not exactly representable in binary64 as strings; JSON output sorts
+object keys. CSV reads and writes are explicit filesystem operations. Parsed
+text never creates provenance or authority by itself.
+
+Sets are immutable and reject values without stable equality. Generators are
+lazy suspended frames; `yield` is legal only in a generator, and exhaustion is
+explicit. Comprehensions preserve source iteration order. Async functions
+produce cold futures. `await` is legal only in an async function, and
+`run_async`, `future_all`, `future_race`, and `sleep` run on the deterministic
+single-threaded ready queue. Async I/O keeps the underlying capability checks;
+fixed completion inputs produce fixed scheduling order.
+
+`lana repl` retains definitions after each successful input, leaves the session
+unchanged after a compile or runtime error, and applies the normal memory and
+instruction limits to each input. Its tooling commands are `:help`, `:quit` and
+`:exit`, `:load`, `:save`, and `:clear`; they are not source syntax.
+
+Native-library calls require an `ffi` capability, declared bounded scalar
+signatures, and explicit marshalling. Unsupported STATE, STATE_DIST, callback,
+variadic, aggregate, or ownership-bearing signatures fail before invocation.
+Network calls require a `net` capability. TLS verification is on by default;
+an explicit verification opt-out remains visible in the request. Timeouts and
+transport failures are Result errors. HTTP responses enter Lana as Information
+with recorded request provenance; the runtime does not claim network replay is
+deterministic.
+
+The WebAssembly bindings expose source `check` and `run` with the same Rust
+compiler and VM contracts. Hosts explicitly provide supported capabilities.
+The compiler's in-memory virtual files remain available. External host
+filesystem, socket, TLS, native-library, Metal, SQLite, and document operations
+return `LANA_ERR_UNSUPPORTED_OPERATION`; the 256 MiB memory and
+50,000,000-instruction limits remain enforced.
 
 Numbers, booleans, strings, null, arrays, functions, control flow, host calls,
 history, indexes, CLI commands, and task syntax retain their prior behavior.

@@ -42,7 +42,6 @@ applicable authority first when intentionally changing the language.
 - `tools/`: Rust `lana-cli`, `lana-fuzz`, and `lana-wasm` crates.
 - `compiler/*.lana`: self-hosted compiler source.
 - `compiler/bootstrap/compiler.lasm`: checked, reproducible bootstrap artifact.
-- `examples/`: runnable Lana and LABC examples.
 - `tests/regression/`: source-language pass/fail fixtures.
 - `tests/conformance/`: published bytecode compatibility fixtures and behavior checks.
 
@@ -51,7 +50,6 @@ applicable authority first when intentionally changing the language.
 ```bash
 python3 tools/build.py build
 python3 tests/run.py --no-build
-target/lana/bin/lana run examples/basic-programs/general.lana
 git diff --check
 ```
 
@@ -68,10 +66,10 @@ cd my-program
 Low-level bytecode workflow:
 
 ```bash
-target/lana/bin/lana asm examples/basic-programs/belief.lasm -o target/belief.labc
-target/lana/bin/lana verify target/belief.labc
-target/lana/bin/lana dis target/belief.labc
-target/lana/bin/lana run target/belief.labc --trace
+target/lana/bin/lana asm tests/conformance/golden/v2.lasm -o target/v2.labc
+target/lana/bin/lana verify target/v2.labc
+target/lana/bin/lana dis target/v2.labc
+target/lana/bin/lana run target/v2.labc --trace
 ```
 
 ## Release gates
@@ -113,7 +111,7 @@ python3 tools/build.py install --from target/universal --prefix "$prefix"
 lipo "$prefix/bin/lana" -verify_arch arm64 x86_64
 arch -arm64 "$prefix/bin/lana" version
 arch -x86_64 "$prefix/bin/lana" version
-"$prefix/bin/lana" run examples/basic-programs/belief.lana
+"$prefix/bin/lana" run tests/regression/measure_canonical.lana
 ```
 
 Required result: both slices execute, the installed CLI finds its adjacent
@@ -163,10 +161,10 @@ threshold.
 ## Change rules
 
 - Preserve unrelated dirty work and inspect a file before writing it.
-- Lana uses lowercase `snake_case` and small explicit functions. Semicolons are optional (LIP-035); keep them in `compiler/*.lana`, whose bundling strips `import ...;` lines.
+- Lana uses lowercase `snake_case` and small explicit functions. Semicolons are optional (D036); keep them in `compiler/*.lana`, whose bundling strips `import ...;` lines.
 - Add language fixtures in
   `tests/regression/` and register them in `tests/cases.json`.
-- Never weaken compiler limits: 512 MiB and 50,000,000 instructions (LIP-034). Exhaustion
+- Never weaken compiler limits: 512 MiB and 50,000,000 instructions (D035). Exhaustion
   is an error and must not expose partial bytecode.
 - Benchmark result snapshots are machine-local evidence, not conformance.
 - Run `git diff --check` and `cargo fmt --all --check` (CI enforces rustfmt on the Rust workspace).

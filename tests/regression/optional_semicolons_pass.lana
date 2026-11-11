@@ -1,4 +1,4 @@
-// Statements end at a line break or `;` (LIP-035).
+// Statements end at a line break or `;` (D036).
 type Shape = Circle(r)
   | Square(side)
 

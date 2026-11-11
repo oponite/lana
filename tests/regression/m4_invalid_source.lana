@@ -1,6 +1,6 @@
 // This is a deliberately invalid Lana program for testing compile failures.
 fn main() {
     let x = 5;
-    // Two statements on one line need a `;` between them (LIP-035): intentional syntax error.
+    // Two statements on one line need a `;` between them (D036): intentional syntax error.
     print(x + 2) let y = x * 2; // This statement might not even be reached due to the prior error.
 }

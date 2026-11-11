@@ -6,7 +6,7 @@ license.workspace = true
 description = "Canonical Rust register VM for Lana (phase 2 of the Rust runtime boundary)"
 
 [features]
-# LIP-019 TLS client verification (verify:false opt-out). Disable at build
+# docs/spec/SPEC.md network contract TLS client verification (verify:false opt-out). Disable at build
 # time (e.g. the wasm target, which cannot do host TLS) with
 # `--no-default-features`. rustls provides the client; webpki-roots supplies
 # the default Mozilla trust store used when `verify` is on.
@@ -19,11 +19,11 @@ serde_json = "1.0.151"
 serde = "1.0.229"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libloading = "0.8"
-# LIP-019 TLS client for https hosts. Optional (see the `net-tls` feature).
+# docs/spec/SPEC.md network contract TLS client for https hosts. Optional (see the `net-tls` feature).
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "tls12", "std"], optional = true }
 webpki-roots = { version = "1.0.10", optional = true }
 
-# Explicit GPU matmul (LIP-004 section 5). macOS-only: the Metal framework is
+# Explicit GPU matmul (docs/spec/SPEC.md tensor contract section 5). macOS-only: the Metal framework is
 # the GPU backend; every other platform returns "unsupported" from gpu_matmul.
 [target.'cfg(target_os = "macos")'.dependencies]
 metal = "0.29"

@@ -186,7 +186,7 @@ An independent product may remain lazy. Its law is the product measure
 $\bigotimes_{n\in N}\mu_n$ and therefore does not assert correlation. A
 relation-backed or conditional node must declare which of project, condition,
 sample, and resolve it supports. An undeclared operation returns
-`SS_ERR_UNSUPPORTED_OPERATION`; it may not fall back to enumeration, sampling,
+`LANA_ERR_UNSUPPORTED_OPERATION`; it may not fall back to enumeration, sampling,
 or an independence assumption.
 
 Existing `STATE` values embed as `Definite(STATE)`. Existing `STATE_DIST`
@@ -1429,9 +1429,128 @@ encoding and version compatibility are specified in `docs/spec/BYTECODE.md`.
 
 ## 8. Post-freeze mathematical extensions
 
-The 2.0 operation definitions are retained in `docs/papers/semantics-2.md`
-Section 9. Sections 1-6 here remain the core mathematical authority; current
-source availability and behavior are specified in `docs/spec/SPEC.md`.
+Sections 1-6 remain the frozen core. The following extensions are also current
+mathematical definitions. Source availability and observable errors remain in
+`docs/spec/SPEC.md`.
+
+### 8.1 State operations
+
+For a density operator $\rho$ and $f\in[0,1]$, attenuation is
+
+```math
+\operatorname{attenuate}(\rho,f)
+=f\rho+(1-f)\operatorname{diag}(\rho).
+```
+
+It preserves the diagonal, multiplies every off-diagonal entry by $f$, is the
+identity at $f=1$, and equals full neutralization at $f=0$. At $N=1$ this is
+$(p,d)\mapsto(p,fd)$.
+
+For density operators $a,b$ and $w\in[0,1]$, convex mixing is
+
+```math
+\operatorname{mix}(a,b,w)=wa+(1-w)b.
+```
+
+Trace distance is
+
+```math
+\operatorname{trace\_distance}(a,b)
+=\frac12\lVert a-b\rVert_1,
+\qquad
+\lVert X\rVert_1=\operatorname{Tr}\!\left(\sqrt{X^\dagger X}\right).
+```
+
+It is real, symmetric, lies in $[0,1]$, is zero exactly for equal states, and
+obeys the triangle inequality.
+
+### 8.2 Relationship-aware APPEND
+
+For binary events with probabilities $p_A,p_B$, write
+$q=P(A\land B)$ and $p_C=P(A\lor B)=p_A+p_B-q$. Define
+
+```math
+L=\max(0,p_A+p_B-1),
+\qquad
+U=\min(p_A,p_B),
+\qquad
+I=p_Ap_B.
+```
+
+The implemented relationship modes choose
+
+```math
+\begin{aligned}
+q_{\text{independent}}&=I,\\
+q_{\text{redundant}}&=(1-r)I+rU, && r\in[0,1),\\
+q_{\text{full redundancy}}&=p_A, && p_A=p_B,\\
+q_{\text{complementary}}&=(1-k)I+kL, && k\in[0,1].
+\end{aligned}
+```
+
+Every mode satisfies $L\le q\le U$. The disposition distribution remains the
+Section 4 APPEND distribution with its relationship-specific $p_C$.
+Synergistic APPEND and distributed-input couplings are undefined.
+
+### 8.3 Evidence status and replay
+
+Evidence status is one of
+
+```text
+unknown < sampled < modeled < exact < observed.
+```
+
+Combining evidence cannot upgrade its weakest input:
+
+```math
+\operatorname{status}(e_1\oplus e_2)
+=\min(\operatorname{status}(e_1),\operatorname{status}(e_2)).
+```
+
+Producer and logical time belong to the resulting operation; input producers
+and times remain in provenance. A causal link is a declared conditional law,
+not a dependency edge or failure cause chain. CPU replay is byte-identical only
+for the same backend, platform family, seed, inputs, and Lana version under the
+fixed evaluation, numeric, randomness, and iteration rules. Approximate device
+replay is limited by the device and precision contract in
+`docs/spec/SPEC.md`.
+
+### 8.4 Lazy data and declared correlation
+
+A lazy dataset is a computable function $f:\mathbb N\to X$ with an explicit
+materialization bound. The bound limits work, not mathematical cardinality.
+
+`independent(x,y)` declares the product law $\mu_x\otimes\mu_y`; Lana does not
+infer independence. For binary `STATE` marginals with probabilities $p_x,p_y$
+and declared coefficient $d$, the coefficient form defines
+
+```math
+p_{11}=p_xp_y+d\sqrt{p_x(1-p_x)p_y(1-p_y)}.
+```
+
+The other cells are $p_{10}=p_x-p_{11}$, $p_{01}=p_y-p_{11}$, and
+$p_{00}=1-p_x-p_y+p_{11}$. All four cells must be nonnegative; $|d|\le1$ alone
+is not sufficient for arbitrary marginals. The general correlated form is an
+explicit finite joint law.
+
+### 8.5 Statistical results
+
+Bootstrap over data $x_1,\ldots,x_n$ and statistic $T$ draws $n$ observations
+with replacement for each of $B$ seeded resamples and evaluates
+$T(x_1^*,\ldots,x_n^*)$. Its point estimate is $T(x_1,\ldots,x_n)$ and its
+95% interval uses the sorted resample results at zero-based indices
+$\lfloor0.025B\rfloor$ and $\lfloor0.975B\rfloor$, capped at $B-1$.
+
+For a modeled event with probability $P\in[0,1]$, natural-log surprisal is
+
+```math
+\operatorname{surprisal}(P)=-\ln(P).
+```
+
+It is measured in nats and is $+\infty$ at $P=0$. A statistical or ML result
+retains its method, assumptions, uncertainty, provenance, exactness, and the
+sample count and seed when applicable. A surprisal value never authorizes an
+effect by itself.
 
 ## Appendix A — Canonical Equation Reference
 

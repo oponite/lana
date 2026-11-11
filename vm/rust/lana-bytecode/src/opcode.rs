@@ -83,14 +83,14 @@ pub enum OpCode {
     Force,
     /* Lana 2.0 deterministic resampling. */
     Bootstrap,
-    /* Lana 2.1 reverse-mode autodiff (LIP-011): load a function value so it
+    /* Lana 2.1 reverse-mode autodiff (docs/spec/SPEC.md autodiff contract): load a function value so it
      * can be passed to the `grad`/`vjp` host calls. */
     LoadFunction,
-    /* Lana 2.1 generator suspension (LIP-022 §2). */
+    /* Lana 2.1 generator suspension (docs/spec/SPEC.md collections contract §2). */
     Generator,
     Yield,
     Next,
-    /* Lana 2.2 async/await (LIP-024). Operand semantics:
+    /* Lana 2.2 async/await (docs/spec/SPEC.md async contract). Operand semantics:
      *   OP_ASYNC <target> <arg0> <argcount> <dest> — create a cold future by
      *     calling async function <target> with <argcount> arguments starting at
      *     register <arg0>, storing the future in <dest>. The body is NOT
