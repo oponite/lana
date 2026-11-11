@@ -1173,6 +1173,16 @@ fn json_quote(text: &str) -> String {
 
 fn new_project(directory: &str) -> ExitCode {
     let root = Path::new(directory);
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if !packages::name(name) {
+        eprintln!(
+            "new: project name {name:?} must use lowercase letters, digits, '-', '_', or '.'"
+        );
+        return ExitCode::from(1);
+    }
     if root.exists()
         || std::fs::create_dir_all(root.join("src")).is_err()
         || std::fs::create_dir_all(root.join("tests")).is_err()
@@ -1180,11 +1190,14 @@ fn new_project(directory: &str) -> ExitCode {
         eprintln!("new: cannot create {directory}");
         return ExitCode::from(1);
     }
+    let manifest = format!(
+        "schema = 1\nname = \"{name}\"\nversion = \"0.1.0\"\nentry = \"src/main.lana\"\n\n[dependencies]\n"
+    );
     let files = [
-        ("lana.toml", "schema = 1\nname = \"hello-lana\"\nversion = \"0.1.0\"\nentry = \"src/main.lana\"\n\n[dependencies]\n"),
-        ("src/belief.lana", "fn label() { return \"confirmed\"; }\n"),
-        ("src/main.lana", "import \"./belief.lana\" as belief;\n\nprint(belief.label());\n"),
-        ("tests/main_test.lana", "import \"../src/belief.lana\" as belief;\n\nassert(belief.label() == \"confirmed\", \"belief label\");\n"),
+        ("lana.toml", manifest.as_str()),
+        ("src/belief.lana", "fn label() {\n    return \"confirmed\"\n}\n"),
+        ("src/main.lana", "import \"./belief.lana\" as belief\n\nprint(belief.label())\n"),
+        ("tests/main_test.lana", "import \"../src/belief.lana\" as belief\n\nassert(belief.label() == \"confirmed\", \"belief label\")\n"),
     ];
     for (path, contents) in files {
         if std::fs::write(root.join(path), contents).is_err() {
