@@ -6132,7 +6132,7 @@ impl<'a> Vm<'a> {
                 let ValueKind::Number(bound) = bound_value.kind else {
                     return LanaError::Type;
                 };
-                if !bound.is_finite() || bound < 0.0 || bound > usize::MAX as f64 {
+                if !bound.is_finite() || bound < 0.0 || bound.floor() != bound || bound > usize::MAX as f64 {
                     return LanaError::Type;
                 }
                 self.current_frame_mut().registers[ins.a as usize] =
@@ -6393,6 +6393,9 @@ impl<'a> Vm<'a> {
                     let ValueKind::Number(value) = result.kind else {
                         return LanaError::Type;
                     };
+                    if !value.is_finite() {
+                        return LanaError::InvalidParameters;
+                    }
                     value
                 };
                 let mut resamples = Vec::with_capacity(b);
@@ -6411,6 +6414,9 @@ impl<'a> Vm<'a> {
                     let ValueKind::Number(value) = result.kind else {
                         return LanaError::Type;
                     };
+                    if !value.is_finite() {
+                        return LanaError::InvalidParameters;
+                    }
                     resamples.push(value);
                 }
                 resamples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -12015,7 +12021,7 @@ impl<'a> Vm<'a> {
                 let ValueKind::Number(probability) = arguments[0].kind else {
                     return LanaError::Type;
                 };
-                if probability < 0.0 {
+                if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
                     return LanaError::InvalidParameters;
                 }
                 let result = -probability.ln();
@@ -20321,6 +20327,35 @@ mod tests {
         );
         assert_eq!(error, LanaError::Ok);
         assert_eq!(result, "5");
+    }
+
+    #[test]
+    fn lazy_rejects_fractional_bound() {
+        let (error, _) = run_chunk(
+            ".function main 0 4\nLOAD_CONST R0 2.5\nLAZY R1 gen R0\nRETURN R1\n.function gen 1 2\nRETURN R0\n",
+        );
+        assert_eq!(error, LanaError::Type);
+    }
+
+    #[test]
+    fn bootstrap_rejects_non_finite_statistic() {
+        let (error, _) = run_chunk(
+            ".function main 0 8\nLOAD_CONST R0 1\nARRAY_NEW R1 R0 1\nLOAD_CONST R2 1\nBOOTSTRAP R3 R1 R2 bad\nRETURN R3\n.function bad 1 2\nLOAD_CONST R1 nan\nRETURN R1\n",
+        );
+        assert_eq!(error, LanaError::InvalidParameters);
+    }
+
+    #[test]
+    fn surprisal_rejects_non_probabilities() {
+        let chunk = Chunk::new(lana_bytecode::opcode::LABC_VERSION, 0);
+        let mut vm = Vm::new(&chunk);
+        for probability in [2.0, f64::NAN, f64::INFINITY] {
+            let mut out = Value::null();
+            assert_eq!(
+                vm.execute_host_call(LANA_HOST_SURPRISAL, &[Value::number(probability)], &mut out),
+                LanaError::InvalidParameters,
+            );
+        }
     }
 
     #[test]

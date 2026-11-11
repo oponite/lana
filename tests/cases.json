@@ -83,6 +83,7 @@
   {"name": "native_bootstrap_pass", "command": ["{cli}", "run", "{root}/tests/regression/bootstrap_pass.lana"], "contains": ["BOOTSTRAP_PASS"]},
   {"name": "native_surprisal_pass", "command": ["{cli}", "run", "{root}/tests/regression/surprisal_pass.lana"], "contains": ["SURPRISAL_PASS"]},
   {"name": "native_surprisal_negative_rejected", "command": ["{cli}", "run", "{root}/tests/regression/surprisal_negative_rejected.lana"], "expect_failure": true},
+  {"name": "native_surprisal_probability_rejected", "command": ["{cli}", "run", "{root}/tests/regression/surprisal_probability_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_INVALID_PARAMETERS"]},
   {"name": "native_inspect_json", "command": ["{cli}", "inspect", "{root}/tests/regression/inspect_state_dist.lana"], "contains": ["\"node_count\":3.*\"transform_count\":1"]},
   {"name": "native_inspect_dot", "command": ["{cli}", "inspect", "{root}/tests/regression/inspect_state_dist.lana", "--format", "dot"], "contains": ["digraph state_dist"]},
   {"name": "native_imports", "command": ["{cli}", "run", "{root}/tests/regression/import_main.lana"]},
