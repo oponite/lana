@@ -348,6 +348,20 @@ are scoped to the first committed source batch that captures that relationship;
 equal marginal values alone never identify a relationship. An identical batch
 retry reasserts that batch's saved relationships, including after restart.
 
+`dataset_values(snapshot)` reconstructs immutable native rows from one validated
+historical snapshot. One decoding context preserves shared alternatives and
+finite joint relationships across all its rows; equal outcomes in distinct
+worlds remain distinct. Different saved dependencies are not identified by
+equal marginal values. Each call allocates fresh local identities, so no
+relationship is inferred across separate calls or snapshots.
+
+Reconstruction is pure: it does not sample, observe, resolve, subscribe, or
+publish a revision. A loaded law can be sampled repeatedly using the configured
+random stream without changing that law or its saved snapshot. Replaying the
+same seed and evaluation sequence replays the samples. Retaining sampled
+outputs requires an explicit dataset update. Historical evidence remains on
+the original snapshot; decoding does not invent a live observation history.
+
 A source change is an ordered add, correction, or deletion at an
 expected revision. All affected registered queries are recomputed
 against the same candidate source revision. One atomic store commit

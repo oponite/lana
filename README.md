@@ -70,6 +70,29 @@ The optional integrations connect Lana 4.1 to JSON callers, MCP hosts,
 Jupyter, VS Code, and Neovim through the Rust CLI and persistent worker.
 See [`integrations/README.md`](integrations/README.md).
 
+## Persistent Information
+
+Save a finite law in a dataset, reopen it, and use it as native Information:
+
+```lana
+let saved = dataset_snapshot("beliefs", null);
+let rows = dataset_values(saved);
+let output = sample_value(sample(rows[0].value));
+```
+
+Loading and sampling leave the saved law unchanged. Sampling draws from the
+configured random stream; outputs are stored only through an explicit update.
+Run the [complete example](examples/persistent_information.lana) with:
+
+```bash
+lana run examples/persistent_information.lana -- /tmp/lana-beliefs
+```
+
+Run it again to reopen the same law. Add a batch ID after the store path to
+retain the sampled outputs. Loaded rows are immutable captures; they do not
+restore a live subscription. Reuse one loaded array to preserve its shared
+dependencies. See the [dataset contract](docs/spec/SPEC.md#dataset-history-calls).
+
 ## Live programs
 
 Run `lana live examples/live.lana` to start a foreground session. The command

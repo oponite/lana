@@ -34,3 +34,5 @@ ghost_*/
 # Retain historical Lana proposals in version control.
 !docs/lip/archive/
 !docs/lip/archive/**
+/experiments/
+/results/

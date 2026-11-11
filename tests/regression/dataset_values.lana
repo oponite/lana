@@ -1,0 +1,94 @@
+import "std/core" as info;
+
+fn values_plan(source) { return materialize(source); }
+fn draw_saved(law) { return sample_value(sample(law)); }
+
+let path = args()[0];
+let mode = args()[1];
+store_open(path);
+if (mode == "write") {
+    dataset_source("s");
+    dataset_source("outputs");
+    dataset_query("q", ["s"], "values_plan", "v1");
+    dataset_query("out", ["outputs"], "values_plan", "v1");
+    let law = snapshot(info.distribution([[10, 0.25], [20, 0.75]]));
+    let independent = snapshot(info.distribution([[10, 0.25], [20, 0.75]]));
+    let joint_law = joint correlated (x, y) with support: [[0, 10, 0.25], [1, 20, 0.75]];
+    let captured_joint = snapshot(joint_law);
+    state belief = state(p: 0.25, d_re: 0.125, d_im: -0.25);
+    dataset_apply("s", store_current_revision(), "initial", [
+        {op: "add", id: "a", row: {value: law, aligned: snapshot(law + 1), repeated: snapshot(law * 0), independent: independent,
+            nested: {items: [law, belief]}, choices: snapshot(possibility([1, 2])), joint_law: captured_joint, joint_alias: captured_joint}},
+        {op: "add", id: "b", row: {value: snapshot(law + 2)}}
+    ]);
+    print("DATASET_VALUES_WRITTEN");
+} else {
+    if (mode == "wrong_type") { print(dataset_values(1)); }
+    let saved = dataset_snapshot("q", null);
+    if (mode == "corrupt") { map_set(saved, "format", "broken"); }
+    let revision_before = store_current_revision();
+    let saved_before = json_stringify(saved);
+    let values = dataset_values(saved);
+    assert(array_length(values) == 2, "ordered rows load natively");
+    let first = values[0];
+    let law = first.value;
+    assert(type_of(first.nested.items[1]) == "state", "native State");
+    assert(first.nested.items[1].p == 0.25, "State probability");
+    assert(first.nested.items[1].d_re == 0.125, "State real disposition");
+    assert(first.nested.items[1].d_im == -0.25, "State imaginary disposition");
+    let sum = law + first.aligned;
+    assert(inspect_information(sum).support[0].value == 21, "aligned first world");
+    assert(inspect_information(sum).support[1].value == 41, "aligned second world");
+    let across_rows = law + values[1].value;
+    assert(inspect_information(across_rows).support[0].value == 22, "cross-row dependency");
+    assert(inspect_information(across_rows).support[1].value == 42, "cross-row second world");
+    let repeated_sum = law + first.repeated;
+    assert(inspect_information(repeated_sum).support[1].value == 20, "repeated worlds stay aligned");
+    let nested_sum = law + first.nested.items[0];
+    assert(inspect_information(nested_sum).support[1].value == 40, "nested dependency");
+    assert(inspect_information(first.choices).form == "possibility", "native unweighted Possibility");
+    assert(inspect_information(first.joint_law).form == "joint", "native finite Joint");
+    let refined = condition(law, 10);
+    assert(resolve(refined) == 10, "pure conditioning of loaded law");
+    if (mode == "resolve") { print(resolve(law)); }
+    if (mode == "sample_possibility") { print(sample_value(sample(first.choices))); }
+    if (mode == "independent") { print(law + first.independent); }
+    if (mode == "separate_load") { print(law + dataset_values(saved)[0].value); }
+    if (mode == "mutate") { values[0].nested.items[0] = 7; }
+    if (mode == "mutate_array") { array_push(values, {}); }
+    if (mode == "mutate_row") { map_set(values[0], "extra", 7); }
+    if (mode == "mutate_nested") { map_set(values[0].nested, "extra", 7); }
+    let inspection_before = json_stringify(inspect_information(law));
+    let draws = array_new(0);
+    let i = 0;
+    while (i < 128) {
+        let picked = draw_saved(law);
+        let supported = picked == 10;
+        if (picked == 20) { supported = true; }
+        assert(supported, "every sample belongs to the saved support");
+        array_push(draws, picked);
+        i = i + 1;
+    }
+    assert(inspection_before == json_stringify(inspect_information(law)), "sampling leaves native law unchanged");
+    assert(json_stringify(saved) == saved_before, "loading and sampling leave saved snapshot unchanged");
+    assert(store_current_revision() == revision_before, "loading and sampling publish nothing");
+    let outputs = dataset_values(dataset_snapshot("out", null));
+    if (array_length(outputs) == 1) {
+        assert(json_stringify(outputs[0].draws) == json_stringify(draws), "published outputs reload exactly");
+    }
+    let publish = mode == "publish";
+    if (mode == "retry_publish") { publish = true; }
+    if (publish) {
+        dataset_query("q", ["s"], "values_plan", "v1");
+        dataset_query("out", ["outputs"], "values_plan", "v1");
+        let changes = [{op: "add", id: "run-42", row: {draws: draws}}];
+        let expected = revision_before;
+        if (mode == "retry_publish") { expected = expected - 1; }
+        let published = dataset_apply("outputs", expected, "run-42", changes);
+        assert(dataset_apply("outputs", expected, "run-42", changes) == published, "identical retry publishes once");
+        assert(store_current_revision() == expected + 1, "one output publication");
+        assert(json_stringify(dataset_snapshot("q", null)) == saved_before, "output publication preserves source law");
+    }
+    print(json_stringify(draws));
+    print("DATASET_VALUES_PASS");
+}

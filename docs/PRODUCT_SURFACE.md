@@ -33,6 +33,14 @@ still contains two alternatives after the observation.
 
 `snapshot` captures immutable data without a live subscription.
 
+Persistent Information stores a supported finite law once and reloads it as a
+native value with `dataset_values(dataset_snapshot(query_id, revision))`.
+Sampling is explicit and leaves the law unchanged; keeping results requires a
+dataset update. The immutable row array preserves shared alternatives within
+one load. Separate loads create fresh identity contexts. The
+[persistent Information example](../examples/persistent_information.lana)
+shows reopening a law and optionally retaining sampled outputs.
+
 Separate possibilities do not imply independence. Operations preserve declared shared dependencies. State distributions do not automatically become Core distributions.
 Opaque support does not promise arbitrary exact inference.
 
@@ -52,6 +60,7 @@ Other bases support exact results for concrete States, but only sampling for Sta
 | `sample_value(sample)` | `sample_value` extracts the draw without establishing certainty. | Concrete sampled value |
 | `resolve(info)` | `resolve` extracts the only remaining result. | Concrete value |
 | `snapshot(value)` | `snapshot` captures current data without a live subscription. | Immutable captured value |
+| `dataset_values(snapshot)` | Reconstructs native rows and finite laws from a saved dataset snapshot. | Immutable row array |
 | `inspect_information(value)`<br>`lana inspect FILE --format json` | Reads current status and support without changing the value. | Inspection record or CLI JSON |
 | `evidence(value, label)`<br>`assume(value, label)` | `evidence` and `assume` attach evidence or assumption references. | Annotated value |
 | `derivation(value)`<br>`explain(value)` | `derivation` reads provenance. `explain` describes the value. | Derivation record or explanation string |

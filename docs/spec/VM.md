@@ -63,6 +63,14 @@ Before materializing a projected, product, coupled, or network law, check cardin
 
 Host ID 220 implements `snapshot`. It copies the current value of every live input, removes live links, and records the captured revision. Joint rows, weights, path guards, and dependency labels survive. Captured arrays and maps reject writes. Capture uses the VM budget, rejects nesting beyond 64, and publishes nothing on failure.
 
+Host ID 222 implements `dataset_values`. The runtime validates the complete
+dataset snapshot and uses one decoding context for all rows, preserving finite
+dependency alignment and joint aliases. Returned arrays and maps are immutable.
+The call uses existing snapshot size, depth, and finite-support limits and
+returns no partial array on failure. It performs no I/O or RNG operations.
+Each call creates fresh VM-local identities. Historical evidence stays on the
+input snapshot; decoding restores neither executable code nor live subscriptions.
+
 ## State distributions and measurement
 
 A `STATE` stores binary64 `p`, `d_re`, and `d_im` with metadata. A `STATE_DIST` is an immutable VM-owned tree: `DIRAC` holds a state, `APPEND` holds two children, and `TRANSFORM` holds a child and a registered transform. Moves share nodes inside one VM. Task transfer copies the tree and metadata without sharing VM pointers. APPEND-generated states have empty metadata. Transforms retain metadata from the sampled input.

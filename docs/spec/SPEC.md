@@ -543,12 +543,12 @@ with `durability: "uncertain"` and the store path. The failed handle is closed;
 reopen and inspect the revision or receipt before retrying. No automatic retry
 is performed. Worker error objects preserve these optional diagnostic fields.
 
-## Dataset history calls (all six calls implemented)
+## Dataset history calls
 
 Existing `dataset`, `filter`, `map`, `select`, `limit`, `sort`,
 `group_by`, `aggregate`, `join`, `materialize`, and plan `explain`
 retain their calls and definite-selection behavior. After
-`store_open`, six ordinary library calls add versioned history:
+`store_open`, ordinary library calls expose versioned history and native values:
 
 | Call | Result |
 | --- | --- |
@@ -556,6 +556,7 @@ retain their calls and definite-selection behavior. After
 | `dataset_query(id, source_ids, plan_name, calculation_version)` | Register one named pure plan and its initial snapshot. |
 | `dataset_apply(source_id, expected_revision, batch_id, changes)` | Atomically publish source and dependent query revisions. |
 | `dataset_snapshot(query_id, revision)` | Return an immutable historical snapshot; null revision means current. |
+| `dataset_values(snapshot)` | Purely reconstruct an immutable array of native row maps from a validated snapshot. |
 | `dataset_evidence(snapshot, output_id)` | Return one output row's typed derivation and source IDs. |
 | `dataset_exclusions(snapshot)` | Return ordered excluded-source decisions. |
 
@@ -616,6 +617,31 @@ canonical field order; nodes preserve revision, kind, operation, earlier input
 indices, label, function, line, exactness, details, outcome, and reason. No
 process-local derivation identity, pointer, executable closure, or autodiff
 handle is serialized. Reload assigns fresh VM-local evidence identities.
+
+`dataset_values(snapshot)` validates the complete supplied snapshot before
+returning any values. It performs no store access and needs no query rebind.
+It restores ordinary fields, the stored `STATE` parameters, and supported finite
+Possibility, Distribution, and Joint cells, including nested arrays and maps.
+Optional State metadata not represented by the existing encoding is outside
+this reconstruction guarantee. Containers are immutable. Historical evidence
+remains available through `dataset_evidence` on the original snapshot.
+
+All rows share one decoding context. Repeated dependency labels preserve
+aligned worlds, including equal outcomes from different worlds; distinct labels
+remain distinct. A repeated label must have compatible arity and weights; a
+joint relationship must have the same complete finite law. Inconsistent
+relationships fail with `LANA_ERR_CORRUPTION`. Separate calls allocate fresh
+contexts and do not imply cross-call correlation. Reuse one loaded array when
+alignment is required. Sampling the same loaded law twice still makes two draws.
+
+Loading neither samples nor observes. Existing `sample`, `sample_value`,
+`condition`, and `resolve` rules apply to the returned values. Explicit sampling
+advances the configured random stream, leaves the law and store unchanged, and
+replays under the same seed and evaluation sequence. Persisting outputs uses
+`dataset_apply` and its existing revision, query-rebind, and idempotency rules.
+A wrong input type raises `LANA_ERR_TYPE`; malformed snapshot data raises
+`LANA_ERR_CORRUPTION`. Unsupported forms and resource exhaustion retain their
+explicit errors. Failure returns no partial array and never writes the store.
 
 At evaluation, every operator sees one global store revision.
 Unresolved filter predicates or sort/group/join keys return

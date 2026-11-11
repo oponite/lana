@@ -703,6 +703,7 @@ pub const LANA_HOST_DATASET_SQLITE: u32 = 218;
 pub const LANA_HOST_DOCUMENT_EXTRACT: u32 = 219;
 pub const LANA_HOST_INFORMATION_SNAPSHOT: u32 = 220;
 pub const LANA_HOST_LIVE_REGISTER: u32 = 221;
+pub const LANA_HOST_DATASET_VALUES: u32 = 222;
 
 // LIP-024 async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -6521,6 +6522,7 @@ impl<'a> Vm<'a> {
                         | LANA_HOST_TYPE_OF
                         | LANA_HOST_FLOOR
                         | LANA_HOST_INFORMATION_SNAPSHOT
+                        | LANA_HOST_DATASET_VALUES
                 ))
                 || (ins.opcode == HostCall
                     && ins.b == LANA_HOST_ARRAY_PUSH

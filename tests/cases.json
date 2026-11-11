@@ -55,6 +55,7 @@
   {"name": "native_dataset_source", "command": ["{cli}", "run", "{root}/tests/regression/dataset_source_pass.lana"], "contains": ["DATASET_SOURCE_PASS"]},
   {"name": "native_dataset_query", "command": ["bash", "{root}/tests/conformance/durable/run_dataset_apply.sh", "{cli}", "{root}/tests/regression/dataset_query_pass.lana"], "contains": ["DATASET_QUERY_PASS"]},
   {"name": "native_dataset_uncertain_history", "command": ["{python}", "{root}/tests/test_dataset_uncertain_history.py", "{cli}", "{root}/tests/regression/dataset_uncertain_history.lana"], "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
+  {"name": "native_dataset_values", "command": ["{python}", "{root}/tests/test_dataset_values.py", "{cli}", "{root}/tests/regression/dataset_values.lana"], "contains": ["DATASET_VALUES_PASS"], "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_dataset_apply", "command": ["bash", "{root}/tests/conformance/durable/run_dataset_apply.sh", "{cli}", "{root}/tests/regression/dataset_apply_source_only.lana"], "contains": ["DATASET_APPLY_PASS"]},
   {"name": "native_document_extract", "command": ["bash", "{root}/tests/conformance/durable/run_document_extract.sh", "{cli}", "{root}/tests/regression/document_extract_pass.lana"], "contains": ["DOCUMENT_EXTRACT_PASS"]},
   {"name": "native_dataset_sqlite", "command": ["bash", "{root}/tests/conformance/durable/run_dataset_sqlite.sh", "{cli}", "{root}/tests/regression/dataset_sqlite_pass.lana"], "contains": ["DATASET_SQLITE_PASS"]},

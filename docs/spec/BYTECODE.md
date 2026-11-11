@@ -96,6 +96,10 @@ opcode or LABC format version; source using it emits existing LABC v5 so host
 observations have the Core refinement contract. Existing host IDs keep their
 meanings.
 
+Host ID 222 implements `dataset_values(snapshot)`, a pure reconstruction of
+native immutable rows from a validated dataset snapshot. It uses `HOST_CALL`;
+existing IDs, LABC layouts, and stored snapshot encodings remain unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

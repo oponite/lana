@@ -21,11 +21,11 @@ use lana_vm::{
     LANA_HOST_ADAPTER_FETCH, LANA_HOST_ADAPTER_LOAD, LANA_HOST_DATASET_APPLY,
     LANA_HOST_DATASET_EVIDENCE, LANA_HOST_DATASET_EXCLUSIONS, LANA_HOST_DATASET_QUERY,
     LANA_HOST_DATASET_SNAPSHOT, LANA_HOST_DATASET_SOURCE, LANA_HOST_DATASET_SQLITE,
-    LANA_HOST_DOCUMENT_EXTRACT, LANA_HOST_EXECUTION_AUTHORIZE, LANA_HOST_EXECUTION_CAPABILITY,
-    LANA_HOST_EXECUTION_EXECUTE, LANA_HOST_FUTURE_MESSAGE, LANA_HOST_LEDGER_APPEND,
-    LANA_HOST_LEDGER_QUERY, LANA_HOST_POLICY_EVALUATE, LANA_HOST_POLICY_STORE_DECISION,
-    LANA_HOST_RULES_ADD_COUNTEREXAMPLE, LANA_HOST_RULES_INSPECT, LANA_HOST_RULES_LEARN,
-    LANA_HOST_RULES_PREDICT, LANA_HOST_RULES_ROLLBACK, LANA_HOST_RULES_SAVE,
+    LANA_HOST_DATASET_VALUES, LANA_HOST_DOCUMENT_EXTRACT, LANA_HOST_EXECUTION_AUTHORIZE,
+    LANA_HOST_EXECUTION_CAPABILITY, LANA_HOST_EXECUTION_EXECUTE, LANA_HOST_FUTURE_MESSAGE,
+    LANA_HOST_LEDGER_APPEND, LANA_HOST_LEDGER_QUERY, LANA_HOST_POLICY_EVALUATE,
+    LANA_HOST_POLICY_STORE_DECISION, LANA_HOST_RULES_ADD_COUNTEREXAMPLE, LANA_HOST_RULES_INSPECT,
+    LANA_HOST_RULES_LEARN, LANA_HOST_RULES_PREDICT, LANA_HOST_RULES_ROLLBACK, LANA_HOST_RULES_SAVE,
     LANA_HOST_STORE_COMMIT, LANA_HOST_STORE_COMMIT_IF, LANA_HOST_STORE_CURRENT_REVISION,
     LANA_HOST_STORE_DELETE, LANA_HOST_STORE_GET, LANA_HOST_STORE_GET_AT, LANA_HOST_STORE_OPEN,
     LANA_HOST_STORE_PUT, LANA_HOST_STORE_SCAN, LANA_HOST_STORE_SNAPSHOT, LANA_HOST_TREES_EXPLAIN,
@@ -438,6 +438,27 @@ impl StoreHost {
             LANA_HOST_DATASET_QUERY => self.dataset_query(vm, args, out),
             LANA_HOST_DATASET_APPLY => self.dataset_apply(vm, args, out),
             LANA_HOST_DATASET_SNAPSHOT => self.dataset_snapshot(args, out),
+            LANA_HOST_DATASET_VALUES => {
+                let result = match args {
+                    [snapshot] => DatasetSnapshot::from_value(snapshot)
+                        .and_then(|snapshot| snapshot.native_rows(vm))
+                        .map_err(|error| {
+                            if error == LanaError::Schema {
+                                LanaError::Corruption
+                            } else {
+                                error
+                            }
+                        }),
+                    _ => Err(LanaError::Type),
+                };
+                match result {
+                    Ok(value) => {
+                        *out = value;
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
             LANA_HOST_DATASET_EVIDENCE => self.dataset_evidence(args, out),
             LANA_HOST_DATASET_EXCLUSIONS => self.dataset_exclusions(args, out),
             LANA_HOST_DOCUMENT_EXTRACT => self.document_extract(args, out),

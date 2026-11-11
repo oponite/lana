@@ -144,6 +144,7 @@ fn host_effect(id: u32) -> u32 {
         | Some("core_assign_weights")
         | Some("dataset_evidence")
         | Some("dataset_exclusions")
+        | Some("dataset_values")
         | Some("rules_learn")
         | Some("rules_predict")
         | Some("trees_fit")
