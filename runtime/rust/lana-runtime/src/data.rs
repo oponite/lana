@@ -242,7 +242,7 @@ fn json_value(parser: &mut JsonParser, depth: usize, heap: &lana_vm::heap::Heap)
 }
 
 /// An integer literal whose magnitude exceeds 2^53 is not exactly representable
-/// in binary64; LIP-023 §3 preserves it as a string. Returns false for any
+/// in binary64; docs/spec/SPEC.md data-interchange contract §3 preserves it as a string. Returns false for any
 /// token with a fraction or exponent.
 fn json_large_integer(token: &[u8]) -> bool {
     if token.iter().any(|&b| b == b'.' || b == b'e' || b == b'E') {

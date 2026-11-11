@@ -1,4 +1,4 @@
-//! LIP-002: lazy state-dist inspection.
+//! docs/spec/SPEC.md inspection contract: lazy state-dist inspection.
 //!
 //! A read-only serializer over the existing `STATE_DIST` DAG, mirroring
 //! `lana_vm_state_dist_inspect` in `6aacbde2f67f:vm/c/vm.c`. It reports the structural

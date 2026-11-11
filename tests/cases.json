@@ -8,7 +8,7 @@
   {"name": "native_import_cycle_rejected_a", "command": ["{cli}", "compile", "{root}/tests/regression/import_cycle_a.lana", "-o", "{work}/compiled.labc"], "expect_failure": true, "contains": ["LANA_ERR_ASSERTION"], "source_span": "{root}/tests/regression/import_cycle_a.lana", "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_import_cycle_rejected_b", "command": ["{cli}", "compile", "{root}/tests/regression/import_cycle_b.lana", "-o", "{work}/compiled.labc"], "expect_failure": true, "contains": ["LANA_ERR_ASSERTION"], "source_span": "{root}/tests/regression/import_cycle_b.lana", "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_import_math", "command": ["{cli}", "run", "{root}/tests/regression/import_math.lana"]},
-  {"name": "native_compile_density", "command": ["{cli}", "compile", "{root}/examples/basic-programs/belief.lana", "-o", "{work}/compiled.labc"]},
+  {"name": "native_compile_density", "command": ["{cli}", "compile", "{root}/tests/regression/measure_canonical.lana", "-o", "{work}/compiled.labc"]},
   {"name": "native_compile_information", "command": ["{cli}", "compile", "{root}/tests/regression/information.lana", "-o", "{work}/compiled.labc"]},
   {"name": "native_provenance", "command": ["{cli}", "run", "{root}/tests/regression/provenance.lana"]},
   {"name": "native_m4_types_pass", "command": ["{cli}", "compile", "{root}/tests/regression/m4_types_pass.lana", "-o", "{work}/compiled.labc"]},
@@ -46,7 +46,7 @@
   {"name": "native_adt_badvariant", "command": ["{cli}", "compile", "{root}/tests/regression/adt_badvariant.lana", "-o", "{work}/compiled.labc"], "expect_failure": true, "contains": ["unknown variant"], "source_span": "{root}/tests/regression/adt_badvariant.lana", "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_probability_constructor", "command": ["{cli}", "run", "{root}/tests/regression/probability_constructor.lana"], "contains": ["PROBABILITY_CONSTRUCTOR_PASS"]},
   {"name": "native_probability_identity", "workflow": "probability_identity"},
-  {"name": "native_run_source", "command": ["{cli}", "run", "{root}/examples/basic-programs/general.lana"]},
+  {"name": "native_run_source", "command": ["{cli}", "run", "{root}/tests/regression/measure_canonical.lana"]},
   {"name": "native_datasets_pass", "command": ["{cli}", "run", "{root}/tests/regression/datasets_pass.lana"], "contains": ["DATASETS_PASS"]},
   {"name": "native_information_snapshot", "command": ["{cli}", "run", "{root}/tests/regression/information_snapshot_pass.lana"], "contains": ["INFORMATION_SNAPSHOT_PASS"], "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_information_snapshot_mutation", "command": ["{cli}", "run", "{root}/tests/regression/information_snapshot_mutation.lana"], "expect_failure": true, "contains": ["LANA_ERR_UNSUPPORTED_OPERATION"]},
@@ -144,6 +144,6 @@
   {"name": "lana_local_install", "workflow": "install"},
   {"name": "native_decision_recommendation", "command": ["{cli}", "run", "{root}/tests/regression/decision_recommendation_pass.lana"], "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_decision_review", "command": ["{cli}", "run", "{root}/tests/regression/decision_review_pass.lana"], "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
-  {"name": "native_decision_value_of_information", "command": ["{cli}", "run", "{root}/examples/basic-programs/decision.lana"], "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
+  {"name": "native_decision_value_of_information", "command": ["{cli}", "run", "{root}/tests/regression/decision_value_of_information_pass.lana"], "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "lana_workflow_runner", "command": ["{python}", "{root}/tests/test_workflow_runner.py"], "contains": ["WORKFLOW_RUNNER_PASS"]}
 ]

@@ -79,7 +79,7 @@ fn set_state_matrix(t: &mut Tensor, batch: usize, values: [f64; 8]) {
     }
 }
 
-/// LIP-027: parse an optional trailing dtype string argument (the last of
+/// docs/spec/SPEC.md dtype contract: parse an optional trailing dtype string argument (the last of
 /// `argc` arguments). Returns `None` for an invalid dtype string; callers must
 /// already have checked argc is 1 or 2.
 fn tensor_optional_dtype(arguments: &[Value], argc: usize) -> Option<TensorDtype> {
@@ -459,7 +459,7 @@ pub const LANA_HOST_CORRELATED: u32 = 54;
 // both the C11 VM and the Rust VM at id 55.
 pub const LANA_HOST_SURPRISAL: u32 = 55;
 
-// LIP-004 first-class tensors. Present in both the C11 VM and the Rust VM at
+// docs/spec/SPEC.md tensor contract first-class tensors. Present in both the C11 VM and the Rust VM at
 // ids 56-73, so a `.labc` assembled by either backend runs identically under
 // both.
 pub const LANA_HOST_TENSOR_ALLOC: u32 = 56;
@@ -481,13 +481,13 @@ pub const LANA_HOST_TENSOR_MIN: u32 = 71;
 pub const LANA_HOST_TENSOR: u32 = 72;
 pub const LANA_HOST_TENSOR_COMPLEX: u32 = 73;
 
-// LIP-012 capability grant/revoke. Present in both the C11 VM and the Rust VM
+// docs/spec/SPEC.md capability contract capability grant/revoke. Present in both the C11 VM and the Rust VM
 // at ids 74-75, so a `.labc` assembled by either backend runs identically under
 // both.
 pub const LANA_HOST_GRANT: u32 = 74;
 pub const LANA_HOST_REVOKE: u32 = 75;
 
-// LIP-022 §1 immutable sets. Present in both the C11 VM and the Rust VM at
+// docs/spec/SPEC.md collections contract §1 immutable sets. Present in both the C11 VM and the Rust VM at
 // ids 76-81, so a `.labc` assembled by either backend runs identically under
 // both.
 pub const LANA_HOST_SET_NEW: u32 = 76;
@@ -497,33 +497,33 @@ pub const LANA_HOST_SET_UNION: u32 = 79;
 pub const LANA_HOST_SET_INTERSECT: u32 = 80;
 pub const LANA_HOST_SET_DIFFERENCE: u32 = 81;
 
-// LIP-016 installed stdlib: read an environment variable. Present in both the
+// docs/spec/SPEC.md standard-library contract installed stdlib: read an environment variable. Present in both the
 // C11 VM and the Rust VM at id 82.
 pub const LANA_HOST_GETENV: u32 = 82;
-// LIP-016 stdlib: reseed the RNG and floor a number. Present in both VMs.
+// docs/spec/SPEC.md standard-library contract stdlib: reseed the RNG and floor a number. Present in both VMs.
 pub const LANA_HOST_RANDOM_SEED: u32 = 83;
 pub const LANA_HOST_FLOOR: u32 = 84;
-// LIP-023 data interchange: parse a number from text. Present in both VMs.
+// docs/spec/SPEC.md data-interchange contract data interchange: parse a number from text. Present in both VMs.
 pub const LANA_HOST_STRING_TO_NUMBER: u32 = 85;
-// LIP-023 data interchange: runtime type name of a value. Present in both VMs.
+// docs/spec/SPEC.md data-interchange contract data interchange: runtime type name of a value. Present in both VMs.
 pub const LANA_HOST_TYPE_OF: u32 = 86;
-// LIP-021 §3 explicit formatting. Present in both VMs.
+// docs/spec/SPEC.md text contract §3 explicit formatting. Present in both VMs.
 pub const LANA_HOST_FORMAT: u32 = 87;
 pub const LANA_HOST_FORMAT_NUMBER: u32 = 88;
-// LIP-021 §1/§4 Unicode code points and simple case mapping. Present in both VMs.
+// docs/spec/SPEC.md text contract §1/§4 Unicode code points and simple case mapping. Present in both VMs.
 pub const LANA_HOST_CHAR_LENGTH: u32 = 89;
 pub const LANA_HOST_STRING_CODEPOINT_SLICE: u32 = 90;
 pub const LANA_HOST_TO_UPPER: u32 = 91;
 pub const LANA_HOST_TO_LOWER: u32 = 92;
-// LIP-021 §2 regular expressions. Present in both VMs.
+// docs/spec/SPEC.md text contract §2 regular expressions. Present in both VMs.
 pub const LANA_HOST_REGEX_COMPILE: u32 = 93;
 pub const LANA_HOST_REGEX_MATCH: u32 = 94;
 pub const LANA_HOST_REGEX_SEARCH: u32 = 95;
 pub const LANA_HOST_REGEX_REPLACE: u32 = 96;
-// LIP-004 §5 explicit GPU matmul. Present in both VMs at id 97.
+// docs/spec/SPEC.md tensor contract §5 explicit GPU matmul. Present in both VMs at id 97.
 pub const LANA_HOST_GPU_MATMUL: u32 = 97;
 
-// LIP-005 linear algebra on STATEs. Present in both the C11 VM and the Rust VM
+// docs/spec/SPEC.md state linear-algebra contract linear algebra on STATEs. Present in both the C11 VM and the Rust VM
 // at ids 98-110, so a `.labc` assembled by either backend runs identically
 // under both.
 pub const LANA_HOST_DENSITY_OPERATOR: u32 = 98;
@@ -540,20 +540,20 @@ pub const LANA_HOST_TRACE_DISTANCE: u32 = 108;
 pub const LANA_HOST_IS_SEPARABLE: u32 = 109;
 pub const LANA_HOST_TO_STATE: u32 = 110;
 
-// LIP-011 reverse-mode automatic differentiation. Present in both the C11 VM
+// docs/spec/SPEC.md autodiff contract reverse-mode automatic differentiation. Present in both the C11 VM
 // and the Rust VM at ids 111-112, so a `.labc` assembled by either backend
 // runs identically under both.
 pub const LANA_HOST_GRAD: u32 = 111;
 pub const LANA_HOST_VJP: u32 = 112;
 
-// LIP-006 auditable, replayable training primitive. Present in both the C11 VM
+// docs/spec/SPEC.md training contract auditable, replayable training primitive. Present in both the C11 VM
 // and the Rust VM at ids 113-115, so a `.labc` assembled by either backend
 // runs identically under both.
 pub const LANA_HOST_SGD: u32 = 113;
 pub const LANA_HOST_ADAM: u32 = 114;
 pub const LANA_HOST_TRAIN: u32 = 115;
 
-// LIP-009 Bayesian inference as a first-class training mode. Present in both
+// docs/spec/SPEC.md inference contract Bayesian inference as a first-class training mode. Present in both
 // the C11 VM and the Rust VM at ids 116-119, so a `.labc` assembled by either
 // backend runs identically under both.
 pub const LANA_HOST_MCMC: u32 = 116;
@@ -561,17 +561,17 @@ pub const LANA_HOST_VI: u32 = 117;
 pub const LANA_HOST_SMC: u32 = 118;
 pub const LANA_HOST_INFER: u32 = 119;
 
-// LIP-010 incremental / online learning. Present in both the C11 VM and the
+// docs/spec/SPEC.md incremental-training contract incremental / online learning. Present in both the C11 VM and the
 // Rust VM at id 120, so a `.labc` assembled by either backend runs identically
 // under both.
 pub const LANA_HOST_UPDATE: u32 = 120;
 
-// LIP-014 whole-run reproducibility and resumability. Present in both the C11
+// docs/spec/SPEC.md replay contract whole-run reproducibility and resumability. Present in both the C11
 // VM and the Rust VM at id 121, so a `.labc` assembled by either backend runs
 // identically under both.
 pub const LANA_HOST_RESUME: u32 = 121;
 
-// LIP-007 differentiable STATE tensors. Present in both the C11 VM and the
+// docs/spec/SPEC.md STATE-tensor contract differentiable STATE tensors. Present in both the C11 VM and the
 // Rust VM at ids 122-125, so a `.labc` assembled by either backend runs
 // identically under both.
 pub const LANA_HOST_STATE_TENSOR: u32 = 122;
@@ -595,24 +595,24 @@ pub const LANA_HOST_POLICY_EVALUATE: u32 = 148;
 pub const LANA_HOST_POLICY_STORE_DECISION: u32 = 149;
 pub const LANA_HOST_LEDGER_APPEND: u32 = 150;
 pub const LANA_HOST_LEDGER_QUERY: u32 = 151;
-// LIP-015 §3, §5 data layer: MVCC reads, optimistic commit, adapters.
+// docs/spec/SPEC.md data layer: MVCC reads, optimistic commit, adapters.
 pub const LANA_HOST_STORE_GET_AT: u32 = 152;
 pub const LANA_HOST_STORE_SNAPSHOT: u32 = 153;
 pub const LANA_HOST_STORE_COMMIT_IF: u32 = 154;
 pub const LANA_HOST_ADAPTER_LOAD: u32 = 155;
 pub const LANA_HOST_ADAPTER_FETCH: u32 = 156;
-// LIP-018 two-way FFI.
+// docs/spec/SPEC.md FFI contract two-way FFI.
 pub const LANA_HOST_FFI_DECLARE: u32 = 157;
 pub const LANA_HOST_FFI_LOAD: u32 = 158;
 pub const LANA_HOST_FFI_CALL: u32 = 159;
-// LIP-019 networking and HTTP.
+// docs/spec/SPEC.md network contract networking and HTTP.
 pub const LANA_HOST_HTTP_GET: u32 = 160;
 pub const LANA_HOST_HTTP_POST: u32 = 161;
 pub const LANA_HOST_SOCKET_CONNECT: u32 = 162;
 pub const LANA_HOST_SOCKET_SEND: u32 = 163;
 pub const LANA_HOST_SOCKET_RECV: u32 = 164;
 pub const LANA_HOST_SOCKET_CLOSE: u32 = 165;
-// LIP-027: cast a tensor to another real dtype.
+// docs/spec/SPEC.md dtype contract: cast a tensor to another real dtype.
 pub const LANA_HOST_TENSOR_CAST: u32 = 166;
 pub const LANA_HOST_TENSOR_RESHAPE: u32 = 167;
 pub const LANA_HOST_TENSOR_TRANSPOSE: u32 = 168;
@@ -632,7 +632,7 @@ pub const LANA_HOST_RANDOM_NORMAL: u32 = 181;
 pub const LANA_HOST_TENSOR_DEVICE: u32 = 182;
 pub const LANA_HOST_TENSOR_TO_DEVICE: u32 = 183;
 pub const LANA_HOST_TENSOR_TO_CPU: u32 = 184;
-// LIP-029 execution boundary. Rust-only: the C11 VM remains frozen at v1-v4.
+// docs/spec/SPEC.md execution contract execution boundary. Rust-only: the C11 VM remains frozen at v1-v4.
 pub const LANA_HOST_EXECUTION_CAPABILITY: u32 = 185;
 pub const LANA_HOST_EXECUTION_AUTHORIZE: u32 = 186;
 pub const LANA_HOST_EXECUTION_EXECUTE: u32 = 187;
@@ -671,7 +671,7 @@ pub const LANA_HOST_DOCUMENT_EXTRACT: u32 = 219;
 pub const LANA_HOST_INFORMATION_SNAPSHOT: u32 = 220;
 pub const LANA_HOST_LIVE_REGISTER: u32 = 221;
 
-// LIP-024 async/await. Present in both the C11 VM and the Rust VM at ids
+// docs/spec/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
 // `LanaHostCallId` enum in `6aacbde2f67f:vm/include/bytecode.h`), so a `.labc` assembled
 // by either backend runs identically under both.
@@ -966,13 +966,13 @@ pub struct Vm<'a> {
     configured_worker_count: usize,
     configured_task_limit: usize,
     tasks: Vec<Arc<Task>>,
-    /// The single-threaded event loop's ready queue (LIP-024 §6). Futures
+    /// The single-threaded event loop's ready queue (docs/spec/SPEC.md async contract §6). Futures
     /// become runnable in FIFO creation order; the loop always picks the oldest
     /// runnable future next, guaranteeing reproducible scheduling.
     ready_futures: VecDeque<Arc<Mutex<Future>>>,
     /// Futures awaiting a given future, keyed by `Arc::as_ptr` of the awaited
     /// future. When a future completes, its awaiters are made ready and
-    /// re-queued (LIP-024 §6 "Completion").
+    /// re-queued (docs/spec/SPEC.md async contract §6 "Completion").
     awaiters: HashMap<usize, Vec<Arc<Mutex<Future>>>>,
     /// True while the event loop is driving async frames. The dispatch loop
     /// breaks back to the event loop when the frame stack returns to
@@ -989,19 +989,19 @@ pub struct Vm<'a> {
     package_paths: HashMap<String, String>,
     breakpoint_line: Option<u32>,
     breakpoint_hit: bool,
-    /// LIP-018 two-way FFI: declared signatures and the single loaded library.
+    /// docs/spec/SPEC.md FFI contract two-way FFI: declared signatures and the single loaded library.
     /// `libloading` is unavailable on `wasm32`, so the loaded library is
     /// compiled out there and `ffi_load`/`ffi_call` return `UnsupportedOperation`.
     ffi_sigs: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
     ffi_lib: Option<libloading::Library>,
-    /// LIP-019 networking: open sockets, indexed by handle.
+    /// docs/spec/SPEC.md network contract networking: open sockets, indexed by handle.
     sockets: Vec<NetSocket>,
     pure_callback_depth: usize,
     evaluation_callback_depth: usize,
 }
 
-/// LIP-018 two-way FFI: a parsed C-style signature and the bounded set of
+/// docs/spec/SPEC.md FFI contract two-way FFI: a parsed C-style signature and the bounded set of
 /// marshallable types. `map`/`STATE`/`STATE_DIST`/`Information` are rejected.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FfiType {
@@ -1012,7 +1012,7 @@ enum FfiType {
     Array,
 }
 
-/// LIP-019 networking: an open socket. Plain TCP, or TLS-wrapped when the
+/// docs/spec/SPEC.md network contract networking: an open socket. Plain TCP, or TLS-wrapped when the
 /// `net-tls` feature is enabled (https). The wasm target disables `net-tls`
 /// and only ever holds plain sockets.
 enum NetSocket {
@@ -1021,7 +1021,7 @@ enum NetSocket {
     Tls(Box<rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>>),
 }
 
-/// LIP-019 networking: a network failure, mapped to a `Result` error reason.
+/// docs/spec/SPEC.md network contract networking: a network failure, mapped to a `Result` error reason.
 #[derive(Debug, PartialEq)]
 enum NetError {
     Timeout,
@@ -1141,7 +1141,7 @@ fn net_tls_config(verify: bool) -> std::result::Result<rustls::ClientConfig, Net
             .with_no_client_auth());
     }
 
-    // LIP-019 `verify:false` explicit opt-out: accept any server certificate.
+    // docs/spec/SPEC.md network contract `verify:false` explicit opt-out: accept any server certificate.
     #[derive(Debug)]
     struct AcceptAny;
     impl ServerCertVerifier for AcceptAny {
@@ -1758,7 +1758,7 @@ impl<'a> Vm<'a> {
     /// The dispatch loop, mirroring the body of `lana_vm_run`.
     fn dispatch_loop(&mut self, single_step: bool) -> LanaError {
         while self.running {
-            // The event loop (LIP-024 §6) drives async frames. When an async
+            // The event loop (docs/spec/SPEC.md async contract §6) drives async frames. When an async
             // frame returns or suspends, the frame stack returns to the depth
             // at which the event loop started; break back to the loop so it can
             // schedule the next ready future.
@@ -1805,7 +1805,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// Enqueue a future on the event loop's ready queue (LIP-024 §6). A future
+    /// Enqueue a future on the event loop's ready queue (docs/spec/SPEC.md async contract §6). A future
     /// is enqueued at most once: exhausted futures are skipped, and a future
     /// already in the queue is not re-enqueued.
     fn enqueue_future(&mut self, future: Arc<Mutex<Future>>) {
@@ -1825,7 +1825,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Run the single-threaded event loop to completion (LIP-024 §6). Pops the
+    /// Run the single-threaded event loop to completion (docs/spec/SPEC.md async contract §6). Pops the
     /// oldest ready future, pushes a fresh async frame restoring its registers,
     /// and drives the dispatch loop until the frame returns or suspends. When
     /// the ready queue is empty, the loop is done.
@@ -3079,7 +3079,7 @@ impl<'a> Vm<'a> {
                 LanaError::Ok
             }
             7 => {
-                // append (LIP-007): mean-state distribution-valued APPEND.
+                // append (docs/spec/SPEC.md STATE-tensor contract): mean-state distribution-valued APPEND.
                 let a = node.ad_a.as_ref().unwrap();
                 let b = node.ad_b.as_ref().unwrap();
                 let mut batch = 1;
@@ -3170,7 +3170,7 @@ impl<'a> Vm<'a> {
                 LanaError::Ok
             }
             8 => {
-                // measure (LIP-007): q[..., i] = Tr(ρ E_i).
+                // measure (docs/spec/SPEC.md STATE-tensor contract): q[..., i] = Tr(ρ E_i).
                 let s = node.ad_a.as_ref().unwrap();
                 let povm = node.ad_b.as_ref().unwrap();
                 let d = s.shape[s.ndim - 1];
@@ -3211,7 +3211,7 @@ impl<'a> Vm<'a> {
                 LanaError::Ok
             }
             9 => {
-                // transform (LIP-007): Φ(ρ) = Σ_k K_k ρ K_k†.
+                // transform (docs/spec/SPEC.md STATE-tensor contract): Φ(ρ) = Σ_k K_k ρ K_k†.
                 let s = node.ad_a.as_ref().unwrap();
                 let chan = node.ad_b.as_ref().unwrap();
                 let d = s.shape[s.ndim - 1];
@@ -3650,7 +3650,7 @@ impl<'a> Vm<'a> {
         let loss = &arguments[2];
         let optimizer_value = &arguments[3];
         let initial_params = &arguments[4];
-        // LIP-010: a live data root produces reactive parameters. Resolve the
+        // docs/spec/SPEC.md incremental-training contract: a live data root produces reactive parameters. Resolve the
         // current dataset and remember whether the data was reactive so the
         // result can be wired into the reactive DAG.
         let data_is_reactive = data.reactive.is_some();
@@ -3997,7 +3997,7 @@ impl<'a> Vm<'a> {
             }
         }
 
-        // LIP-014: keep the resolved dataset and effective batch size so
+        // docs/spec/SPEC.md replay contract: keep the resolved dataset and effective batch size so
         // `resume` can continue the run from any step. The dataset is
         // immutable, so a shallow clone (sharing the array/lazy payload) is
         // sufficient; strip the runtime metadata like the C11 VM does.
@@ -5231,7 +5231,7 @@ impl<'a> Vm<'a> {
     }
 
     /// Mean-field Gaussian variational inference via the reparameterization
-    /// trick and LIP-011 autodiff, mirroring `infer_vi` in `6aacbde2f67f:vm/c/vm.c`.
+    /// trick and docs/spec/SPEC.md autodiff contract autodiff, mirroring `infer_vi` in `6aacbde2f67f:vm/c/vm.c`.
     fn infer_vi(
         &mut self,
         model_fn: u32,
@@ -5828,7 +5828,7 @@ impl<'a> Vm<'a> {
                         LanaError::Ok
                     }
                     ValueKind::TrainingResult(_) if ins.c <= 1 => {
-                        // LIP-010: reactive parameters resolve to the current
+                        // docs/spec/SPEC.md incremental-training contract: reactive parameters resolve to the current
                         // training result, not the frozen one captured at `train`.
                         let effective = self.reactive_value(&source);
                         let ValueKind::TrainingResult(result) = &effective.kind else {
@@ -10895,7 +10895,7 @@ impl<'a> Vm<'a> {
             if kind != PureKind::Binary {
                 return LanaError::Type;
             }
-            // LIP-027: a scalar operand adopts the tensor's dtype.
+            // docs/spec/SPEC.md dtype contract: a scalar operand adopts the tensor's dtype.
             if matches!(left.kind, ValueKind::Tensor(_)) && matches!(right.kind, ValueKind::Number(_)) {
                 let ValueKind::Tensor(t) = &left.kind else { unreachable!() };
                 let ValueKind::Number(s) = &right.kind else { unreachable!() };
@@ -11564,7 +11564,7 @@ impl<'a> Vm<'a> {
                 }
             }
             _ if is_training_data => {
-                // LIP-010: a training data root's support is structural — a
+                // docs/spec/SPEC.md incremental-training contract: a training data root's support is structural — a
                 // single [x, target] observation.
                 let ValueKind::Array(array) = &replacement.kind else {
                     return Err(LanaError::InvalidParameters);
@@ -12487,7 +12487,7 @@ impl<'a> Vm<'a> {
                         Err(error) => error,
                     };
                 }
-                // LIP-027: optional out_dtype: named parameter. Defaults to the
+                // docs/spec/SPEC.md dtype contract: optional out_dtype: named parameter. Defaults to the
                 // input dtype when both match, else the higher-precision operand.
                 let out_dtype = if argc == 3 {
                     let ValueKind::String(s) = &arguments[2].kind else {
@@ -14113,7 +14113,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `ffi_declare(signature) -> index` (LIP-018): parse a C-style signature
+    /// `ffi_declare(signature) -> index` (docs/spec/SPEC.md FFI contract): parse a C-style signature
     /// and store it in the per-VM table, returning its index. Pure: no
     /// capability is required to declare a signature.
     fn host_ffi_declare(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -14132,7 +14132,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `ffi_load(path)` (LIP-018): dlopen a shared library. Requires the `ffi`
+    /// `ffi_load(path)` (docs/spec/SPEC.md FFI contract): dlopen a shared library. Requires the `ffi`
     /// capability; denial is `LANA_ERR_EXTERNAL`.
     fn host_ffi_load(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
@@ -14160,7 +14160,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `ffi_call(lib, fn, args) -> Result<T, E>` (LIP-018): invoke a declared
+    /// `ffi_call(lib, fn, args) -> Result<T, E>` (docs/spec/SPEC.md FFI contract): invoke a declared
     /// symbol. Requires the `ffi` capability. Returns a `{"ok": ...}` /
     /// `{"error": ...}` map; capability denial is `LANA_ERR_EXTERNAL`.
     #[cfg(not(target_arch = "wasm32"))]
@@ -14228,7 +14228,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// LIP-019 networking: error result `[false, reason]`, mirroring the
+    /// docs/spec/SPEC.md network contract networking: error result `[false, reason]`, mirroring the
     /// language `Result` tagged-pair that `result_error` and json_parse emit.
     fn net_error_result(&self, reason: &str, out: &mut Value) -> LanaError {
         let reason = match self.string_value(reason) { Ok(value) => value, Err(error) => return error };
@@ -14270,7 +14270,7 @@ impl<'a> Vm<'a> {
 
     /// Perform an HTTP request and build the `Result<HttpResponse, E>` tagged
     /// pair. On success the response map is rooted as Information with a
-    /// derivation recording the operation and URL (LIP-019 §4).
+    /// derivation recording the operation and URL (docs/spec/SPEC.md network contract §4).
     fn net_http_request(
         &mut self,
         method: &str,
@@ -14341,7 +14341,7 @@ impl<'a> Vm<'a> {
         for (name, value) in [("status", Value::number(response.status as f64)), ("headers", headers), ("trailers", trailers), ("body", body)] {
             if let Err(error) = resp.set(Arc::from(name), value, false) { return error; }
         }
-        // LIP-019 §4: root the response as Information with an evidence
+        // docs/spec/SPEC.md network contract §4: root the response as Information with an evidence
         // derivation recording the operation and URL, then wrap `[true, val]`.
         let resp_value = Value::map(Arc::new(Mutex::new(resp)));
         let mut rooted = match self.reactive_root(&resp_value, DerivationExactness::Exact) {
@@ -14364,7 +14364,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `http_get(url, headers, timeout_ms) -> Result<HttpResponse, E>` (LIP-019).
+    /// `http_get(url, headers, timeout_ms) -> Result<HttpResponse, E>` (docs/spec/SPEC.md network contract).
     fn host_http_get(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 3 {
             return LanaError::Type;
@@ -14417,7 +14417,7 @@ impl<'a> Vm<'a> {
         self.net_http_request("POST", url, Some(body), *timeout_ms, verify, &bytes, out)
     }
 
-    /// `socket_connect(host, port) -> Result<Socket, E>` (LIP-019).
+    /// `socket_connect(host, port) -> Result<Socket, E>` (docs/spec/SPEC.md network contract).
     fn host_socket_connect(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 2 {
             return LanaError::Type;
@@ -14442,7 +14442,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `socket_send(sock, bytes) -> Result<number, E>` (LIP-019).
+    /// `socket_send(sock, bytes) -> Result<number, E>` (docs/spec/SPEC.md network contract).
     fn host_socket_send(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 2 {
             return LanaError::Type;
@@ -14469,7 +14469,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `socket_recv(sock, max_bytes) -> Result<string, E>` (LIP-019).
+    /// `socket_recv(sock, max_bytes) -> Result<string, E>` (docs/spec/SPEC.md network contract).
     fn host_socket_recv(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 2 {
             return LanaError::Type;
@@ -14503,7 +14503,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `socket_close(sock)` (LIP-019).
+    /// `socket_close(sock)` (docs/spec/SPEC.md network contract).
     fn host_socket_close(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
             return LanaError::Type;
@@ -14523,7 +14523,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `run_async(future) -> value` (LIP-024 §4): run the event loop to
+    /// `run_async(future) -> value` (docs/spec/SPEC.md async contract §4): run the event loop to
     /// completion on the given future, then return its result.
     fn host_run_async(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
@@ -14553,7 +14553,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `future_all(futures) -> future` (LIP-024 §4): a composite future that
+    /// `future_all(futures) -> future` (docs/spec/SPEC.md async contract §4): a composite future that
     /// completes when all input futures complete, yielding an array of their
     /// results in input order.
     fn host_future_all(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -14596,7 +14596,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `future_race(futures) -> future` (LIP-024 §4): a composite future that
+    /// `future_race(futures) -> future` (docs/spec/SPEC.md async contract §4): a composite future that
     /// completes with the first input future to complete, yielding that
     /// future's result.
     fn host_future_race(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -14639,7 +14639,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `sleep(ms) -> future` (LIP-024 §4): a composite future that completes
+    /// `sleep(ms) -> future` (docs/spec/SPEC.md async contract §4): a composite future that completes
     /// after `ms` milliseconds, yielding `null`. The single-threaded VM blocks
     /// for the duration; WASM rejects this host call at dispatch (no clock).
     fn host_sleep(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -14666,15 +14666,15 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    // ===== LIP-015: lazy relational-algebra dataset engine =====
+    // ===== docs/spec/SPEC.md: lazy relational-algebra dataset engine =====
 
-    /// `dataset(source) -> dataset` (LIP-015): wrap a lazy source into a
+    /// `dataset(source) -> dataset` (docs/spec/SPEC.md): wrap a lazy source into a
     /// dataset plan. `source` must be a `Lazy` value.
     fn host_dataset(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
             return LanaError::Type;
         }
-        /* LIP-015 §3: accept either a lazy generator (the lazy path) or an
+        /* docs/spec/SPEC.md: accept either a lazy generator (the lazy path) or an
          * in-memory array of rows (the persistence / adapter load path). */
         if !matches!(arguments[0].kind, ValueKind::Lazy { .. } | ValueKind::Array(_)) {
             return LanaError::Type;
@@ -14928,7 +14928,7 @@ impl<'a> Vm<'a> {
     /// generator function for each index in `[0, bound)`, mirroring
     /// `dataset_materialize_source` in `6aacbde2f67f:vm/c/vm.c`.
     fn dataset_materialize_source(&mut self, lazy: &Value, scratch: u32) -> Result<Vec<Value>, LanaError> {
-        /* LIP-015 §3: an in-memory array source is returned as-is. */
+        /* docs/spec/SPEC.md: an in-memory array source is returned as-is. */
         if let ValueKind::Array(array) = &lazy.kind {
             let items = array.lock().unwrap();
             if self.dataset_work_remaining.is_some() && items.items.len() > 100_000 { return Err(LanaError::Limit); }
@@ -15460,7 +15460,7 @@ impl<'a> Vm<'a> {
         let op_name = op_names[dataset.op as usize];
         map.set(Arc::from("op"), Value::string(Arc::from(op_name)), false)?;
         if dataset.op == DatasetOp::Source {
-            /* LIP-015 §3: a source is either a lazy generator (report its bound)
+            /* docs/spec/SPEC.md: a source is either a lazy generator (report its bound)
              * or an in-memory array of rows (report the row count). */
             match &dataset.source.kind {
                 ValueKind::Lazy { bound, .. } => {
@@ -15849,7 +15849,7 @@ impl<'a> Vm<'a> {
                 return LanaError::Ok;
             }
         };
-        // LIP-023 §4: root the parsed value as Information and record the
+        // docs/spec/SPEC.md data-interchange contract §4: root the parsed value as Information and record the
         // source-text identity (SHA-256) so a decision that consumed the record
         // can be audited and replayed against the exact input.
         let mut rooted = match self.reactive_root(&value, DerivationExactness::Exact) {
@@ -17064,7 +17064,7 @@ fn utf8_encode(cp: u32) -> Vec<u8> {
     ]
 }
 
-/// A Thompson NFA regular-expression engine (LIP-021 §2), mirroring the C11
+/// A Thompson NFA regular-expression engine (docs/spec/SPEC.md text contract §2), mirroring the C11
 /// engine in `6aacbde2f67f:vm/c/vm.c`. Byte-oriented and linear-time (no backtracking).
 struct RegexCompiler<'a> {
     pattern: &'a [u8],
@@ -17428,7 +17428,7 @@ fn json_space(bytes: &[u8], pos: &mut usize) {
 }
 
 /// An integer literal whose magnitude exceeds 2^53 is not exactly representable
-/// in binary64; LIP-023 §3 preserves it as a string. Returns false for any
+/// in binary64; docs/spec/SPEC.md data-interchange contract §3 preserves it as a string. Returns false for any
 /// token with a fraction or exponent.
 fn json_large_integer(token: &[u8]) -> bool {
     if token.iter().any(|&b| b == b'.' || b == b'e' || b == b'E') {
@@ -18004,7 +18004,7 @@ fn pure_scalar_binary(left: &Value, right: &Value, kind: PureKind, operation: u3
 }
 
 // ---------------------------------------------------------------------------
-// LIP-005 linear algebra on STATEs. The four first-class value types
+// docs/spec/SPEC.md state linear-algebra contract linear algebra on STATEs. The four first-class value types
 // (NQubitState, Povm, Channel, Observable) are thin wrappers over a complex
 // tensor: a density operator is a d×d matrix, a POVM or channel is a
 // [k, d, d] stack of operators, and an observable is a d×d Hermitian matrix.
@@ -18650,10 +18650,10 @@ fn value_tensor(value: &Value) -> Option<&Arc<Tensor>> {
     }
 }
 
-// ===== LIP-007 differentiable STATE tensors =====
+// ===== docs/spec/SPEC.md STATE-tensor contract differentiable STATE tensors =====
 
 /// Validate a d×d density matrix stored as interleaved `[re, im]` row-major
-/// data. Checks Hermitian, PSD, and unit trace (LIP-005 §1.2).
+/// data. Checks Hermitian, PSD, and unit trace (docs/spec/SPEC.md state linear-algebra contract §1.2).
 fn linalg_validate_density_data(
     alloc: &Heap,
     data: &[f64],
@@ -20867,7 +20867,7 @@ mod tests {
 
     #[test]
     fn json_parse_roots_information_with_text_identity() {
-        // LIP-023 §4: the parsed value is an Information value whose derivation
+        // docs/spec/SPEC.md data-interchange contract §4: the parsed value is an Information value whose derivation
         // records the source-text identity (SHA-256).
         let (error, result) = run_chunk(
             "LOAD_STRING R0 7b2261223a317d\nHOST_CALL json_parse R0 1 R1\nLOAD_CONST R2 1\nARRAY_GET R1 R2 R3\nDERIVATION R3 R4\nRETURN R4\n",
@@ -21438,7 +21438,7 @@ mod tests {
         assert_eq!(error, LanaError::Capability);
     }
 
-    // LIP-005: linear algebra on STATEs. Each test mirrors a differential
+    // docs/spec/SPEC.md state linear-algebra contract: linear algebra on STATEs. Each test mirrors a differential
     // fixture in tests/conformance/differential/hostcalls/lip005_*.lasm.
 
     #[test]
@@ -21504,7 +21504,7 @@ mod tests {
         assert_eq!(result, "0.5");
     }
 
-    // LIP-006: auditable, replayable training primitive. These mirror the C
+    // docs/spec/SPEC.md training contract: auditable, replayable training primitive. These mirror the C
     // unit test tests/unit/test_training.c and the differential fixture
     // tests/conformance/differential/hostcalls/lip006_train.lasm.
 
@@ -21603,7 +21603,7 @@ mod tests {
         assert_eq!(result, "entangled");
     }
 
-    // --- LIP-007: differentiable STATE tensors ---
+    // --- docs/spec/SPEC.md STATE-tensor contract: differentiable STATE tensors ---
 
     #[test]
     fn lip007_state_tensor_measure() {

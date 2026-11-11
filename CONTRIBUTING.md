@@ -119,13 +119,15 @@ Release CI checks archive digests and runs both installed macOS slices after
 extraction. It also rebuilds source archives in a clean directory. Signing and
 notarization remain deferred. Release acceptance requires the gates in
 [AGENTS.md](AGENTS.md) and the [release checklist](docs/dev/RELEASE_CHECKLIST.md).
-Branch protection uses the check names in
-[.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md).
+Required branch-protection check contexts come from the live repository ruleset.
+Workflow job names are implementation evidence, not ruleset authority.
 
 ## Change process
 
-1. Language, bytecode, or VM changes require an accepted LIP (`docs/lip/`).
-2. Bug fixes, documentation, and tooling do not.
+1. Update the highest applicable authority before intentionally changing the
+   language, compiler contract, bytecode, or VM behavior.
+2. Record implemented design decisions in `DECISIONS.md` when their rationale
+   or compatibility boundary is not already clear from the authority document.
 3. Every source, bytecode, compiler, or VM change requires focused regression
    coverage.
 
@@ -141,4 +143,4 @@ Prefer existing patterns before adding dependencies.
 
 - [Governance](GOVERNANCE.md)
 - [Versioning](VERSIONING.md)
-- [LIP process](docs/lip/README.md)
+- [Implemented decisions](DECISIONS.md)

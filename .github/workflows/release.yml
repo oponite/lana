@@ -157,7 +157,7 @@ jobs:
           tar -C "$source_root" -xzf "$RUNNER_TEMP/lana-release-files/lana-${EXPECTED_VERSION}-source.tar.gz"
           python3 "$source_root/lana-${EXPECTED_VERSION}/tools/build.py" install --prefix "$source_root/install"
           "$source_root/install/bin/lana" version | grep -F "Lana ${EXPECTED_VERSION} (LABC v2,"
-          "$source_root/install/bin/lana" run "$source_root/lana-${EXPECTED_VERSION}/examples/basic-programs/belief.lana"
+          "$source_root/install/bin/lana" run "$source_root/lana-${EXPECTED_VERSION}/tests/regression/measure_canonical.lana"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

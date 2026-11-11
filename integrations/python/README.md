@@ -74,7 +74,7 @@ open:
 
 ```python
 with Lana() as lana:
-    started = lana.start_live("examples/live.lana")
+    started = lana.start_live("path/to/live-program.lana")
     assert started.ok, started.error
     handle = started.value["handle"]
     result = lana.observe_live(handle, "source", {"possibility": [2, 3]})

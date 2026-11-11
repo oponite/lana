@@ -72,7 +72,7 @@ pub struct Derivation {
     pub details: Arc<str>,
     pub outcome: DerivationOutcome,
     pub reason: Arc<str>,
-    /// LIP-011 reverse-mode autodiff fields, mirroring the `ad_*` fields of
+    /// docs/spec/SPEC.md autodiff contract reverse-mode autodiff fields, mirroring the `ad_*` fields of
     /// `LanaDerivation` in `6aacbde2f67f:vm/include/value.h`. `ad_op` is -1 for a leaf
     /// (input) node; 0=add 1=sub 2=mul 3=div 4=matmul 5=sum 6=mean. `ad_grad`
     /// is the accumulated cotangent, mutated in place by the backward pass, so

@@ -39,6 +39,30 @@ published v1-v2 set; later versions append without renumbering them.
 | 80-82 | DISTRIBUTION_BUILD, JOINT_CONDITION_MAP, OBSERVE_MAP |
 | 83-89 (v6) | VALUE_NEW, OBJECT_NEW, OO_GET, OO_SET, OO_CALL, OO_STATIC_CALL, OO_AS_INTERFACE |
 
+The established v2-v4 instructions migrated from the historical component
+contracts use these operands. `-` means zero or unused as required by the
+verifier.
+
+| Instruction | `a` | `b` | `c` | `imm` |
+| --- | --- | --- | --- | --- |
+| `ATTENUATE` | destination | source state or state distribution | factor register | - |
+| `TRACE_DISTANCE` | destination | left state | right state | - |
+| `APPEND_REDUNDANT` | left state | right state | destination | strength register |
+| `APPEND_FULL_REDUNDANCY` | left state | right state | destination | - |
+| `APPEND_COMPLEMENTARY` | left state | right state | destination | strength register |
+| `ADT_BUILD` | destination | first field register | field count | numeric variant-tag constant |
+| `ADT_CASE` | ADT value | numeric variant-tag constant | - | branch target |
+| `ADT_GET` | destination | ADT value | field index | - |
+| `LAZY` | destination | function index | bound register | - |
+| `FORCE` | destination | lazy value | index register | - |
+| `BOOTSTRAP` | destination | statistic function index | count register | data register |
+
+Textual assembly writes `LAZY Rdest function Rbound`, `FORCE Rdest Rlazy
+Rindex`, and `BOOTSTRAP Rdest Rdata Rcount function`; the assembler resolves
+function names and stores the internal operands above. `FORCE` and `BOOTSTRAP`
+are instructions, not host calls. The source compiler emits LABC v2 for these
+operations unless another feature requires a later version.
+
 In v5, `JOINT_CONDITION_MAP` and `OBSERVE_MAP` are the two-argument Core
 refinement instructions. Joint values take a named evidence map. Definite,
 Possibility, and Distribution values take an exact value or unweighted
@@ -217,5 +241,5 @@ MEASURE R0 R1 probability
 HALT
 ```
 
-The authority order is `../docs/papers/semantics.md`, `SPEC.md`, this document, then
+The authority order is `../papers/semantics.md`, `SPEC.md`, this document, then
 `VM.md`.

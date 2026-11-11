@@ -17,11 +17,10 @@ changing the language, change the highest applicable authority first.
 Lana is maintained by a single maintainer (BDFL). The maintainer is the final
 authority on all decisions.
 
-Language, bytecode, and VM changes are proposed and accepted through the LIP
-process (`docs/lip/`). A change to the contracts above requires an accepted LIP
-before implementation.
-
-Bug fixes, documentation, and tooling do not require a LIP.
+Maintain language contracts directly in the highest applicable authority before
+changing the implementation. Record an implemented design decision in
+`DECISIONS.md` when its rationale or compatibility boundary would otherwise be
+lost. The decision ledger does not override the authority documents.
 
 ## Compatibility promises
 

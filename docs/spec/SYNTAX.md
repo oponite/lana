@@ -5,6 +5,54 @@ current contract — the "what" of existing syntax. This document is the "how to
 design new syntax": the principles every new or changed language construct MUST
 satisfy. New syntax must satisfy both.
 
+## Language design charter
+
+Simple things must look simple, deep things must remain possible, and unusual
+behavior must be inspectable. The following constraints apply to the complete
+programmer-visible surface, not only grammar:
+
+1. Ordinary deterministic programs use familiar variables, functions, control
+   flow, arrays, maps, modules, and return values.
+2. Advanced semantics are opt-in and progressively disclosed.
+3. Established programming terminology is preferred over Lana-specific names
+   for established concepts.
+4. Common operations read as programmer intent; mathematical detail remains
+   available through explicit advanced APIs.
+5. Functions, control flow, and deterministic values retain conventional
+   behavior unless a Lana-specific feature is explicitly used.
+6. Lazy, unresolved, deferred, stochastic, and effectful behavior is explicit
+   and inspectable.
+7. High-level abstractions expose a concrete representation, plan, provenance,
+   or explanation where that information exists.
+8. Runtime values expose their type, origin, production path, resolution state,
+   dependencies, and the consequence of evaluation or measurement where
+   applicable.
+9. Diagnostics identify the offending value or source, expected contract,
+   failure reason, and a correction when one is known.
+10. Implementation details do not leak into ordinary source unless they give
+    useful control or understanding.
+11. STATE participates in the ordinary type system; basic use does not require
+    matrix knowledge, while advanced representation remains accessible.
+12. Added depth must not make unrelated or beginner code more complex.
+
+Before accepting a new or changed surface, record concise answers to these
+questions in the authority change or its review:
+
+1. Can a programmer guess what it does?
+2. Does it reuse an established concept and term where appropriate?
+3. Does the simple case remain simple?
+4. Is advanced behavior discoverable later?
+5. Can the programmer inspect and escape to a concrete representation?
+6. Is unusual behavior explicit?
+7. Is the failure mode actionable?
+8. Is it understandable under fatigue?
+9. Does it preserve compatibility or state the break directly?
+10. Does it add power without making unrelated code harder to understand?
+
+A negative answer requires explicit justification. This review supplements the
+twelve syntax rules and Acceptance Principle; it does not override mathematical
+or compatibility contracts.
+
 ## SYNTAX-1 — Tired-Friendly Readability
 
 Lana syntax MUST remain understandable under low attention and fatigue.

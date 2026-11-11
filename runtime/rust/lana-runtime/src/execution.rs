@@ -1,4 +1,4 @@
-//! LIP-029's narrow, origin-bound webhook execution boundary.
+//! docs/spec/SPEC.md execution contract's narrow, origin-bound webhook execution boundary.
 
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
