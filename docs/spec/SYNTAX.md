@@ -19,6 +19,10 @@ Each language operation MUST have one canonical syntax.
 Lana MUST NOT support multiple equivalent forms for the same operation unless
 compatibility requires it.
 
+Recorded exception (LIP-035): a statement may end with `;` or a line break. The
+canonical style omits `;`; it is kept for existing source and for placing two
+statements on one line.
+
 Example:
 
 ```lana

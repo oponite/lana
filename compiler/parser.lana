@@ -3,7 +3,39 @@ import "./syntax.lana" as syntax;
 
 fn parser_new(source) {
     let tokens = lexer.lex(source);
-    return [tokens, 0, tokens[0], false, [], array_length(tokens)];
+    return [tokens, 0, tokens[0], false, [], array_length(tokens), 0];
+}
+
+// True when the current token starts a line outside ( ) and [ ]; only such a line break
+// ends a statement, and each { opens a fresh level. parser[6] is the current statement's
+// first token, so the backward scan is bounded by one statement. Callers check this only
+// after an optional continuation matched, keeping semicolon-terminated code cheap.
+fn line_break_before(parser) {
+    let tokens = parser[0]; let index = parser[1];
+    if (index >= parser[5]) { return true; } if (index == 0) { return true; }
+    if (parser[2][2] == tokens[index - 1][2]) { return false; }
+    let depth = 0; let scan = index - 1; let stop = parser[6];
+    while (scan >= stop) {
+        let token = tokens[scan];
+        if (token[0] == "symbol") {
+            let text = token[1];
+            if (text == ")") { depth = depth + 1; } if (text == "]") { depth = depth + 1; } if (text == "}") { depth = depth + 1; }
+            if (text == "(") { if (depth == 0) { return false; } depth = depth - 1; }
+            if (text == "[") { if (depth == 0) { return false; } depth = depth - 1; }
+            if (text == "{") { if (depth == 0) { return true; } depth = depth - 1; }
+        }
+        scan = scan - 1;
+    }
+    return true;
+}
+fn at_statement_end(parser) {
+    if (matches(parser, ";")) { return true; } if (matches(parser, "}")) { return true; }
+    if (matches(parser, "<eof>")) { return true; } return line_break_before(parser);
+}
+fn end_statement(parser) {
+    if (matches(parser, ";")) { take(parser); return null; }
+    if (!at_statement_end(parser)) { parse_error(current(parser), string_concat("end the statement with a new line or ;, got ", current_text(parser))); }
+    return null;
 }
 fn current(parser) { return parser[2]; }
 fn current_text(parser) { return parser[2][1]; }
@@ -318,7 +350,7 @@ fn parse_type_declaration(parser, line, column) {
     expect_token(parser, "="); let variants = array_new(0);
     array_push(variants, parse_variant(parser));
     while (matches(parser, "|")) { take(parser); array_push(variants, parse_variant(parser)); }
-    expect_token(parser, ";"); return syntax.type_node(name, params, variants, line, column);
+    end_statement(parser); return syntax.type_node(name, params, variants, line, column);
 }
 
 fn parse_basic_primary(parser, value) {
@@ -367,7 +399,7 @@ fn parse_basic_primary(parser, value) {
     if (value[0] != "identifier") {
         parse_error(value, string_concat("expected expression, got ", string_concat(value[0], string_concat(" ", value[1]))));
     }
-    if (matches(parser, "(")) { return syntax.call_node(text, parse_call_arguments(parser, text), line, column); }
+    if (matches(parser, "(")) { if (!line_break_before(parser)) { return syntax.call_node(text, parse_call_arguments(parser, text), line, column); } }
     return syntax.name_node(text, line, column);
 }
 
@@ -408,16 +440,18 @@ fn parse_primary(parser) {
     }
     let postfix = true;
     while (postfix) {
-        if (matches(parser, "[")) {
+        // Index, field, and call continuations must stay on the statement's line.
+        if (matches(parser, "[")) { if (line_break_before(parser)) { postfix = false; } else {
             take(parser); let positions = parse_index_positions(parser); expect_token(parser, "]"); node = syntax.index_node(node, positions, line, column);
-        } else {
-            if (matches(parser, ".")) {
+        } } else {
+            if (matches(parser, ".")) { if (line_break_before(parser)) { postfix = false; } else {
                 take(parser); let field_token = take(parser); let field = field_token[1];
-                if (matches(parser, "(")) {
+                let method_call = matches(parser, "("); if (method_call) { method_call = !line_break_before(parser); }
+                if (method_call) {
                     if (node[0] == 21) { node = syntax.call_node(string_concat(node[1], ".", field), parse_arguments(parser), line, column); }
                     else { node = [46, node, field, parse_arguments(parser), field_token[2], field_token[3]]; }
                 } else { node = syntax.field_node(node, field, field_token[2], field_token[3]); }
-            } else { postfix = false; }
+            } } else { postfix = false; }
         }
     }
     return node;
@@ -432,8 +466,9 @@ fn parse_unary(parser) {
 fn parse_factor(parser) {
     let value = parse_unary(parser); let scanning = true;
     while (scanning) {
-        if (matches(parser, "*")) { let op = take(parser); value = syntax.binary_node(op[1], value, parse_unary(parser), op[2], op[3]); }
-        else { if (matches(parser, "/")) { let op = take(parser); value = syntax.binary_node(op[1], value, parse_unary(parser), op[2], op[3]); } else { scanning = false; } }
+        let operator = matches(parser, "*"); if (!operator) { operator = matches(parser, "/"); }
+        if (operator) { operator = !line_break_before(parser); }
+        if (operator) { let op = take(parser); value = syntax.binary_node(op[1], value, parse_unary(parser), op[2], op[3]); } else { scanning = false; }
     }
     return value;
 }
@@ -441,8 +476,9 @@ fn parse_factor(parser) {
 fn parse_term(parser) {
     let value = parse_factor(parser); let scanning = true;
     while (scanning) {
-        if (matches(parser, "+")) { let op = take(parser); value = syntax.binary_node(op[1], value, parse_factor(parser), op[2], op[3]); }
-        else { if (matches(parser, "-")) { let op = take(parser); value = syntax.binary_node(op[1], value, parse_factor(parser), op[2], op[3]); } else { scanning = false; } }
+        let operator = matches(parser, "+"); if (!operator) { operator = matches(parser, "-"); }
+        if (operator) { operator = !line_break_before(parser); }
+        if (operator) { let op = take(parser); value = syntax.binary_node(op[1], value, parse_factor(parser), op[2], op[3]); } else { scanning = false; }
     }
     return value;
 }
@@ -454,17 +490,20 @@ fn is_comparison(text) {
 }
 
 fn parse_expression(parser) {
-    let value = parse_term(parser);
-    while (is_comparison(current_text(parser))) {
+    let value = parse_term(parser); let scanning = is_comparison(current_text(parser));
+    if (scanning) { scanning = !line_break_before(parser); }
+    while (scanning) {
         let op = take(parser); value = syntax.binary_node(op[1], value, parse_term(parser), op[2], op[3]);
+        scanning = is_comparison(current_text(parser)); if (scanning) { scanning = !line_break_before(parser); }
     }
     return value;
 }
 
 fn parse_block(parser) {
-    let body = array_new(0); expect_token(parser, "{");
-    while (!matches(parser, "}")) { array_push(body, parse_statement(parser)); }
-    expect_token(parser, "}"); return body;
+    // parser[6] marks the current statement's first token, bounding line_break_before.
+    let body = array_new(0); expect_token(parser, "{"); let outer = parser[6];
+    while (!matches(parser, "}")) { parser[6] = parser[1]; array_push(body, parse_statement(parser)); }
+    expect_token(parser, "}"); parser[6] = outer; return body;
 }
 
 fn parse_function(parser) {
@@ -495,13 +534,13 @@ fn parse_state_statement(parser, line, column) {
     take(parser); let name = take(parser)[1]; expect_token(parser, "=");
     let constructor = take(parser)[1];
     if (constructor == "probability") {
-        expect_token(parser, "("); let p = parse_expression(parser); expect_token(parser, ")"); expect_token(parser, ";");
+        expect_token(parser, "("); let p = parse_expression(parser); expect_token(parser, ")"); end_statement(parser);
         return syntax.state_node(name, [["p", p], ["d", syntax.literal_node("number", "0.0", line, column)]], line, column);
     }
     assert(constructor == "state", "expected state or probability constructor");
     let closing = "}"; if (matches(parser, "(")) { closing = ")"; }
     if (closing == ")") { expect_token(parser, "("); } else { expect_token(parser, "{"); }
-    let fields = parse_named_values(parser, closing); expect_token(parser, closing); expect_token(parser, ";"); return syntax.state_node(name, fields, line, column);
+    let fields = parse_named_values(parser, closing); expect_token(parser, closing); end_statement(parser); return syntax.state_node(name, fields, line, column);
 }
 
 fn parse_if_statement(parser, line, column) {
@@ -513,39 +552,40 @@ fn parse_if_statement(parser, line, column) {
 
 fn parse_transform_statement(parser, line, column) {
     take(parser); let target = take(parser)[1]; expect_token(parser, "with"); let name = take(parser)[1];
-    let arguments = parse_arguments(parser); assert(array_length(arguments) == 0, "core transforms take no arguments"); expect_token(parser, ";");
+    let arguments = parse_arguments(parser); assert(array_length(arguments) == 0, "core transforms take no arguments"); end_statement(parser);
     return syntax.transform_node(target, name, line, column);
 }
 
 fn parse_statement(parser) {
     let line = current_line(parser); let column = current_column(parser);
     if (matches(parser, "state")) { return parse_state_statement(parser, line, column); }
-    if (matches(parser, "history")) { take(parser); let target = take(parser)[1]; let policy = take(parser)[1]; let amount = parse_expression(parser); expect_token(parser, ";"); return syntax.history_node(target, policy, amount, line, column); }
-    if (matches(parser, "let")) { take(parser); let name_token = take(parser); let name = name_token[1]; let annotation = null; if (matches(parser, ":")) { take(parser); annotation = parse_type(parser); } expect_token(parser, "="); let value = parse_expression(parser); expect_token(parser, ";"); return syntax.let_node(name, annotation, value, name_token[2], name_token[3]); }
+    if (matches(parser, "history")) { take(parser); let target = take(parser)[1]; let policy = take(parser)[1]; let amount = parse_expression(parser); end_statement(parser); return syntax.history_node(target, policy, amount, line, column); }
+    if (matches(parser, "let")) { take(parser); let name_token = take(parser); let name = name_token[1]; let annotation = null; if (matches(parser, ":")) { take(parser); annotation = parse_type(parser); } expect_token(parser, "="); let value = parse_expression(parser); end_statement(parser); return syntax.let_node(name, annotation, value, name_token[2], name_token[3]); }
     if (matches(parser, "if")) { return parse_if_statement(parser, line, column); }
     if (matches(parser, "while")) { take(parser); expect_token(parser, "("); let predicate = parse_expression(parser); expect_token(parser, ")"); return syntax.while_node(predicate, parse_block(parser), line, column); }
     if (matches(parser, "for")) { take(parser); let binding_token = take(parser); let binding = binding_token[1]; expect_token(parser, "in"); let iterable = parse_expression(parser); return syntax.for_node(binding, iterable, parse_block(parser), binding_token[2], binding_token[3]); }
     if (matches(parser, "transform")) { return parse_transform_statement(parser, line, column); }
     if (matches(parser, "taskgroup")) { take(parser); return syntax.taskgroup_node(parse_block(parser), line, column); }
-    if (matches(parser, "cancel")) { take(parser); expect_token(parser, "("); let task = parse_expression(parser); expect_token(parser, ")"); expect_token(parser, ";"); return syntax.cancel_node(task, line, column); }
-    if (matches(parser, "yield")) { take(parser); let value = parse_expression(parser); expect_token(parser, ";"); return syntax.yield_node(value, line, column); }
-    if (matches(parser, "return")) { take(parser); let value = syntax.literal_node("null", null, line, column); if (!matches(parser, ";")) { value = parse_expression(parser); } expect_token(parser, ";"); return syntax.return_node(value, line, column); }
-    if (matches(parser, "print")) { take(parser); expect_token(parser, "("); let value = parse_expression(parser); expect_token(parser, ")"); expect_token(parser, ";"); return syntax.print_node(value, line, column); }
+    if (matches(parser, "cancel")) { take(parser); expect_token(parser, "("); let task = parse_expression(parser); expect_token(parser, ")"); end_statement(parser); return syntax.cancel_node(task, line, column); }
+    if (matches(parser, "yield")) { take(parser); let value = parse_expression(parser); end_statement(parser); return syntax.yield_node(value, line, column); }
+    if (matches(parser, "return")) { take(parser); let value = syntax.literal_node("null", null, line, column); if (!at_statement_end(parser)) { value = parse_expression(parser); } end_statement(parser); return syntax.return_node(value, line, column); }
+    if (matches(parser, "print")) { take(parser); expect_token(parser, "("); let value = parse_expression(parser); expect_token(parser, ")"); end_statement(parser); return syntax.print_node(value, line, column); }
     if (matches(parser, "match")) { take(parser); return syntax.expression_node(parse_match(parser, line, column), line, column); }
     if (object_declaration_start(parser)) { parse_error(current(parser), "object declarations must be at module top level"); }
     let target = parse_expression(parser);
-    if (matches(parser, "=")) { take(parser); let value = parse_expression(parser); expect_token(parser, ";"); return syntax.assign_node(target, value, line, column); }
-    expect_token(parser, ";"); return syntax.expression_node(target, line, column);
+    if (matches(parser, "=")) { take(parser); let value = parse_expression(parser); end_statement(parser); return syntax.assign_node(target, value, line, column); }
+    end_statement(parser); return syntax.expression_node(target, line, column);
 }
 
 fn parse(source) { return parse_for_symbols(source, false); }
 fn parse_for_symbols(source, tracking) {
     let parser = parser_new(source); parser[3] = tracking; let functions = array_new(0); let statements = array_new(0); let imports = array_new(0); let types = array_new(0); let objects = array_new(0);
     while (matches(parser, "import")) {
-        let start = take(parser); let path = take(parser); assert(path[0] == "string", "import path must be a quoted string");
-        expect_token(parser, "as"); let alias = take(parser)[1]; expect_token(parser, ";"); array_push(imports, [path[1], alias, start[2]]);
+        parser[6] = parser[1]; let start = take(parser); let path = take(parser); assert(path[0] == "string", "import path must be a quoted string");
+        expect_token(parser, "as"); let alias = take(parser)[1]; end_statement(parser); array_push(imports, [path[1], alias, start[2]]);
     }
     while (!matches(parser, "<eof>")) {
+        parser[6] = parser[1];
         assert(!matches(parser, "import"), "imports must precede functions and statements");
         if (object_declaration_start(parser)) { array_push(objects, parse_object_declaration(parser)); }
         else { if (matches(parser, "fn")) { array_push(functions, parse_function(parser)); }
@@ -620,7 +660,7 @@ fn parse_object_declaration(parser) {
                     while (!matches(parser, ")")) { array_push(permissions, take(parser)[1]); if (!matches(parser, ")")) { expect_token(parser, ","); } }
                     expect_token(parser, ")");
                 }
-                expect_token(parser, ";");
+                end_statement(parser);
             } else { body = parse_block(parser); }
             array_push(methods, {"name":member_name,"visibility":visibility,"static":static_method,"parameter_types":parameter_types,
                 "result_type":result_type,"is_init":init,"parameter_positions":positions,"parameters":parameters,"body":body,"effects":permissions,
@@ -631,7 +671,7 @@ fn parse_object_declaration(parser) {
             if (mutable) { if (kind != "class") { parse_error(token, "value fields cannot be mutable"); } }
             let field_token = take(parser); let field_name = field_token[1]; expect_token(parser, ":"); let field_type = object_type_name(parser); let default = null;
             if (matches(parser, "=")) { take(parser); if (kind != "class") { parse_error(token, "value fields cannot have defaults"); } default = parse_expression(parser); }
-            expect_token(parser, ";");
+            end_statement(parser);
             array_push(fields, {"name":field_name,"type":field_type,"visibility":visibility,"mutable":mutable,
                 "default":default,"replace":replacement,"line":field_token[2],"column":field_token[3]});
         }
