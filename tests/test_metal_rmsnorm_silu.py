@@ -1,0 +1,107 @@
+"""RMSNorm and SiLU composed in Lana source on Metal, checked against numpy f64.
+
+numpy is a test-only reference dependency; the check skips without it or without macOS.
+Bounds come from the frozen kernel bounds in LANA_GPU_BACKEND.md (batch 3).
+"""
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+if sys.platform != "darwin" or np is None:
+    print("METAL_RMSNORM_SILU_SKIP: requires macOS Metal and numpy")
+    sys.exit(0)
+
+T, K, H = 3, 2048, 768
+U = 2.0**-24
+TINY = 2 * float(np.finfo(np.float32).tiny)
+
+# Inputs come from an integer formula that Lana and numpy evaluate identically in f64.
+# Large literals would exceed the compiler's 256-register limit for main.
+GENERATOR = """fn table(rows, cols, salt, scale, shift) {
+    let out = [];
+    let i = 0;
+    while (i < rows) {
+        let row = [];
+        let j = 0;
+        while (j < cols) {
+            let a = (i * cols + j + salt) * 7919;
+            array_push(row, (a - floor(a / 10007) * 10007) / 10007 * scale + shift);
+            j = j + 1;
+        }
+        array_push(out, row);
+        i = i + 1;
+    }
+    return out;
+}
+"""
+
+
+def table(rows, cols, salt, scale, shift):
+    a = (np.arange(rows * cols, dtype=np.float64).reshape(rows, cols) + salt) * 7919
+    return (a - np.floor(a / 10007) * 10007) / 10007 * scale + shift
+
+
+# name: (rows, cols, salt, scale, shift, dtype); w is the single row of a 1 x K table.
+inputs = {
+    "x": (T, K, 1, 18, -9, "f32"),
+    "w": (1, K, 2, 1, 0.5, "f16"),
+    "gate": (T, H, 3, 40, -20, "f32"),
+    "up": (T, H, 4, 4, -2, "f32"),
+}
+program = GENERATOR + 'let token = grant(capability("gpu"), "use");\n'
+values = []
+for name, (rows, cols, salt, scale, shift, dtype) in inputs.items():
+    a = table(rows, cols, salt, scale, shift)
+    index = "[0]" if name == "w" else ""
+    values.append((a[0] if index else a).astype(np.float16 if dtype == "f16" else np.float32))
+    program += (
+        f"let {name} = to_device(tensor(table({rows}, {cols}, {salt}, {scale}, {shift}){index}, "
+        f'dtype: "{dtype}"), "metal", token);\n'
+    )
+x, w, gate, up = values
+program += (
+    'print(to_cpu(x));\nprint(to_cpu(cast(w, "f32")));\nprint(to_cpu(gate));\nprint(to_cpu(up));\n'
+    f"let rms = sqrt(reshape(mean(x * x, -1), [{T}, 1]) + 0.000001);\n"
+    'print(to_cpu(x / rms * cast(w, "f32")));\n'
+    "print(to_cpu(gate / (1 + exp(0 - gate)) * up));\n"
+)
+with tempfile.TemporaryDirectory(prefix="lana-rmsnorm-silu-") as directory:
+    source = pathlib.Path(directory) / "rmsnorm_silu.lana"
+    source.write_text(program)
+    result = subprocess.run([sys.argv[1], "run", str(source)], capture_output=True, text=True, timeout=120)
+assert result.returncode == 0, result.stderr
+lines = result.stdout.strip().splitlines()
+assert len(lines) == 6, result.stdout[:200]
+# Twelve printed digits recover each f32 exactly.
+printed = [np.array(json.loads(line), dtype=np.float64).astype(np.float32) for line in lines]
+for name, ours, theirs in zip(inputs, values, printed):
+    assert np.array_equal(ours.astype(np.float32), theirs), f"input {name} differs from numpy"
+normed, mlp = (a.astype(np.float64) for a in printed[4:])
+
+# f64 references on the identical inputs; the source scalar 0.000001 is rounded to f32 first.
+x64, w64, g64, u64 = (a.astype(np.float64) for a in (x, w, gate, up))
+eps = float(np.float32(0.000001))
+reference = x64 / np.sqrt(np.mean(x64 * x64, axis=-1, keepdims=True) + eps) * w64
+silu_reference = g64 / (1 + np.exp(-g64)) * u64
+
+checks = [
+    # square u, mean (K+2)u, + eps u, sqrt halves then u, divide u, multiply u, one spare u.
+    ("rmsnorm", normed, reference, (K / 2 + 6) * U),
+    # exp 2 ulp (4u), 1 + e u, divide u, multiply u, one spare u.
+    ("silu*up", mlp, silu_reference, 8 * U),
+]
+for name, actual, expected, relative in checks:
+    assert actual.shape == expected.shape, (name, actual.shape)
+    bound = relative * np.abs(expected) + TINY
+    ratio = np.abs(actual - expected) / bound
+    worst = int(np.argmax(ratio))
+    assert ratio.max() <= 1, (name, worst, actual.flat[worst], expected.flat[worst])
+    print(f"{name}: worst error {ratio.max():.2e} of the bound")
+print("METAL_RMSNORM_SILU_PASS")

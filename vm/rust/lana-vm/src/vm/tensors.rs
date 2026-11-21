@@ -16,6 +16,87 @@ fn tensor_optional_dtype(arguments: &[Value], argc: usize) -> Option<TensorDtype
     TensorDtype::from_str(s)
 }
 
+/// D039: a storage-only `u32` tensor reaches only the operations SPEC lists, so
+/// every tensor-computing host call rejects it, and any request for a `u32` result.
+pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
+    matches!(
+        host_id,
+        LANA_HOST_TENSOR_ZEROS
+            | LANA_HOST_TENSOR_ONES
+            | LANA_HOST_TENSOR_EYE
+            | LANA_HOST_TENSOR_CAST
+            | LANA_HOST_TENSOR_TRANSPOSE
+            | LANA_HOST_TENSOR_EXP
+            | LANA_HOST_TENSOR_LOG
+            | LANA_HOST_TENSOR_SQRT
+            | LANA_HOST_TENSOR_RELU
+            | LANA_HOST_TENSOR_SOFTMAX
+            | LANA_HOST_TENSOR_LOGSUMEXP
+            | LANA_HOST_TENSOR_ARGMAX
+            | LANA_HOST_TENSOR_COMPARE
+            | LANA_HOST_TENSOR_SELECT
+            | LANA_HOST_TENSOR_GATHER
+            | LANA_HOST_CHOLESKY_SOLVE
+            | LANA_HOST_RANDOM_UNIFORM
+            | LANA_HOST_RANDOM_NORMAL
+            | LANA_HOST_TENSOR_ADD
+            | LANA_HOST_TENSOR_SUB
+            | LANA_HOST_TENSOR_MUL
+            | LANA_HOST_TENSOR_DIV
+            | LANA_HOST_TENSOR_MATMUL
+            | LANA_HOST_GPU_MATMUL
+            | LANA_HOST_TENSOR_SUM
+            | LANA_HOST_TENSOR_MEAN
+            | LANA_HOST_TENSOR_MAX
+            | LANA_HOST_TENSOR_MIN
+            | LANA_HOST_TENSOR_COMPLEX
+            | LANA_HOST_DENSITY_OPERATOR
+            | LANA_HOST_POVM
+            | LANA_HOST_CHANNEL
+            | LANA_HOST_OBSERVABLE
+            | LANA_HOST_TENSOR_PRODUCT
+            | LANA_HOST_PARTIAL_TRACE
+            | LANA_HOST_MEASURE_WITH
+            | LANA_HOST_APPLY_TO
+            | LANA_HOST_EXPECT
+            | LANA_HOST_MIX
+            | LANA_HOST_TRACE_DISTANCE
+            | LANA_HOST_IS_SEPARABLE
+            | LANA_HOST_TO_STATE
+            | LANA_HOST_GRAD
+            | LANA_HOST_VJP
+            | LANA_HOST_SGD
+            | LANA_HOST_ADAM
+            | LANA_HOST_TRAIN
+            | LANA_HOST_MCMC
+            | LANA_HOST_VI
+            | LANA_HOST_SMC
+            | LANA_HOST_INFER
+            | LANA_HOST_UPDATE
+            | LANA_HOST_RESUME
+            | LANA_HOST_STATE_TENSOR
+    ) && arguments.iter().any(|value| {
+        holds_u32(value, 4) || matches!(&value.kind, ValueKind::String(s) if &**s == "u32")
+    })
+}
+
+/// Whether `value` is, or contains within `depth` arrays or maps, a `u32` tensor.
+// shortcut: stops at depth 4 and skips a container already locked (a cycle); a deeper u32 reaches the numeric path as exact integers.
+pub(super) fn holds_u32(value: &Value, depth: u32) -> bool {
+    match &value.kind {
+        ValueKind::Tensor(t) => t.dtype == TensorDtype::U32,
+        ValueKind::Array(array) if depth > 0 => array
+            .try_lock()
+            .is_ok_and(|array| array.items.iter().any(|item| holds_u32(item, depth - 1))),
+        ValueKind::Map(map) if depth > 0 => map.try_lock().is_ok_and(|map| {
+            map.entries
+                .iter()
+                .any(|entry| holds_u32(&entry.value, depth - 1))
+        }),
+        _ => false,
+    }
+}
+
 impl Vm<'_> {
     pub(super) fn host_tensor(
         &mut self,
@@ -538,7 +619,7 @@ impl Vm<'_> {
                 match result {
                     Ok(mut tensor) => {
                         if target == TensorDevice::Metal {
-                            let charge = match self.heap.reserve(source.data.len()) {
+                            let charge = match self.heap.reserve(source.data.len().max(4)) {
                                 Ok(charge) => charge,
                                 Err(error) => return error,
                             };
@@ -572,12 +653,6 @@ impl Vm<'_> {
                 match self.tensor_copy_contiguous(source) {
                     Ok(mut tensor) => {
                         let tensor_mut = Arc::get_mut(&mut tensor).expect("new tensor is unique");
-                        if let Some(buffer) = &source.metal_buffer {
-                            buffer.copy_into(
-                                Arc::get_mut(&mut tensor_mut.data)
-                                    .expect("new tensor buffer is unique"),
-                            );
-                        }
                         tensor_mut.metal_buffer = None;
                         tensor_mut.metal_charge = None;
                         tensor_mut.device = TensorDevice::Cpu;
@@ -840,6 +915,28 @@ impl Vm<'_> {
                 }
                 *out = Value::tensor(Arc::new(t));
                 LanaError::Ok
+            }
+            LANA_HOST_GPTQ_MATMUL => {
+                if argc != 3 && argc != 4 {
+                    return LanaError::Type;
+                }
+                let mut tensors = [None; 4];
+                for (slot, argument) in tensors.iter_mut().zip(arguments) {
+                    let ValueKind::Tensor(t) = &argument.kind else {
+                        return LanaError::Type;
+                    };
+                    *slot = Some(&**t);
+                }
+                let [Some(x), Some(qweight), Some(scales), slots] = tensors else {
+                    unreachable!("argc checked")
+                };
+                match tensor::tensor_gptq_matmul(&self.heap.clone(), x, qweight, scales, slots) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
             }
             LANA_HOST_TENSOR_COMPLEX => {
                 if argc != 2 {

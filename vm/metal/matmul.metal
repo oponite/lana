@@ -23,3 +23,166 @@ kernel void sgemm(const device float* A [[buffer(0)]],
     }
     C[row * N + col] = acc;
 }
+
+// Match Rust f64::max for NaN and signed zero.
+// op uses the tensor_unary_math codes: 0 exp, 2 sqrt, 3 relu. Rejections mirror the host's f64 checks.
+kernel void resident_unary(const device float* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint& n [[buffer(2)]], device atomic_uint* status [[buffer(3)]], constant uint& op [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    if (i >= n) { return; }
+    float v = x[i];
+    bool reject;
+    if (op == 0) {
+        // The host tests exp in f64, so only NaN and inputs above the largest f32 with a finite f64 exp fail; f32 overflow publishes inf.
+        reject = isnan(v) || v > as_type<float>(0x44317217u);
+        y[i] = precise::exp(v);
+    } else if (op == 2) {
+        // Bitwise sign test: a negative subnormal fails on the host although FTZ would make it -0 here.
+        reject = isnan(v) || isinf(v) || as_type<uint>(v) > 0x80000000u;
+        y[i] = precise::sqrt(v);
+    } else {
+        y[i] = fmax(v, 0.0f);
+        reject = !isfinite(y[i]);
+    }
+    if (reject) { atomic_store_explicit(status, 1u, memory_order_relaxed); }
+}
+
+// Broadcast add/sub/mul/div; p = [op, ndim, a_offset, b_offset, shape.., a_strides.., b_strides..].
+kernel void resident_binary(const device float* a [[buffer(0)]], const device float* b [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], device atomic_uint* status [[buffer(4)]], constant uint& n [[buffer(5)]], uint i [[thread_position_in_grid]]) {
+    if (i >= n) { return; }
+    uint op = p[0], ndim = p[1], ai = p[2], bi = p[3], rem = i;
+    for (uint d = ndim; d-- > 0;) {
+        uint x = rem % p[4 + d];
+        rem /= p[4 + d];
+        ai += x * p[4 + ndim + d];
+        bi += x * p[4 + 2 * ndim + d];
+    }
+    float x = a[ai], z = b[bi];
+    // Bitwise: only true zeros are rejected, matching the host; subnormals are not zero.
+    if (op == 3 && (as_type<uint>(z) & 0x7fffffffu) == 0u) { atomic_store_explicit(status, 1u, memory_order_relaxed); }
+    y[i] = op == 0 ? x + z : op == 1 ? x - z : op == 2 ? x * z : x / z;
+}
+
+// Combine one value per thread across the 256-thread group; every thread returns the group result.
+static float group_reduce(threadgroup float* scratch, uint t, float v, uint how) {
+    scratch[t] = v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint s = 128; s > 0; s >>= 1) {
+        if (t < s) {
+            float a = scratch[t], b = scratch[t + s];
+            scratch[t] = how == 0 ? a + b : how == 2 ? fmax(a, b) : fmin(a, b);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    float result = scratch[0];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    return result;
+}
+
+// One 256-thread group per row of a contiguous [rows, k] input. op is the tensor_reduce code (0 sum, 1 mean, 2 max, 3 min) or 4 softmax.
+kernel void resident_reduce(const device float* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], uint row [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float scratch[256];
+    uint op = p[0], k = p[1];
+    const device float* r = x + (ulong)row * k;
+    // Pass 1: the extreme for max/min/softmax, the largest magnitude for sum/mean. Non-finite inputs fail as on
+    // the host, where softmax still accepts -inf entries.
+    float acc = op == 2 || op == 4 ? -INFINITY : op == 3 ? INFINITY : 0.0f;
+    for (uint j = t; j < k; j += 256) {
+        float v = r[j];
+        if (op == 4 ? isnan(v) || v == INFINITY : !isfinite(v)) { atomic_store_explicit(status, 1u, memory_order_relaxed); }
+        acc = op == 2 || op == 4 ? fmax(acc, v) : op == 3 ? fmin(acc, v) : fmax(acc, fabs(v));
+    }
+    acc = group_reduce(scratch, t, acc, op == 3 ? 3 : 2);
+    if (op == 4) {
+        // All -inf has no finite maximum; the host's exp(-inf - -inf) is NaN and fails. acc is uniform, so the group returns together.
+        if (acc == -INFINITY) {
+            atomic_store_explicit(status, 1u, memory_order_relaxed);
+            return;
+        }
+        float total = 0.0f;
+        for (uint j = t; j < k; j += 256) { total += precise::exp(r[j] - acc); }
+        total = group_reduce(scratch, t, total, 0);
+        for (uint j = t; j < k; j += 256) { y[(ulong)row * k + j] = precise::exp(r[j] - acc) / total; }
+        return;
+    }
+    if (op >= 2) {
+        if (t == 0) { y[row] = acc; }
+        return;
+    }
+    // Pass 2: sum terms scaled below 2, so no partial sum overflows unless the true result does.
+    int e = acc > 0.0f ? ilogb(acc) : 0;
+    float sum = 0.0f;
+    for (uint j = t; j < k; j += 256) { sum += ldexp(r[j], -e); }
+    sum = group_reduce(scratch, t, sum, 0);
+    if (t == 0) { y[row] = ldexp(op == 1 ? sum / float(k) : sum, e); }
+}
+
+// Copies 16-bit words, so F16 and F32 rows stay bit-exact. p is [table rows, words per row]; ids are f32.
+kernel void resident_gather(const device ushort* table [[buffer(0)]], const device float* ids [[buffer(1)]], device ushort* y [[buffer(2)]], constant uint* p [[buffer(3)]], device atomic_uint* status [[buffer(4)]], constant uint& n [[buffer(5)]], uint i [[thread_position_in_grid]]) {
+    if (i >= n) { return; }
+    uint words = p[1], r = i / words, c = i % words;
+    float id = ids[r];
+    uint bits = as_type<uint>(id);
+    // The host's checks: a non-integer id (a subnormal included, though FTZ would read it as 0) is
+    // InvalidParameters; an id outside [-rows, rows) is Key.
+    bool fraction = !isfinite(id) || floor(id) != id || ((bits & 0x7f800000u) == 0u && (bits & 0x7fffffu) != 0u);
+    float rows = float(p[0]);
+    if (id < 0.0f) { id += rows; }
+    if (fraction || id < 0.0f || id >= rows) {
+        // The host reports the first bad id; the maximum of (2^30 - r) keeps the lowest r. Low bit 1 means InvalidParameters, 0 Key.
+        if (c == 0) { atomic_fetch_max_explicit(status, ((0x40000000u - r) << 1) | (fraction ? 1u : 0u), memory_order_relaxed); }
+        return;
+    }
+    y[i] = table[uint(id) * words + c];
+}
+
+// Router and lm_head: f32 x [tokens, k] times the transpose of a row-major f16 weight [n, k].
+// p = [tokens, k, n]; one thread per output, summed in index order.
+kernel void resident_matmul_f16t(const device float* x [[buffer(0)]], const device half* w [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    uint k = p[1], n = p[2];
+    if (i >= p[0] * n) { return; }
+    const device float* row = x + (i / n) * k;
+    const device half* column = w + (i % n) * k;
+    float acc = 0.0f;
+    for (uint j = 0; j < k; ++j) {
+        acc += row[j] * float(column[j]);
+    }
+    y[i] = acc;
+}
+
+// D039 GPTQ 4-bit matmul, decoded while summing: one thread per output, summed in index order.
+// p = [tokens, n, m, k, experts]; y[t, o] = sum_i x[t, i] * scale[i / 128, o] * (q[i, o] - 8).
+// k = 0 is the dense form. Otherwise output row t * k + j uses stacked expert slots[t * k + j].
+kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint* qweight [[buffer(1)]], const device half* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], uint i [[thread_position_in_grid]]) {
+    uint n = p[1], m = p[2], k = p[3];
+    uint row_index = i / m, o = i % m;
+    if (row_index >= p[0] * max(k, 1u)) { return; }
+    uint token = row_index, expert = 0;
+    if (k != 0) {
+        token = row_index / k;
+        float slot = slots[row_index];
+        uint bits = as_type<uint>(slot);
+        // The host's checks, as in resident_gather: a non-integer slot (a subnormal included) is
+        // InvalidParameters, a slot outside [0, experts) is Key, and the first bad slot decides.
+        bool fraction = !isfinite(slot) || floor(slot) != slot || ((bits & 0x7f800000u) == 0u && (bits & 0x7fffffu) != 0u);
+        if (fraction || slot < 0.0f || slot >= float(p[4])) {
+            if (o == 0) { atomic_fetch_max_explicit(status, ((0x40000000u - row_index) << 1) | (fraction ? 1u : 0u), memory_order_relaxed); }
+            return;
+        }
+        expert = uint(slot);
+        qweight += expert * (n / 8) * m;
+        scales += expert * (n / 128) * m;
+    }
+    const device float* row = x + token * n;
+    float acc = 0.0f;
+    for (uint r = 0; r < n / 8; ++r) {
+        uint word = qweight[r * m + o];
+        float scale = float(scales[(r / 16) * m + o]);
+        for (uint j = 0; j < 8; ++j) {
+            acc += row[8 * r + j] * (scale * float(int((word >> (4 * j)) & 15u) - 8));
+        }
+    }
+    y[i] = acc;
+}
+
+kernel void resident_cast_f16_f32(const device half* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint& n [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    if (i < n) { y[i] = float(x[i]); }
+}

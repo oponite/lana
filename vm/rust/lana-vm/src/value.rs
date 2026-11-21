@@ -566,6 +566,8 @@ pub enum TensorDtype {
     F16,
     Bf16,
     Complex,
+    /// D039: storage-only raw 32-bit words, such as packed GPTQ weights.
+    U32,
 }
 
 impl TensorDtype {
@@ -577,6 +579,7 @@ impl TensorDtype {
             TensorDtype::F16 => "f16",
             TensorDtype::Bf16 => "bf16",
             TensorDtype::Complex => "complex",
+            TensorDtype::U32 => "u32",
         }
     }
 
@@ -589,6 +592,7 @@ impl TensorDtype {
             "f16" => Some(TensorDtype::F16),
             "bf16" => Some(TensorDtype::Bf16),
             "complex" => Some(TensorDtype::Complex),
+            "u32" => Some(TensorDtype::U32),
             _ => None,
         }
     }
@@ -598,6 +602,35 @@ impl TensorDtype {
 pub enum TensorDevice {
     Cpu,
     Metal,
+}
+
+// Metal results are published only after synchronous command completion.
+#[derive(Debug)]
+pub(crate) enum TensorStorage {
+    Host(crate::heap::Buffer<u8>),
+    Metal(Arc<crate::metal::ResidentBuffer>),
+}
+impl PartialEq for TensorStorage {
+    fn eq(&self, other: &Self) -> bool {
+        self[..] == other[..]
+    }
+}
+impl std::ops::Deref for TensorStorage {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Host(bytes) => bytes,
+            Self::Metal(buffer) => buffer.bytes(),
+        }
+    }
+}
+impl std::ops::DerefMut for TensorStorage {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Host(bytes) => bytes,
+            Self::Metal(_) => panic!("published Metal storage is immutable"),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -613,7 +646,7 @@ pub struct Tensor {
     /// docs/authority/SPEC.md dtype contract: compact byte buffer, `prod(shape) * element_width` bytes.
     /// Element access goes through the `tensor_get_*`/`tensor_set_*` helpers
     /// in `tensor.rs`, which convert between the storage dtype and f64.
-    pub(crate) data: Arc<crate::heap::Buffer<u8>>,
+    pub(crate) data: Arc<TensorStorage>,
     pub(crate) offset: usize,
     /// docs/authority/SPEC.md STATE-tensor contract: a STATE tensor (each element is a density matrix).
     pub(crate) is_state: bool,

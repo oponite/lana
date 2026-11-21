@@ -124,6 +124,10 @@ Host ID 222 implements `dataset_values(snapshot)`, a pure reconstruction of
 native immutable rows from a validated dataset snapshot. It uses `HOST_CALL`;
 existing IDs, LABC layouts, and stored snapshot encodings remain unchanged.
 
+Host ID 223 implements `gptq_matmul` with three arguments, or four for the
+stacked-expert form (D039). It uses `HOST_CALL`; existing IDs and LABC layouts
+remain unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

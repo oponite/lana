@@ -47,6 +47,9 @@ commands documented in `docs/authority/SPEC.md`, and the Rust-only runtime.
 | D034 | Reuse immutable autodiff provenance strings without changing observable behavior. | `docs/authority/VM.md` |
 | D035 | Run the self-hosted compiler with a 512 MiB memory limit and 50,000,000 instructions so the bootstrap is not dominated by collection under memory pressure. | `docs/authority/SPEC.md`, `docs/authority/VM.md` |
 | D036 | Make statement semicolons optional: a line break outside `( )` and `[ ]` ends a statement, and an optional continuation must stay on the statement's line. This is a recorded exception to SYNTAX-2. | `docs/authority/SPEC.md`, `docs/authority/SYNTAX.md` |
+| D037 | Allow Metal f32 kernels to flush subnormals to zero, as Apple GPUs do even with fast math off, while keeping value-level failures device-independent. | `docs/authority/SPEC.md` |
+| D038 | Allow Metal `exp`, `softmax`, sums, means, and matrix products to differ from the CPU by f32 rounding, since Apple GPUs have no f64; element-wise arithmetic, `sqrt`, `max`, and `min` still agree apart from subnormals and the sign of zero. | `docs/authority/SPEC.md` |
+| D039 | Add a storage-only `u32` tensor dtype for packed words and `gptq_matmul` for GPTQ 4-bit weights (group 128, zero 8), with a stacked-expert form; integer arithmetic stays out of scope. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md` |
 
 The package-manager proposal formerly numbered 17 was never implemented as
 accepted behavior and is intentionally absent. Current hosted packages are

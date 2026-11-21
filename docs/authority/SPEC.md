@@ -1435,8 +1435,8 @@ semantics. Reductions accept an optional axis; negative axes count from the
 end. Tensor buffers, views, packing storage, and operation scratch count against
 the VM memory limit.
 
-Tensor dtypes are `f64`, `f32`, `f16`, `bf16`, and `complex`; `f64` is the
-default. Casts are explicit, f16/bf16 use round-to-nearest-even, and ordinary
+Tensor dtypes are `f64`, `f32`, `f16`, `bf16`, `complex`, and the storage-only
+`u32`; `f64` is the default. Casts are explicit, f16/bf16 use round-to-nearest-even, and ordinary
 element-wise arithmetic requires equal dtypes. A scalar adopts the tensor dtype.
 Mixed-dtype matrix multiplication chooses the higher-precision real output;
 f16 and bf16 accumulate in f32, while any f64 or complex input prevents silent
@@ -1444,6 +1444,39 @@ downcast. Mixed-device arithmetic is an error. `to_device(t, "metal", token)`
 is the only CPU-to-Metal transfer and requires an authorized `gpu` capability;
 `to_cpu` is explicit. An explicit unavailable or unsupported device fails rather
 than falling back. Device storage and staging remain within the memory limit.
+Metal f32 kernels treat subnormal operands and results as zero of the same
+sign, so Metal and CPU values may differ where a subnormal is involved.
+Metal `exp`, `softmax`, sums, means, and matrix products may also differ from
+the CPU by rounding, because Metal rounds intermediate results to f32.
+Element-wise arithmetic, `sqrt`, `max`, and `min` agree apart from subnormals
+and the sign of zero.
+Apart from device availability and resource failures, a Metal operation fails
+exactly when the same CPU operation fails. A zero divisor means only `+0` or
+`-0`.
+
+A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
+value given to `tensor(values, dtype: "u32")` must be an integer from 0 to
+4294967295; otherwise the call returns `LANA_ERR_INVALID_PARAMETERS`. A `u32`
+tensor supports `shape`, `ndim`, `dtype`, `device`, indexing, slicing,
+`reshape`, `to_device`, `to_cpu`, printing, and `gptq_matmul`, and an element
+reads as its exact integer. Every other operation on a `u32` tensor, including
+`cast`, returns `LANA_ERR_TYPE`.
+
+`gptq_matmul(x, qweight, scales)` multiplies f32 activations by GPTQ 4-bit
+weights without expanding them. `x` is f32 `[T, n]`, `qweight` is u32
+`[n/8, m]`, and `scales` is f16 `[n/128, m]`. Bits `4j` to `4j+3` of
+`qweight[r, o]` hold the unsigned value `q[8r+j, o]`. The weight is
+`w[i, o] = scales[i/128, o] * (q[i, o] - 8)`, and the result is f32 `[T, m]`
+with `y[t, o]` the sum over `i` of `x[t, i] * w[i, o]`. With a fourth argument
+`slots`, an f32 `[T, k]` tensor of expert indices, `qweight` is `[E, n/8, m]`,
+`scales` is `[E, n/128, m]`, and the result is f32 `[T, k, m]`, where row
+`[t, j]` uses expert `slots[t, j]`. Checks run in order: dtypes, then shapes
+and devices, then slots. A wrong dtype returns `LANA_ERR_TYPE`; a shape
+mismatch or mixed devices return `LANA_ERR_INVALID_PARAMETERS`. A non-integer
+slot returns `LANA_ERR_INVALID_PARAMETERS` and a slot outside `[0, E)` returns
+`LANA_ERR_KEY`; the first bad slot in row-major order decides which.
+Non-finite scales or inputs produce IEEE results, as in `matmul`. Metal results
+may differ from the CPU by f32 rounding, as for matrix products.
 
 `density_operator`, `povm`, `channel`, and `observable` validate their defining
 matrix properties before publication. Density operators are Hermitian,

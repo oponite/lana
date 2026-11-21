@@ -704,6 +704,7 @@ pub const LANA_HOST_DOCUMENT_EXTRACT: u32 = 219;
 pub const LANA_HOST_INFORMATION_SNAPSHOT: u32 = 220;
 pub const LANA_HOST_LIVE_REGISTER: u32 = 221;
 pub const LANA_HOST_DATASET_VALUES: u32 = 222;
+pub const LANA_HOST_GPTQ_MATMUL: u32 = 223;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -10175,8 +10176,9 @@ impl<'a> Vm<'a> {
                 .map(|tensor| {
                     self.charge_bounded_work(tensor.data.len() as u64)?;
                     let mut copy = tensor.try_clone(&self.heap)?;
-                    copy.data =
-                        Arc::new(crate::heap::Buffer::from_slice(&self.heap, &tensor.data)?);
+                    copy.data = Arc::new(crate::value::TensorStorage::Host(
+                        crate::heap::Buffer::from_slice(&self.heap, &tensor.data)?,
+                    ));
                     copy.metal_buffer = None;
                     copy.metal_charge = None;
                     Ok::<_, LanaError>(copy)
@@ -13609,7 +13611,11 @@ impl<'a> Vm<'a> {
             || matches!(left.kind, ValueKind::Map(_))
             || matches!(right.kind, ValueKind::Map(_))
         {
-            if kind != PureKind::Binary {
+            // D039: arithmetic on a storage-only u32 tensor is a type error.
+            if kind != PureKind::Binary
+                || tensors::holds_u32(left, 1)
+                || tensors::holds_u32(right, 1)
+            {
                 return LanaError::Type;
             }
             // docs/authority/SPEC.md dtype contract: a scalar operand adopts the tensor's dtype.
@@ -13623,7 +13629,7 @@ impl<'a> Vm<'a> {
                     unreachable!()
                 };
                 let alloc = self.heap.clone();
-                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation) {
+                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation, false) {
                     Ok(t) => t,
                     Err(error) => return error,
                 };
@@ -13640,7 +13646,7 @@ impl<'a> Vm<'a> {
                     unreachable!()
                 };
                 let alloc = self.heap.clone();
-                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation) {
+                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation, true) {
                     Ok(t) => t,
                     Err(error) => return error,
                 };
@@ -14721,6 +14727,9 @@ impl<'a> Vm<'a> {
     ) -> LanaError {
         let argc = arguments.len();
         *out = Value::null();
+        if tensors::rejects_u32(host_id, arguments) {
+            return LanaError::Type;
+        }
         #[cfg(target_arch = "wasm32")]
         if matches!(
             host_id,
@@ -15026,7 +15035,8 @@ impl<'a> Vm<'a> {
             | LANA_HOST_TENSOR_MAX
             | LANA_HOST_TENSOR_MIN
             | LANA_HOST_TENSOR
-            | LANA_HOST_TENSOR_COMPLEX => self.host_tensor(host_id, arguments, out),
+            | LANA_HOST_TENSOR_COMPLEX
+            | LANA_HOST_GPTQ_MATMUL => self.host_tensor(host_id, arguments, out),
             LANA_HOST_DENSITY_OPERATOR => {
                 if argc != 1 {
                     return LanaError::Type;
@@ -25899,6 +25909,91 @@ mod tests {
         ));
         assert_eq!(error, LanaError::Ok);
         assert_eq!(result, "[[[0.4, 0], [0, 0]], [[0, 0], [-0.4, 0]]]");
+    }
+
+    // Mirrors tests/regression/metal_resident_chain.lana through the VM host calls.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_resident_chain_vm_counters() {
+        use crate::metal::probe;
+        let mut source = String::from(
+            ".function main 0 64\nLOAD_CONST R0 gpu\nHOST_CALL shared_information R0 1 R1\n\
+             LOAD_CONST R2 use\nHOST_CALL grant R1 2 R3\n",
+        );
+        let mut next = 10;
+        let mut upload = |source: &mut String, rows: &[&[f64]]| {
+            let first_row = next + 16;
+            for (i, row) in rows.iter().enumerate() {
+                for (j, v) in row.iter().enumerate() {
+                    source.push_str(&format!("LOAD_CONST R{} {v}\n", next + j));
+                }
+                source.push_str(&format!(
+                    "ARRAY_NEW R{} R{next} {}\n",
+                    first_row + i,
+                    row.len()
+                ));
+            }
+            let (array, out) = (first_row + 8, first_row + 12);
+            source.push_str(&format!(
+                "ARRAY_NEW R{array} R{first_row} {}\nLOAD_CONST R{} f32\n\
+                 HOST_CALL tensor R{array} 2 R{out}\nLOAD_CONST R{} metal\nMOVE R{} R3\n\
+                 HOST_CALL tensor_to_device R{out} 3 R{out}\n",
+                rows.len(),
+                array + 1,
+                out + 1,
+                out + 2,
+            ));
+            next += 32;
+            out
+        };
+        let a = upload(&mut source, &[&[1., -2., 3.], &[-1., 2., -3.]]);
+        let b = upload(&mut source, &[&[1., 0.], &[0., 1.], &[1., 1.]]);
+        let c = upload(&mut source, &[&[2.], &[3.]]);
+        source.push_str(&format!(
+            "MOVE R4 R{a}\nMOVE R5 R{b}\nHOST_CALL tensor_matmul R4 2 R4\n\
+             HOST_CALL tensor_relu R4 1 R4\nMOVE R5 R{c}\nHOST_CALL tensor_matmul R4 2 R4\n\
+             HOST_CALL tensor_to_cpu R4 1 R4\nRETURN R4\n"
+        ));
+        for counter in [
+            &probe::DISPATCHES,
+            &probe::READS,
+            &probe::UPLOAD_BYTES,
+            &probe::ALLOCATIONS,
+        ] {
+            counter.with(|v| v.set(0));
+        }
+        assert_eq!(run_chunk(&source), (LanaError::Ok, "[[11], [0]]".into()));
+        assert_eq!(probe::DISPATCHES.with(|v| v.get()), 3);
+        assert_eq!(probe::UPLOAD_BYTES.with(|v| v.get()), 56);
+        assert_eq!(probe::ALLOCATIONS.with(|v| v.get()), 9);
+        // Only the explicit to_cpu readback of the two output elements.
+        assert_eq!(probe::READS.with(|v| v.get()), 2);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_completion_failure_reaches_vm() {
+        assert!(crate::metal::metal_available());
+        let chunk = assembler::assemble(
+            "LOAD_CONST R0 1\nLOAD_STRING R1 663332\nHOST_CALL tensor_eye R0 2 R4\n\
+             MOVE R0 R4\nMOVE R1 R4\nLOAD_STRING R2 666c6f61743332\n\
+             HOST_CALL gpu_matmul R0 3 R5\nRETURN R5\n",
+        )
+        .unwrap();
+        crate::metal::probe::FAIL_COMPLETION.with(|v| v.set(true));
+        let before = crate::metal::probe::COMPLETIONS.with(|v| v.get());
+        let mut vm = Vm::new(&chunk);
+        assert_eq!(vm.run(), LanaError::UnsupportedOperation);
+        assert_eq!(
+            crate::metal::probe::COMPLETIONS.with(|v| v.get()),
+            before + 1
+        );
+        assert!(!vm
+            .result()
+            .is_ok_and(|v| matches!(v.value.kind, ValueKind::Tensor(_))));
+        let mut recovered = Vm::new(&chunk);
+        assert_eq!(recovered.run(), LanaError::Ok);
+        assert_eq!(recovered.result().unwrap().print(), "[[1]]");
     }
 
     #[test]

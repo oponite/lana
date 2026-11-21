@@ -1,4 +1,8 @@
 [
+  {"name": "metal_resident_chain", "command": ["{python}", "{root}/tests/test_metal_resident.py", "{cli}"]},
+  {"name": "metal_rmsnorm_silu", "command": ["{python}", "{root}/tests/test_metal_rmsnorm_silu.py", "{cli}"]},
+  {"name": "tensor_u32_storage", "command": ["{python}", "{root}/tests/test_tensor_u32.py", "{cli}"], "contains": ["TENSOR_U32_PASS"]},
+  {"name": "gptq_matmul_reference", "command": ["{python}", "{root}/tests/test_gptq_matmul.py", "{cli}"], "timeout": 300},
   {"name": "native_bytecode_file_limits", "command": ["{python}", "{root}/tests/test_bytecode_limits.py", "{cli}"], "contains": ["BYTECODE_LIMITS_PASS"]},
   {"name": "native_contiguous_call_arguments", "command": ["{cli}", "run", "{root}/tests/regression/contiguous_call_arguments.lana"], "contains": ["CONTIGUOUS_ARGUMENTS_PASS"]},
   {"name": "lana_benchmark_method", "command": ["{python}", "{root}/tests/test_benchmark.py"], "contains": ["BENCHMARK_METHOD_PASS"]},
@@ -45,6 +49,7 @@
   {"name": "native_adt_nonexhaustive", "command": ["{cli}", "compile", "{root}/tests/regression/adt_nonexhaustive.lana", "-o", "{work}/compiled.labc"], "expect_failure": true, "contains": ["match is not exhaustive"], "source_span": "{root}/tests/regression/adt_nonexhaustive.lana", "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_adt_badfields", "command": ["{cli}", "compile", "{root}/tests/regression/adt_badfields.lana", "-o", "{work}/compiled.labc"], "expect_failure": true, "contains": ["expects 2 fields"], "source_span": "{root}/tests/regression/adt_badfields.lana", "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
   {"name": "native_adt_badvariant", "command": ["{cli}", "compile", "{root}/tests/regression/adt_badvariant.lana", "-o", "{work}/compiled.labc"], "expect_failure": true, "contains": ["unknown variant"], "source_span": "{root}/tests/regression/adt_badvariant.lana", "env": {"LANA_STDLIB_DIR": "{root}/stdlib"}},
+  {"name": "native_tensor_scalar_operand_order", "command": ["{cli}", "run", "{root}/tests/regression/tensor_scalar_operand_order.lana"], "contains": ["[0, -3]", "[8, 2]", "[0, 3]", "[0.125, 0.5]", "TENSOR_SCALAR_ORDER_PASS"]},
   {"name": "native_probability_constructor", "command": ["{cli}", "run", "{root}/tests/regression/probability_constructor.lana"], "contains": ["PROBABILITY_CONSTRUCTOR_PASS"]},
   {"name": "native_probability_identity", "workflow": "probability_identity"},
   {"name": "native_run_source", "command": ["{cli}", "run", "{root}/tests/regression/measure_canonical.lana"]},
