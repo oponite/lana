@@ -82,16 +82,11 @@ let output = sample_value(sample(rows[0].value))
 
 Loading and sampling leave the saved law unchanged. Sampling draws from the
 configured random stream; outputs are stored only through an explicit update.
-Run the [complete example](examples/persistent_information.lana) with:
-
-```bash
-lana run examples/persistent_information.lana -- /tmp/lana-beliefs
-```
-
-Run it again to reopen the same law. Add a batch ID after the store path to
-retain the sampled outputs. Loaded rows are immutable captures; they do not
+The [complete program](docs/reference/PRODUCT_SURFACE.md#persistent-information)
+saves a law, reopens it on later runs, and optionally retains sampled outputs.
+Loaded rows are immutable captures; they do not
 restore a live subscription. Reuse one loaded array to preserve its shared
-dependencies. See the [dataset contract](docs/spec/SPEC.md#dataset-history-calls).
+dependencies. See the [dataset contract](docs/authority/SPEC.md#dataset-history-calls).
 
 ## Live programs
 
@@ -121,10 +116,10 @@ Changes preserve the documented authority order, compatibility expectations,
 correctness, security, and data integrity.
 
 Language, bytecode, VM, and mathematical-contract changes update the highest
-applicable authority before implementation. [GOVERNANCE.md](GOVERNANCE.md)
-defines the process, and [DECISIONS.md](DECISIONS.md) records implemented design
+applicable authority before implementation. [GOVERNANCE.md](docs/maintainers/GOVERNANCE.md)
+defines the process, and [DECISIONS.md](docs/maintainers/DECISIONS.md) records implemented design
 decisions without overriding the specs.
 
 Use `lana new`, `build`, `run`, and `test` for ordinary projects.
 [Contributing](CONTRIBUTING.md) describes builds and developer checks.
-The [support matrix](docs/PRODUCT_SUPPORT.md) describes platforms and bytecode compatibility.
+The [support matrix](docs/reference/PRODUCT_SUPPORT.md) describes platforms and bytecode compatibility.

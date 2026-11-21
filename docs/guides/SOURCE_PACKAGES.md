@@ -46,7 +46,7 @@ It rejects dependencies on local paths and build hooks, because those would depe
 
 Set up these files in your library's GitHub repository:
 
-1. Copy [the workflow template](../templates/source-package-release.yml)
+1. Copy [the workflow template](../maintainers/templates/source-package-release.yml)
    to `.github/workflows/lana-package.yml`.
 2. Copy [`tools/package_release.py`](../../tools/package_release.py) (here)
    to `tools/package_release.py` (your library).

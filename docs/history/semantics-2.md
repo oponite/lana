@@ -5,9 +5,9 @@
 This records the Lana 2.0 generalized-state design and the mathematics behind
 its follow-up feature specs. Its proposed N-qubit substrate would replace the
 earlier `STATE`/`STATE_DIST` core; it is not the current Lana 4.1 source contract.
-For current behavior and availability, use `docs/papers/semantics.md`,
-`docs/spec/SPEC.md`, `docs/spec/BYTECODE.md`, and `docs/spec/VM.md` in that
-order. New syntax also follows `docs/spec/SYNTAX.md`.
+For current behavior and availability, use `docs/authority/semantics.md`,
+`docs/authority/SPEC.md`, `docs/authority/BYTECODE.md`, and `docs/authority/VM.md` in that
+order. New syntax also follows `docs/authority/SYNTAX.md`.
 
 Decisions fixed by this substrate:
 

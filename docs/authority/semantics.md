@@ -12,21 +12,21 @@ Lana takes this premise literally as a computational design principle: informati
 
 This document is the mathematical authority for Lana's `STATE`, `STATE_DIST`,
 `Information`, and the operations defined on them. It defines their domains,
-results, assumptions, and mathematical boundary behavior. `docs/spec/SPEC.md`
+results, assumptions, and mathematical boundary behavior. `docs/authority/SPEC.md`
 defines source-language forms, observable errors, effects, and availability.
-`docs/spec/BYTECODE.md` defines encoding, and `docs/spec/VM.md` defines runtime
+`docs/authority/BYTECODE.md` defines encoding, and `docs/authority/VM.md` defines runtime
 representation and resources.
 
 The other Lana documents have narrower roles:
 
-1. `docs/spec/SPEC.md` defines programmer-visible language behavior.
-2. `docs/spec/BYTECODE.md` defines LABC representation and instruction encoding.
-3. `docs/spec/VM.md` defines execution architecture and resource behavior.
+1. `docs/authority/SPEC.md` defines programmer-visible language behavior.
+2. `docs/authority/BYTECODE.md` defines LABC representation and instruction encoding.
+3. `docs/authority/VM.md` defines execution architecture and resource behavior.
 4. `README.md` introduces the user-facing language.
 
 If another document or implementation disagrees with a mathematical definition
 here, this document takes precedence. Language behavior that is not a
-mathematical definition belongs in `docs/spec/SPEC.md`.
+mathematical definition belongs in `docs/authority/SPEC.md`.
 
 ## 0.1 Information model
 
@@ -92,7 +92,7 @@ definite value denotes the Dirac measure $\delta_x$ when embedded in a
 distribution. A finite possibility is a nonempty finite subset of $X_T$. A
 finite distribution is a sequence $(x_i,w_i)_{i=1}^m$ with distinct supported
 values, $w_i>0$, and $\sum_iw_i=1$. Runtime floating-point weights are valid
-only after the normalization and tolerance checks in `docs/spec/SPEC.md`; zero,
+only after the normalization and tolerance checks in `docs/authority/SPEC.md`; zero,
 negative, non-finite, and materially non-normalized weights are invalid.
 
 ### 0.1.1 Information operations
@@ -300,7 +300,7 @@ unsupported path join returns an error and exposes no partial result.
 
 These path rules define a boundary for future quantum-compatible lowering.
 Supported source operations and explicit unsupported cases are listed in
-`docs/spec/SPEC.md`.
+`docs/authority/SPEC.md`.
 
 ### 0.1.4 Definite dataset selection
 
@@ -376,7 +376,7 @@ or report compacted history; they never substitute current rows.
 ## 0.2 Language type and object contracts
 
 The source types, effects, failures, and object contract are specified
-in `docs/spec/SPEC.md` under "Type, effect, and failure foundation" and
+in `docs/authority/SPEC.md` under "Type, effect, and failure foundation" and
 "Additive object source contract". They do not change the mathematical
 Information forms defined above.
 
@@ -769,7 +769,7 @@ For $\rho\in\mathcal S$, define
 \Phi(\rho).
 ```
 
-Mathematically, a transform returns a new `STATE`; language-level assignment is specified in `docs/spec/SPEC.md`.
+Mathematically, a transform returns a new `STATE`; language-level assignment is specified in `docs/authority/SPEC.md`.
 
 ### 3.2 Well-Formedness
 
@@ -1340,7 +1340,7 @@ returns one classical binary scalar. This classical draw is distinct from `MEASU
 
 `MEASURE`, `TRANSFORM`, `APPEND`, and sampling leave their mathematical inputs
 unchanged. Assignment of a returned value is a language operation specified
-in `docs/spec/SPEC.md`.
+in `docs/authority/SPEC.md`.
 
 ## 6. Boundary and Error Semantics
 
@@ -1418,20 +1418,20 @@ Core operations are defined only over the domains declared in Sections 1 and 5. 
 
 ### 6.6 Numerical Failure
 
-The mathematical semantics use exact real and complex arithmetic. Finite-precision approximation does not change mathematical validity; implementation tolerances and required rejection behavior are specified in `docs/spec/SPEC.md`.
+The mathematical semantics use exact real and complex arithmetic. Finite-precision approximation does not change mathematical validity; implementation tolerances and required rejection behavior are specified in `docs/authority/SPEC.md`.
 
 ## 7. Implementation boundary
 
 The mathematical definitions above use exact arithmetic. The runtime
 representation, floating-point tolerance, stochastic execution, and observable
-error behavior are specified in `docs/spec/SPEC.md` and `docs/spec/VM.md`. The bytecode
-encoding and version compatibility are specified in `docs/spec/BYTECODE.md`.
+error behavior are specified in `docs/authority/SPEC.md` and `docs/authority/VM.md`. The bytecode
+encoding and version compatibility are specified in `docs/authority/BYTECODE.md`.
 
 ## 8. Post-freeze mathematical extensions
 
 Sections 1-6 remain the frozen core. The following extensions are also current
 mathematical definitions. Source availability and observable errors remain in
-`docs/spec/SPEC.md`.
+`docs/authority/SPEC.md`.
 
 ### 8.1 State operations
 
@@ -1513,7 +1513,7 @@ not a dependency edge or failure cause chain. CPU replay is byte-identical only
 for the same backend, platform family, seed, inputs, and Lana version under the
 fixed evaluation, numeric, randomness, and iteration rules. Approximate device
 replay is limited by the device and precision contract in
-`docs/spec/SPEC.md`.
+`docs/authority/SPEC.md`.
 
 ### 8.4 Lazy data and declared correlation
 

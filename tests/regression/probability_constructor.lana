@@ -1,4 +1,4 @@
-// docs/spec/SPEC.md probability contract: probability(p) is shorthand for state(p: p, d: 0.0).
+// docs/authority/SPEC.md probability contract: probability(p) is shorthand for state(p: p, d: 0.0).
 state a = probability(0.5);
 state b = state(p: 0.5, d: 0.0);
 let pa = measure a as probability;

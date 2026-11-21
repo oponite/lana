@@ -1,6 +1,6 @@
 # Lana release qualification checklist
 
-Copy this template to `docs/releases/vX.Y.Z.md` for each release. Keep this
+Copy this template to `docs/history/releases/vX.Y.Z.md` for each release. Keep this
 template blank.
 
 Use the five gates in [AGENTS.md](../../AGENTS.md) on the exact candidate. Record
@@ -22,7 +22,7 @@ content. A failed or skipped required gate remains open.
 
 ## Prepare the candidate
 
-- [ ] Confirm the release type follows [VERSIONING.md](../../VERSIONING.md).
+- [ ] Confirm the release type follows [VERSIONING.md](VERSIONING.md).
 - [ ] Match `VERSION` with Cargo, Python, editor, CI, and release workflow version fields.
 - [ ] Update the changelog, migration notes, and support matrix for actual behavior.
 - [ ] Review the authority files when language, bytecode, or VM behavior changes.

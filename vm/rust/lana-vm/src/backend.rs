@@ -1,4 +1,4 @@
-//! Native matmul backend dispatch (docs/spec/SPEC.md tensor contract section 5). macOS links the
+//! Native matmul backend dispatch (docs/authority/SPEC.md tensor contract section 5). macOS links the
 //! Accelerate framework; other platforms use the portable loop.
 
 #[cfg(target_os = "macos")]
@@ -115,7 +115,7 @@ mod accelerate {
         true
     }
 
-    /// docs/spec/SPEC.md dtype contract item 9: route the fp32-accumulation matmul (f32/f16/bf16
+    /// docs/authority/SPEC.md dtype contract item 9: route the fp32-accumulation matmul (f32/f16/bf16
     /// inputs) through cblas_sgemm.
     /// The caller stages every element as a double; pack each operand's
     /// logical elements into float scratch, run the fp32 BLAS product, and
@@ -235,7 +235,7 @@ fn blas_gemm_fp32(
 /// be row-major with the given leading dimensions; callers pack anything that
 /// cannot be expressed that way into contiguous scratch first.
 ///
-/// docs/spec/SPEC.md dtype contract: when `fp32` is set, each input element is downcast to float and
+/// docs/authority/SPEC.md dtype contract: when `fp32` is set, each input element is downcast to float and
 /// the dot product accumulates in binary32 (for f32/f16/bf16 inputs); the
 /// result is upcast to double. Complex never takes this path.
 ///
@@ -258,7 +258,7 @@ pub unsafe fn backend_gemm(
         return;
     }
     if fp32 {
-        // docs/spec/SPEC.md dtype contract item 9: Accelerate cblas_sgemm on macOS (pack to float
+        // docs/authority/SPEC.md dtype contract item 9: Accelerate cblas_sgemm on macOS (pack to float
         // scratch, fp32 accumulation), else a naive loop operation-for-
         // operation the same as the C backend's fp32 fallback so both VMs
         // stay byte-identical off Apple platforms.

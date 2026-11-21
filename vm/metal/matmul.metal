@@ -1,4 +1,4 @@
-// docs/spec/SPEC.md tensor contract §5: explicit GPU matmul. A single deterministic float32 sgemm
+// docs/authority/SPEC.md tensor contract §5: explicit GPU matmul. A single deterministic float32 sgemm
 // compute kernel, one thread per output element, fixed reduction order. The
 // Rust VM embeds this source. Binary64 inputs are downcast to float32 before
 // dispatch and upcast after — never silently.

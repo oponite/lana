@@ -106,7 +106,7 @@ The VM computes entropy, conditional entropy, and mutual information over declar
 
 Kernels contain ordered input and output domains with complete normalized rows. `identity_kernel` creates exact identity rows. `compose_kernels` requires matching domains. `kernel` runs one pure callback per Cartesian tuple and keeps no callback afterward. Networks hold an immutable root Joint and acyclic, ordered child dependencies. `infer` applies exact named evidence, sums out other variables, and returns a normalized finite Joint.
 
-Before materializing a projected, product, coupled, or network law, check cardinality overflow and charge enumeration, callbacks, and BROJA work to the VM budgets. BROJA reports `converged` only with the certified residual and objective error bound in [the semantics](../papers/semantics.md). It otherwise returns `unconverged` without component values. The same input and budget produce the same row order and diagnostic.
+Before materializing a projected, product, coupled, or network law, check cardinality overflow and charge enumeration, callbacks, and BROJA work to the VM budgets. BROJA reports `converged` only with the certified residual and objective error bound in [the semantics](semantics.md). It otherwise returns `unconverged` without component values. The same input and budget produce the same row order and diagnostic.
 
 ## Immutable capture
 

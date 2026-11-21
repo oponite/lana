@@ -24,12 +24,12 @@ state construction, module imports, measurement, and assertions.
 
 Resolve disagreements in this order:
 
-1. `docs/papers/semantics.md` — mathematical meaning.
-2. `docs/spec/SPEC.md` — source syntax and programmer-visible behavior.
-3. `docs/spec/BYTECODE.md` — versioned LABC encoding and compatibility.
-4. `docs/spec/VM.md` — runtime architecture and resource behavior.
+1. `docs/authority/semantics.md` — mathematical meaning.
+2. `docs/authority/SPEC.md` — source syntax and programmer-visible behavior.
+3. `docs/authority/BYTECODE.md` — versioned LABC encoding and compatibility.
+4. `docs/authority/VM.md` — runtime architecture and resource behavior.
 
-New or changed source syntax must additionally satisfy `docs/spec/SYNTAX.md` — the
+New or changed source syntax must additionally satisfy `docs/authority/SYNTAX.md` — the
 syntax design principles (SYNTAX-1..12 + Acceptance Principle).
 
 Do not invent semantics from an implementation detail. Change the highest
@@ -151,7 +151,7 @@ them from source.
 ### 5. Performance
 
 Compare Release builds on the same machine with the workloads and method in
-`docs/dev/RELEASE_CHECKLIST.md`. The 4.1 warm median must be no more than 5%
+`docs/maintainers/RELEASE_CHECKLIST.md`. The 4.1 warm median must be no more than 5%
 above the paired 3.0.2 median for repeated Python bytecode calls, repeated
 Python source calls, Rust VM execution, and Rust compilation. Also record a
 paired 4.0.0 comparison. Report Python first-call time separately. Do not

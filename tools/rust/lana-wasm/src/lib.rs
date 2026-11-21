@@ -1,4 +1,4 @@
-//! WebAssembly bindings for the Lana runtime (`docs/spec/SPEC.md`).
+//! WebAssembly bindings for the Lana runtime (`docs/authority/SPEC.md`).
 //!
 //! Exposes `check` and `run` over `wasm-bindgen`, compiling Lana source with
 //! the embedded self-hosted compiler (`lana-compiler.labc`) and running it on

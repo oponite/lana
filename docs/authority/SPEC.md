@@ -2,11 +2,11 @@
 
 ## Mathematical definition and language contract
 
-Read `docs/papers/semantics.md` for mathematical meaning, then use this document
+Read `docs/authority/semantics.md` for mathematical meaning, then use this document
 for source forms, effects, errors, and current availability. The section map
 identifies where the language and implementation material belongs:
 
-| Mathematical definition in `docs/papers/semantics.md` | Language contract here |
+| Mathematical definition in `docs/authority/semantics.md` | Language contract here |
 | --- | --- |
 | 0.1 Information forms, joints, finite calculus, execution, and evidence | Type, effect, and failure foundation; Information and named joints; Finite information calls; Dataset selection and history calls |
 | 0.4 bounded learning and 0.5 walk-forward evaluation | Bounded rules and tree calls; Walk-forward evaluation |
@@ -185,7 +185,7 @@ their behavior. OO programs require the v6 extension described in
 `BYTECODE.md` and `VM.md`.
 
 The mathematics of `STATE`, `STATE_DIST`, `MEASURE`, `TRANSFORM`, and `APPEND`
-is defined only by `docs/papers/semantics.md`. This document defines source syntax and
+is defined only by `docs/authority/semantics.md`. This document defines source syntax and
 programmer-visible runtime behavior.
 
 ## Type, effect, and failure foundation
@@ -663,7 +663,7 @@ derivations. Join keeps the current right-overwrites-left column
 rule, while evidence names both source rows and any dropped cell.
 `aggregate` accepts `["count"]` or
 `["sum"|"mean"|"min"|"max", column]` and follows the Core rules in
-`docs/papers/semantics.md`. Unsupported unrelated uncertainty fails;
+`docs/authority/semantics.md`. Unsupported unrelated uncertainty fails;
 there is no hidden independence assumption.
 
 A snapshot is a definite map with exactly `{schema_version:1,
@@ -796,7 +796,7 @@ defaults. The ordered `allowed` operators are chosen from `eq`, `ne`,
 least one comparison. `known_facts` optionally supplies definite
 feature values attached to each example; a conflict fails.
 Rule truth tables, bounded form, thresholds, and enumeration order
-are specified in `docs/papers/semantics.md`. A candidate needing a null
+are specified in `docs/authority/semantics.md`. A candidate needing a null
 feature records missing-row IDs and is discarded.
 New learning records `calculation_version: "rules-v2"`. Existing
 `rules-v1` reports retain their original enumeration and are accepted only
@@ -838,7 +838,7 @@ Defaults are `tree`, zero, six, two, and one for a tree
 or 25 for an ensemble, respectively. For `tree`, ensemble size
 must be one after defaulting.
 CART, forest, and boosted objectives
-and tie rules are in `docs/papers/semantics.md`. Multiclass boosting
+and tie rules are in `docs/authority/semantics.md`. Multiclass boosting
 returns `LANA_ERR_UNSUPPORTED_OPERATION`. Tree prediction
 rejects unknown features/wrong kinds, uses stored missing branch,
 and returns per-label forest vote fraction, one-tree leaf proportion,
@@ -976,7 +976,7 @@ to 100, 20, 20, 0, and 0. The first three are positive integers,
 gap is nonnegative, and seed is unsigned u64: source accepts a nonnegative
 exact integer Number through `2^53-1` or a canonical decimal string for
 the full u64 range. Fold reports also use decimal seed strings. The fold and leakage
-rule is in `docs/papers/semantics.md`. `seed + fold_index` and all
+rule is in `docs/authority/semantics.md`. `seed + fold_index` and all
 index arithmetic are checked for overflow before fitting. Eligible fitting rows are split
 with `validation_count = max(20, ceil(eligible_count / 5))`;
 there must be at least one remaining training row. Return
@@ -1217,7 +1217,7 @@ outcome)` reports decision quality separately from observed outcome quality.
 `value_of_deliberation(value, direct_cost, delay_cost)` subtracts costs;
 `validate_alternative_set(alternatives)` reports missing alternative categories.
 Malformed probabilities, duplicate names, missing utility pairs, and non-finite
-costs fail validation. See the [decision operations](../PRODUCT_SURFACE.md#decisions).
+costs fail validation. See the [decision operations](../reference/PRODUCT_SURFACE.md#decisions).
 
 Durable policy evaluation, ledger entries, and claims use the existing
 `policy_evaluate`, `ledger_*`, and claim APIs. Advisory maps are not durable
@@ -1367,7 +1367,7 @@ array.
 `independent(x, y)` declares a product law; Lana never infers independence.
 `correlated(x, y, d)` accepts two `STATE` values and a finite coefficient, then
 constructs the four-cell binary joint from the equation in
-`docs/papers/semantics.md`. It validates every cell before publication; a
+`docs/authority/semantics.md`. It validates every cell before publication; a
 coefficient in `[-1,1]` can still be infeasible for the supplied marginals.
 The general form `correlated(x, y) with support : rows` uses an explicit finite
 joint law. Declarations are assertions by the caller, not relationships inferred
@@ -1403,7 +1403,7 @@ omitted count is exactly `2000`; an explicit count is a positive integer.
 Bootstrap returns exactly `{estimate, ci_low, ci_high, method, procedure,
 sample_count, seed}`. `method` is `"sampled"`, `procedure` is `"bootstrap"`,
 and interval endpoints use the non-interpolated indices defined in
-`docs/papers/semantics.md`. Statistic calls run through the ordinary VM call
+`docs/authority/semantics.md`. Statistic calls run through the ordinary VM call
 path. Failure exposes no partial result.
 
 `surprisal(probability)` returns natural-log surprisal in nats and returns

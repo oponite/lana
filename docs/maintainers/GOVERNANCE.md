@@ -4,10 +4,10 @@
 
 Resolve disagreements in this order:
 
-1. `docs/papers/semantics.md` — mathematical meaning.
-2. `docs/spec/SPEC.md` — source syntax and programmer-visible behavior.
-3. `docs/spec/BYTECODE.md` — the LABC encoding.
-4. `docs/spec/VM.md` — runtime architecture and resource behavior.
+1. `docs/authority/semantics.md` — mathematical meaning.
+2. `docs/authority/SPEC.md` — source syntax and programmer-visible behavior.
+3. `docs/authority/BYTECODE.md` — the LABC encoding.
+4. `docs/authority/VM.md` — runtime architecture and resource behavior.
 
 Do not invent semantics from an implementation detail. When intentionally
 changing the language, change the highest applicable authority first.

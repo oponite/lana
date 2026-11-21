@@ -1,9 +1,9 @@
-//! Tensor host calls (docs/spec/SPEC.md tensor and dtype contracts): construction, shape, elementwise,
+//! Tensor host calls (docs/authority/SPEC.md tensor and dtype contracts): construction, shape, elementwise,
 //! reductions, matmul, and device transfer.
 
 use super::*;
 
-/// docs/spec/SPEC.md dtype contract: parse an optional trailing dtype string argument (the last of
+/// docs/authority/SPEC.md dtype contract: parse an optional trailing dtype string argument (the last of
 /// `argc` arguments). Returns `None` for an invalid dtype string; callers must
 /// already have checked argc is 1 or 2.
 fn tensor_optional_dtype(arguments: &[Value], argc: usize) -> Option<TensorDtype> {
@@ -714,7 +714,7 @@ impl Vm<'_> {
                         Err(error) => error,
                     };
                 }
-                // docs/spec/SPEC.md dtype contract: optional out_dtype: named parameter. Defaults to the
+                // docs/authority/SPEC.md dtype contract: optional out_dtype: named parameter. Defaults to the
                 // input dtype when both match, else the higher-precision operand.
                 let out_dtype = if argc == 3 {
                     let ValueKind::String(s) = &arguments[2].kind else {

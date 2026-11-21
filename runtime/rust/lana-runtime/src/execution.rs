@@ -1,4 +1,4 @@
-//! docs/spec/SPEC.md execution contract's narrow, origin-bound webhook execution boundary.
+//! docs/authority/SPEC.md execution contract's narrow, origin-bound webhook execution boundary.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, OpenOptions};

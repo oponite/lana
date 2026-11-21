@@ -1035,7 +1035,7 @@ fn debug_command(args: &[String]) -> ExitCode {
 }
 
 /// Serialize a program's returned state distribution as JSON or Graphviz DOT,
-/// following the `docs/spec/SPEC.md` inspection contract.
+/// following the `docs/authority/SPEC.md` inspection contract.
 fn inspect_command(args: &[String]) -> ExitCode {
     // args[0] == "inspect", args[1] == path, optional `--format json|dot`.
     if args.len() < 2 {

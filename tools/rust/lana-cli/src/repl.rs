@@ -1,4 +1,4 @@
-//! Interactive REPL (docs/spec/SPEC.md REPL contract).
+//! Interactive REPL (docs/authority/SPEC.md REPL contract).
 //!
 //! A thin loop over the existing compiler and VM: each completed input is
 //! compiled and executed against the accumulated session source, so top-level

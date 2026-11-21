@@ -118,7 +118,7 @@ directory. Test-only binaries never replace the normal installation.
 Release CI checks archive digests and runs both installed macOS slices after
 extraction. It also rebuilds source archives in a clean directory. Signing and
 notarization remain deferred. Release acceptance requires the gates in
-[AGENTS.md](AGENTS.md) and the [release checklist](docs/dev/RELEASE_CHECKLIST.md).
+[AGENTS.md](AGENTS.md) and the [release checklist](docs/maintainers/RELEASE_CHECKLIST.md).
 Required branch-protection check contexts come from the live repository ruleset.
 Workflow job names are implementation evidence, not ruleset authority.
 
@@ -141,6 +141,6 @@ Prefer existing patterns before adding dependencies.
 
 ## References
 
-- [Governance](GOVERNANCE.md)
-- [Versioning](VERSIONING.md)
-- [Implemented decisions](DECISIONS.md)
+- [Governance](docs/maintainers/GOVERNANCE.md)
+- [Versioning](docs/maintainers/VERSIONING.md)
+- [Implemented decisions](docs/maintainers/DECISIONS.md)
