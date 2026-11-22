@@ -12,6 +12,7 @@ Run directly to validate and download layer 0.
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -26,8 +27,8 @@ SIZES = {"I32": 4, "F16": 2, "BF16": 2}
 NUMPY = {"I32": "<u4", "F16": "<f2", "BF16": "<u2"}  # I32 words are read as u32: only the bits matter
 
 
-def fetch(url, path, start=None, end=None):
-    """Bytes [start, end) of url (the whole file, at most 8 MiB, without a range), cached at CACHE/path."""
+def fetch(url, path, start=None, end=None, cap=8 << 20):
+    """Bytes [start, end) of url (the whole file, at most `cap` bytes, without a range), cached at CACHE/path."""
     path = CACHE / path
     size = None if start is None else end - start
     if path.exists() and (size is None or path.stat().st_size == size):
@@ -37,7 +38,7 @@ def fetch(url, path, start=None, end=None):
     # --max-filesize refuses a server that ignores the range and starts sending the 16 GB file. It also
     # applies to the redirect's own small body, hence the 1 MiB floor.
     span = [] if size is None else ["-r", f"{start}-{end - 1}"]
-    cap = 8 << 20 if size is None else max(size, 1 << 20)
+    cap = cap if size is None else max(size, 1 << 20)
     subprocess.run(["curl", "-sSfL", "--retry", "3", "--max-filesize", str(cap), *span, "-o", str(part), url],
                    check=True, timeout=1800)
     assert size is None or part.stat().st_size == size, (url, start, end, part.stat().st_size)
@@ -135,7 +136,10 @@ def load_layer(layer=0):
 
 
 def harness_weights(layer=0):
-    """The layer under qwen_layer.lana's names; experts stacked to [128, in/8, out] and [128, in/128, out]."""
+    """The layer under qwen_layer.lana's names; experts stacked to [128, in/8, out] and [128, in/128, out].
+    A converted layer (validated when it was written) is read in place instead of downloaded again."""
+    if (STACKED / f"layer{layer}.json").exists():
+        return stacked(f"layer{layer}")[1]
     t, p = load_layer(layer), f"model.layers.{layer}."
     w = {"input_norm": t[p + "input_layernorm.weight"], "post_norm": t[p + "post_attention_layernorm.weight"],
          "q_norm": t[p + "self_attn.q_norm.weight"], "k_norm": t[p + "self_attn.k_norm.weight"],
@@ -182,8 +186,83 @@ def bf16(name, shape):
     return (words.astype(np.uint32) << 16).view(np.float32).astype(np.float64).reshape(shape)
 
 
+STACKED = CACHE / "stacked"
+LANA_DTYPE = {"<f2": "f16", "<u4": "u32"}
+
+
+def stacked(name, directory=STACKED):
+    """A converted file: its index {name: [dtype, shape, offset]} and read-only arrays over it."""
+    index = json.loads((directory / f"{name}.json").read_text())
+    return index, over(directory / f"{name}.bin", index)
+
+
+def over(path, index):
+    return {k: np.memmap(path, {"f16": "<f2", "u32": "<u4"}[d], "r", offset, tuple(shape))
+            for k, (d, shape, offset) in index.items()}
+
+
+def write_stacked(name, arrays, directory=STACKED):
+    """Arrays as one raw little-endian file plus an index for read_tensor. The file is read back bit for
+    bit before the index is renamed into place, so the index marks a complete conversion."""
+    directory.mkdir(parents=True, exist_ok=True)
+    index, offset, part = {}, 0, directory / f"{name}.bin.part"
+    with open(part, "wb") as f:
+        for key, a in arrays.items():
+            index[key] = [LANA_DTYPE[a.dtype.str], list(a.shape), offset]
+            data = np.ascontiguousarray(a).tobytes()
+            f.write(data)
+            offset += len(data)
+    part.rename(directory / f"{name}.bin")
+    (directory / f"{name}.json.part").write_text(json.dumps(index))
+    loaded = over(directory / f"{name}.bin", index)
+    for key, a in arrays.items():
+        assert loaded[key].tobytes() == np.ascontiguousarray(a).tobytes(), f"{name}: {key} reads back differently"
+    (directory / f"{name}.json.part").rename(directory / f"{name}.json")
+
+
+def prompt_ids(words):
+    """Token ids by direct lookup in the pinned tokenizer.json vocabulary (one entry per word, with
+    BPE's leading-space marker), not a tokenizer; plus the two end-of-text ids, checked by content."""
+    tok = json.loads(fetch(GPTQ + "tokenizer.json", "gptq/tokenizer.json", cap=32 << 20).read_bytes())
+    vocab = tok["model"]["vocab"]
+    added = {t["content"]: t["id"] for t in tok["added_tokens"]}
+    stops = [added["<|endoftext|>"], added["<|im_end|>"]]
+    assert stops == [151643, 151645], stops
+    return [vocab[w] for w in words], stops, vocab
+
+
+def model_arrays():
+    """Embedding, lm_head and final norm, each by its own range read, validated."""
+    base, entries = gptq_header()
+    out = {}
+    for key, name, shape in (("embed", "model.embed_tokens.weight", [VOCAB, H]),
+                             ("lm_head", "lm_head.weight", [VOCAB, H]), ("norm", "model.norm.weight", [H])):
+        e = entries[name]
+        assert (e["dtype"], e["shape"]) == ("F16", shape), (name, e)
+        start, end = e["data_offsets"]
+        path = fetch(GPTQ + "model.safetensors", f"gptq/{name}.bin", base + start, base + end)
+        out[key] = np.memmap(path, "<f2", "r", 0, tuple(shape))
+        assert np.isfinite(out[key]).all(), f"{name}: non-finite value"
+    return out
+
+
+def convert(layers=48):
+    """Every layer, then the model tensors: download, validate, write the stacked file, read it back,
+    then delete the raw ranges (choice A). Resumable: a layer with an index is skipped."""
+    for layer in range(layers):
+        if not (STACKED / f"layer{layer}.json").exists():
+            write_stacked(f"layer{layer}", harness_weights(layer))
+            shutil.rmtree(CACHE / "gptq" / f"layer{layer}")
+        print(f"layer {layer} converted", flush=True)
+    if not (STACKED / "model.json").exists():
+        write_stacked("model", model_arrays())
+        for name in ("model.embed_tokens.weight", "lm_head.weight", "model.norm.weight"):
+            (CACHE / "gptq" / f"{name}.bin").unlink()
+    print("model tensors converted", flush=True)
+    size = sum(f.stat().st_size for f in STACKED.iterdir())
+    print(f"stacked: {size} bytes in {STACKED}; raw cache left: "
+          f"{sum(f.stat().st_size for f in (CACHE / 'gptq').rglob('*') if f.is_file())} bytes")
+
+
 if __name__ == "__main__":
-    layer = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-    tensors = load_layer(layer)
-    size = sum(a.nbytes for a in tensors.values())
-    print(f"layer {layer}: {len(tensors)} tensors, {size} bytes, validated; cached in {CACHE}")
+    convert(int(sys.argv[1]) if len(sys.argv) > 1 else 48)

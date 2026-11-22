@@ -1277,6 +1277,103 @@ Gate: reference logits within fixed tolerances, cached/uncached agreement,
 correct stopping and bounded resource use. Matching token IDs alone is not
 sufficient evidence. Stop and report remaining limits.
 
+Slices (planned 2026-11-22; the user chose A, B, C and D):
+
+- A: convert while downloading. Each layer is range-read, validated as in
+  batch 9, written as one stacked layer file plus index, and its raw ranges are
+  deleted. About 15.6 GB on disk in `~/.cache/lana-gpu/` (75 GiB free).
+- B: prompt "The capital of France is", token IDs looked up word by word in the
+  pinned `tokenizer.json` (a vocabulary lookup, not a tokenizer). Greedy decode
+  of 4 tokens; stop early on 151643 or 151645. " Paris" is a sanity check only.
+- C: tolerances, fixed before the run: every layer within the batch-9 bounds
+  from Lana's own input; final logits within 1e-3 relative L2 of numpy f64 on
+  the identical GPTQ weights, with the same top token at every position. If
+  routing flips on a near-tie between Lana and f64, report it and rely on the
+  per-layer check. Metal cached decoding equals the whole-sequence run bit for
+  bit.
+- D: Metal only for the full model; the CPU path was checked per layer in
+  batch 9.
+
+1. Done 2026-11-22: this plan. No SPEC change expected: embedding by `gather`,
+   `lm_head` by the f16 `matmul`, the next token by `topk(logits, 1)`.
+2. Done 2026-11-22: `python3 tests/qwen/checkpoint.py` converts every layer
+   (download, the batch-9 validation of every tensor, a stacked file, read back
+   bit for bit, then the raw ranges deleted) and the embedding, `lm_head` and
+   final norm (each validated: dtype, shape, finite). An index renamed into
+   place after the read-back marks a finished file, so the conversion resumes.
+   Result: 16,685,925,145 bytes in `~/.cache/lana-gpu/stacked` (the batch-8
+   weight budget of 16,685,887,488 plus 49 index files); 20.5 MB of raw cache
+   left (header, config, tokenizer, embedding rows). About 8 minutes.
+   `harness_weights` now reads a converted layer in place, so batch 9's `real`
+   mode no longer downloads.
+3. Done 2026-11-22: `tests/qwen/qwen_model.lana`: `qwen_stack` (embedding by
+   `gather`, every layer, caches updated in place, optional per-layer trace),
+   `qwen_logits` (final norm, f16 `lm_head`), `qwen_generate` (greedy by
+   `topk(logits, 1)`, one index read per token; stops after `max_new` or on a
+   stop token, which is kept) and `qwen_whole`. The f64 reference moved into
+   `tests/qwen/reference.py` (`Layer.check`, `Layer.forward`), shared with
+   `tests/test_qwen_layer.py`, whose small and real results are unchanged.
+   `tests/test_qwen_model.py` (registered as `qwen_model_small`): two synthetic
+   layers, vocabulary 512, `lm_head` a permutation of the embedding so decoding
+   walks distinct tokens. CPU and Metal: every stage of both layers within
+   bound, final norm and `lm_head` 0.006 of the bound, end-to-end logits within
+   2.5e-6 of f64, same top tokens, cached equal to whole (bit for bit on
+   Metal), and a stop token ends decoding at the third token. Mutations
+   (decode position off by one, stop check removed, `max_new` off by one, no
+   final norm, second-best token, cache not kept): 6 of 6 caught. Prompt ids
+   from the pinned `tokenizer.json` (11.4 MB): "The capital of France is" is
+   `[785, 6722, 315, 9625, 374]`; " Paris" is 12095; the stop ids are checked
+   as `<|endoftext|>` and `<|im_end|>`.
+4. Done 2026-11-22: `tests/test_qwen_model.py <cli> real`, all 48 layers on
+   Metal under `--memory-limit-mib 17408`. Prompt "The capital of France is"
+   generates `[12095, 13, 576, 6722]`, " Paris. The capital" (sanity only).
+   The whole-sequence call (prompt plus the first three generated tokens, 8
+   positions) prints every layer's trace; every stage of every layer is within
+   its bound from Lana's own values. Worst share of the bound over all 48
+   layers: rope 0.62, silu*up 0.50, routing weights 0.49, attention 0.44,
+   combine 0.27; projections at most 0.05. Final norm and `lm_head` 0.003 of
+   their bound. Gate values over all layers lie in [-15.53, 52.99]: the SiLU
+   `exp(0 - g)` overflow below about -88.7 does not occur for this prompt, and
+   no KV row left the f16 range.
+5. Done 2026-11-22. Greedy choice and stopping match the printed logits (4
+   tokens, no stop token). Cached decoding equals the whole-sequence logits bit
+   for bit. Against numpy f64 on the identical quantized weights: following
+   Lana's expert selections, the logits agree within 8.6e-5 relative L2 (the
+   1e-3 tolerance holds) with the same top token at every position; with f64
+   choosing its own experts, 18 of 384 selections flip (first at layer 5; f64's
+   k-th minus next router logit at most 0.065 there), the logits differ by up
+   to 4.4e-2 relative L2, and the top token is still the same at every
+   position. Per plan C, the flips are reported and the per-layer checks carry
+   the result. Added beyond the plan: the Lana-routed f64 comparison (asserted
+   at 1e-3), routing margins, and a clean `LANA_ERR_OOM` at
+   `--memory-limit-mib 15872`, just below the 15,913 MiB of weights.
+6. Done 2026-11-22: the gate. Resources for the real run (load, prefill, three
+   decode steps, the traced whole sequence): 44.9 s; 14,316 dispatches; 3,044
+   uploads of 16,686,679,848 bytes (weights 16,685,887,488); 26,833,092 reads,
+   almost all the printed per-layer traces; peak resident set 7.0 to 9.1 GiB
+   across two runs, below the weights, so on this Mac it does not capture all
+   device memory; the VM cap is the enforced bound. macOS: 350 VM tests, 28
+   bytecode tests, 177/177 suite (146 s, with `qwen_model_small`), fmt and diff
+   checks; batch 9's `real` mode unchanged. Linux (Docker
+   `rust:1.98.1-bookworm`, emulated x86_64): warnings-denied check of
+   `lana-vm`, `lana-bytecode` and `lana-cli`; 321 VM and 28 bytecode tests.
+   No Rust, SPEC or compiler change in this batch.
+
+Batch 10 is closed: the Metal backend runs the full Qwen3-30B-A3B GPTQ-Int4
+model through Lana's runtime, checked against an f64 reference on identical
+weights. Remaining limits: one prompt, 4 decode tokens and a 16-position cache
+were tested; the reference is numpy code by the same author, not an outside
+implementation; no tokenizer (the prompt ids are a vocabulary lookup); speed
+(about 2 ms per dispatch) and the upload transient remain deferred from batch
+8; the checkpoint is converted into a second 15.6 GB stacked copy rather than
+read in place; the CPU path at full depth was not run; Vulkan, CUDA and HIP
+backends are later work.
+
+Risks named at planning: the reference is numpy code from the same author, not
+an outside implementation (installing torch was ruled out); a deeper layer may
+trip the KV f16 range check or the SiLU overflow below about -88, which fails
+cleanly and comes back as a decision.
+
 ## Model requirements already gathered
 
 Target: original `Qwen/Qwen3-30B-A3B`, retrieved revision
@@ -1311,4 +1408,4 @@ Sources: [configuration](https://huggingface.co/Qwen/Qwen3-30B-A3B/blob/main/con
   `tests/cases.json`: source execution regression.
 
 Inspect Git status and current source before resuming. Do not reset, overwrite or
-stash unrelated work. Batches 1 to 5 and 4b are closed. Batches 1 to 6 and 4b are closed. Batches 1 to 7 and 4b are closed. Batches 1 to 8 and 4b are closed. Batches 1 to 9 and 4b are closed. Continue with batch 10.
+stash unrelated work. Batches 1 to 5 and 4b are closed. Batches 1 to 6 and 4b are closed. Batches 1 to 7 and 4b are closed. Batches 1 to 8 and 4b are closed. Batches 1 to 10 and 4b are closed; the ten-batch Metal plan is complete.

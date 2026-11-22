@@ -1,0 +1,115 @@
+// The Qwen3-MoE model around qwen_layer (batch 10): embedding, the layer stack, final norm, lm_head,
+// and greedy decoding with its stopping rule. Requires tests/qwen/qwen_layer.lana before it.
+// `layers` is an array of weight maps; `m` maps "embed", "lm_head" and "norm" to tensors; `c` is
+// qwen_layer's config; `dev` is "cpu" or "metal" and `token` the gpu grant used to place inputs.
+
+fn qwen_place(x, dev, token) {
+    if (dev == "metal") { return to_device(x, "metal", token); }
+    return x;
+}
+
+fn qwen_span(start, end) {
+    let out = [];
+    let i = start;
+    while (i < end) { array_push(out, i); i = i + 1; }
+    return out;
+}
+
+fn qwen_empty(c, dev, token) {
+    let rows = reshape(tensor([], dtype: "f32"), [0, c["kv_heads"], c["head_dim"]]);
+    return qwen_place(cast(rows, "f16"), dev, token);
+}
+
+// Prints one layer call's trace, in the order the reference reads it (the cache rows as f32).
+fn qwen_show(trace) {
+    let names = ["h", "q", "k", "v", "qn", "kn", "qr", "kr", "keys", "values", "attention", "o",
+                 "residual", "h2", "logits", "slots", "weights", "gate", "up", "act", "down",
+                 "combined", "out"];
+    let i = 0;
+    while (i < array_length(names)) {
+        let value = trace[names[i]];
+        if (names[i] == "keys") { value = cast(value, "f32"); }
+        if (names[i] == "values") { value = cast(value, "f32"); }
+        print(to_cpu(value));
+        i = i + 1;
+    }
+}
+
+// Token ids (an array of numbers) at consecutive positions from `start`, through every layer.
+// `ks` and `vs` hold each layer's KV cache and are updated in place. With `show`, prints every
+// layer's trace.
+fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show) {
+    let x = cast(gather(m["embed"], qwen_place(tensor(ids, dtype: "f32"), dev, token), 0), "f32");
+    let positions = qwen_place(tensor(qwen_span(start, start + array_length(ids)), dtype: "f32"), dev, token);
+    let trace = map_new();
+    let l = 0;
+    while (l < array_length(layers)) {
+        let r = qwen_layer(x, positions, ks[l], vs[l], layers[l], c, trace);
+        if (show) { qwen_show(trace); }
+        x = r[0];
+        ks[l] = r[1];
+        vs[l] = r[2];
+        l = l + 1;
+    }
+    return x;
+}
+
+fn qwen_logits(h, m) {
+    return matmul(rms_norm(h, m["norm"]), transpose(m["lm_head"]));
+}
+
+fn qwen_member(values, x) {
+    let i = 0;
+    while (i < array_length(values)) {
+        if (values[i] == x) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Greedy decoding: the most likely token, lower id first on ties (topk's order), until `max_new`
+// tokens or a token in `stops`, which is kept. Returns [tokens, logits]: each step's [1, vocab]
+// logits on the model's device, the only rows that decided a token.
+fn qwen_generate(prompt, max_new, stops, layers, m, c, dev, token) {
+    let ks = [];
+    let vs = [];
+    let l = 0;
+    while (l < array_length(layers)) {
+        array_push(ks, qwen_empty(c, dev, token));
+        array_push(vs, qwen_empty(c, dev, token));
+        l = l + 1;
+    }
+    let n = array_length(prompt);
+    let h = qwen_stack(prompt, 0, ks, vs, layers, m, c, dev, token, false);
+    let last = gather(h, qwen_place(tensor([n - 1], dtype: "f32"), dev, token), 0);
+    let out = [];
+    let rows = [];
+    let running = true;
+    while (running) {
+        let logits = qwen_logits(last, m);
+        array_push(rows, logits);
+        let id = topk(logits, 1)[1][0, 0];
+        array_push(out, id);
+        if (array_length(out) == max_new) { running = false; }
+        if (qwen_member(stops, id)) { running = false; }
+        if (running) {
+            last = qwen_stack([id], n + array_length(out) - 1, ks, vs, layers, m, c, dev, token, false);
+        }
+    }
+    return [out, rows];
+}
+
+// The whole sequence from empty caches, as one call: logits at positions `from` onward.
+fn qwen_whole(ids, from, layers, m, c, dev, token, show) {
+    let ks = [];
+    let vs = [];
+    let l = 0;
+    while (l < array_length(layers)) {
+        array_push(ks, qwen_empty(c, dev, token));
+        array_push(vs, qwen_empty(c, dev, token));
+        l = l + 1;
+    }
+    let h = qwen_stack(ids, 0, ks, vs, layers, m, c, dev, token, show);
+    let picked = qwen_place(tensor(qwen_span(from, array_length(ids)), dtype: "f32"), dev, token);
+    return qwen_logits(gather(h, picked, 0), m);
+}

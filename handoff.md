@@ -199,14 +199,21 @@ Linux 321 VM tests and the warnings-denied check passed.
 Batch 8 is closed (2026-11-22, commit `7ff7f62a`): macOS 176/176 suite and 350 VM tests;
 Linux 321 VM tests and the warnings-denied check passed.
 
-Batch 9 is closed (2026-11-22, uncommitted): layer 0 of the pinned checkpoint, loaded by
+Batch 9 is closed (2026-11-22, commit `69dd4411`): layer 0 of the pinned checkpoint, loaded by
 `tests/qwen/checkpoint.py` (cache `~/.cache/lana-gpu/`, 433 MB), runs on CPU and Metal through
 `tests/test_qwen_layer.py <cli> real`; all stages agree with f64 on identical GPTQ weights; BF16
 difference reported separately. macOS 176/176 suite and 350 VM tests; Linux 321 VM tests.
 
-**Resume here:** batch 10: full-model execution acceptance. Plan first; it needs a concrete
-download and memory plan approved (about 15.8 GB checkpoint plus stacking).
-The batch 6 to 9 slice records are in `LANA_GPU_BACKEND.md` under each batch.
+Batch 10 is closed (2026-11-22): all 48 layers of the pinned checkpoint run on
+Metal from a converted 15.6 GB copy in `~/.cache/lana-gpu/stacked`
+(`python3 tests/qwen/checkpoint.py`), through `tests/qwen/qwen_model.lana` and
+`tests/test_qwen_model.py <cli> real`. "The capital of France is" generates " Paris. The capital";
+every stage of every layer within bound; logits within 8.6e-5 of f64 on Lana's routing; cached equals
+whole bit for bit. macOS 177/177 suite and 350 VM tests; Linux 321 VM tests.
+
+**Resume here:** the ten-batch Metal plan is complete. Remaining limits are listed at the end of
+batch 10 in LANA_GPU_BACKEND.md; choosing what comes next is the user's call.
+The batch 6 to 10 slice records are in `LANA_GPU_BACKEND.md` under each batch.
 New device code must go through `promote_device`/`device_dispatch` and
 `inherit_device` so revocation keeps working.
 
