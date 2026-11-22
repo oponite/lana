@@ -1,0 +1,9 @@
+// D040: revoking gpu stops later device work; reads into host values stay allowed.
+let token = grant(capability("gpu"), "use")
+let x = to_device(tensor([[1, 2], [3, 4]], dtype: "f32"), "metal", token)
+let y = x * 2
+revoke(token)
+print(to_cpu(y))
+print(y[0, 1])
+print(sum(y))
+print(y + 1)

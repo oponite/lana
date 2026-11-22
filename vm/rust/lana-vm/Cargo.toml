@@ -23,8 +23,8 @@ libloading = "0.8"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "tls12", "std"], optional = true }
 webpki-roots = { version = "1.0.10", optional = true }
 
-# Explicit GPU matmul (docs/authority/SPEC.md tensor contract section 5). macOS-only: the Metal framework is
-# the GPU backend; every other platform returns "unsupported" from gpu_matmul.
+# Resident Metal tensors (docs/authority/SPEC.md tensor contract). macOS-only: the Metal framework is
+# the GPU backend; every other platform reports Metal as unavailable.
 [target.'cfg(target_os = "macos")'.dependencies]
 metal = "0.29"
 

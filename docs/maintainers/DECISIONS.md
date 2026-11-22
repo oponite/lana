@@ -50,6 +50,8 @@ commands documented in `docs/authority/SPEC.md`, and the Rust-only runtime.
 | D037 | Allow Metal f32 kernels to flush subnormals to zero, as Apple GPUs do even with fast math off, while keeping value-level failures device-independent. | `docs/authority/SPEC.md` |
 | D038 | Allow Metal `exp`, `softmax`, sums, means, and matrix products to differ from the CPU by f32 rounding, since Apple GPUs have no f64; element-wise arithmetic, `sqrt`, `max`, and `min` still agree apart from subnormals and the sign of zero. | `docs/authority/SPEC.md` |
 | D039 | Add a storage-only `u32` tensor dtype for packed words and `gptq_matmul` for GPTQ 4-bit weights (group 128, zero 8), with a stacked-expert form; integer arithmetic stays out of scope. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md` |
+| D040 | Device tensors retain their authorizing `gpu` capabilities, and every device operation re-checks them, so revocation stops GPU work at the next operation; reads into host values, such as `to_cpu`, stay allowed after revocation. | `docs/authority/SPEC.md`, `docs/authority/VM.md` |
+| D041 | Retire `gpu_matmul`, which reached the GPU without a capability: the compiler drops it, and host ID 97 stays reserved but always fails with `LANA_ERR_CAPABILITY`. `to_device` then `matmul` replaces it. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md` |
 
 The package-manager proposal formerly numbered 17 was never implemented as
 accepted behavior and is intentionally absent. Current hosted packages are

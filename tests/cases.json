@@ -3,6 +3,7 @@
   {"name": "metal_rmsnorm_silu", "command": ["{python}", "{root}/tests/test_metal_rmsnorm_silu.py", "{cli}"]},
   {"name": "tensor_u32_storage", "command": ["{python}", "{root}/tests/test_tensor_u32.py", "{cli}"], "contains": ["TENSOR_U32_PASS"]},
   {"name": "gptq_matmul_reference", "command": ["{python}", "{root}/tests/test_gptq_matmul.py", "{cli}"], "timeout": 300},
+  {"name": "gpu_matmul_retired", "command": ["{cli}", "run", "{root}/tests/regression/gpu_matmul_retired.lana"], "expect_failure": true, "contains": ["unknown function gpu_matmul"]},
   {"name": "native_bytecode_file_limits", "command": ["{python}", "{root}/tests/test_bytecode_limits.py", "{cli}"], "contains": ["BYTECODE_LIMITS_PASS"]},
   {"name": "native_contiguous_call_arguments", "command": ["{cli}", "run", "{root}/tests/regression/contiguous_call_arguments.lana"], "contains": ["CONTIGUOUS_ARGUMENTS_PASS"]},
   {"name": "lana_benchmark_method", "command": ["{python}", "{root}/tests/test_benchmark.py"], "contains": ["BENCHMARK_METHOD_PASS"]},

@@ -619,19 +619,15 @@ impl Vm<'_> {
                 match result {
                     Ok(mut tensor) => {
                         if target == TensorDevice::Metal {
-                            let charge = match self.heap.reserve(source.data.len().max(4)) {
-                                Ok(charge) => charge,
-                                Err(error) => return error,
-                            };
-                            let Some(buffer) = crate::metal::ResidentBuffer::new(&tensor.data)
-                            else {
-                                return LanaError::UnsupportedOperation;
-                            };
                             let tensor_mut =
                                 Arc::get_mut(&mut tensor).expect("new tensor is unique");
-                            tensor_mut.metal_buffer = Some(Arc::new(buffer));
-                            tensor_mut.metal_charge = Some(Arc::new(charge));
                             tensor_mut.device = target;
+                            tensor_mut.device_grants = vec![token.clone()];
+                            if let Err(error) =
+                                tensor::promote_device(&self.heap.clone(), tensor_mut)
+                            {
+                                return error;
+                            }
                         } else {
                             Arc::get_mut(&mut tensor)
                                 .expect("new tensor is unique")
@@ -653,8 +649,8 @@ impl Vm<'_> {
                 match self.tensor_copy_contiguous(source) {
                     Ok(mut tensor) => {
                         let tensor_mut = Arc::get_mut(&mut tensor).expect("new tensor is unique");
-                        tensor_mut.metal_buffer = None;
-                        tensor_mut.metal_charge = None;
+                        tensor_mut.device_buffer = None;
+                        tensor_mut.device_charge = None;
                         tensor_mut.device = TensorDevice::Cpu;
                         *out = Value::tensor(tensor);
                         LanaError::Ok
@@ -812,26 +808,8 @@ impl Vm<'_> {
                 }
                 LanaError::Ok
             }
-            LANA_HOST_GPU_MATMUL => {
-                if argc != 3 {
-                    return LanaError::Type;
-                }
-                let (ValueKind::Tensor(a), ValueKind::Tensor(b), ValueKind::String(precision)) =
-                    (&arguments[0].kind, &arguments[1].kind, &arguments[2].kind)
-                else {
-                    return LanaError::Type;
-                };
-                if &**precision != "float32" {
-                    return LanaError::Type;
-                }
-                let alloc = self.heap.clone();
-                let t = match tensor::tensor_gpu_matmul(&alloc, a, b) {
-                    Ok(t) => t,
-                    Err(error) => return error,
-                };
-                *out = Value::tensor(Arc::new(t));
-                LanaError::Ok
-            }
+            // D041: retired. The ID stays so old bytecode loads, but it never reaches the GPU.
+            LANA_HOST_GPU_MATMUL => LanaError::Capability,
             LANA_HOST_TENSOR_SUM
             | LANA_HOST_TENSOR_MEAN
             | LANA_HOST_TENSOR_MAX

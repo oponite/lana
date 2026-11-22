@@ -1450,9 +1450,23 @@ Metal `exp`, `softmax`, sums, means, and matrix products may also differ from
 the CPU by rounding, because Metal rounds intermediate results to f32.
 Element-wise arithmetic, `sqrt`, `max`, and `min` agree apart from subnormals
 and the sign of zero.
-Apart from device availability and resource failures, a Metal operation fails
-exactly when the same CPU operation fails. A zero divisor means only `+0` or
-`-0`.
+Apart from device availability, resource failures, and a revoked `gpu`
+capability, a Metal operation fails exactly when the same CPU operation fails.
+A zero divisor means only `+0` or `-0`.
+
+A tensor moved to Metal retains the `gpu` capability that authorized the
+transfer, and a Metal result retains the capabilities of all its Metal
+operands. Every operation that runs on Metal or produces a Metal tensor,
+including views and placing a host-computed result on Metal, first checks the
+capabilities its operands retain; if any is revoked, the operation returns
+`LANA_ERR_CAPABILITY` without a partial result. Revoking `gpu` therefore stops
+further GPU work at the next operation, not only new transfers. Operations that
+only read Metal values into host values, such as `to_cpu`, printing, element
+reads, and whole-tensor reductions to a number, remain allowed after
+revocation, so values already computed can be recovered. `to_device` is the
+only way onto the GPU: the former `gpu_matmul` built-in is retired, the
+compiler no longer accepts it, and existing bytecode that calls it fails with
+`LANA_ERR_CAPABILITY`.
 
 A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
 value given to `tensor(values, dtype: "u32")` must be an integer from 0 to

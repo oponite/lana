@@ -18,7 +18,10 @@ pack non-contiguous cores into accounted scratch. CPU binary64 uses the native
 backend selected for the platform; narrower real operations use the accumulation
 rules in `SPEC.md`. Metal is an explicit approximate backend and records device
 and precision in provenance. It never weakens validation, cancellation checks,
-or the global memory and instruction budgets.
+or the global memory and instruction budgets. All device work passes through one
+internal entry point that checks retained capabilities before any upload or
+dispatch; the entry point is backend-neutral so a later backend implements the
+same checks.
 
 Reverse-mode differentiation reuses the derivation DAG and shared immutable
 operation metadata. Training history, optimizer state, inference state,

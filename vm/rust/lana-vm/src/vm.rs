@@ -8615,22 +8615,6 @@ impl<'a> Vm<'a> {
                 }
                 if error == LanaError::Ok {
                     self.current_frame_mut().registers[ins.a as usize] = out;
-                    if host_id == LANA_HOST_GPU_MATMUL {
-                        let inputs = [&arguments[0], &arguments[1]];
-                        let e = self.attach_derivation(
-                            ins.a,
-                            DerivationKind::Approximation,
-                            "gpu_matmul",
-                            &inputs,
-                            "",
-                            ins.line,
-                            DerivationExactness::Approximate,
-                            "backend=metal precision=float32",
-                        );
-                        if e != LanaError::Ok {
-                            return e;
-                        }
-                    }
                 }
                 error
             }
@@ -10179,8 +10163,8 @@ impl<'a> Vm<'a> {
                     copy.data = Arc::new(crate::value::TensorStorage::Host(
                         crate::heap::Buffer::from_slice(&self.heap, &tensor.data)?,
                     ));
-                    copy.metal_buffer = None;
-                    copy.metal_charge = None;
+                    copy.device_buffer = None;
+                    copy.device_charge = None;
                     Ok::<_, LanaError>(copy)
                 })
                 .transpose()?;
@@ -25968,32 +25952,23 @@ mod tests {
         assert_eq!(probe::ALLOCATIONS.with(|v| v.get()), 9);
         // Only the explicit to_cpu readback of the two output elements.
         assert_eq!(probe::READS.with(|v| v.get()), 2);
+        // A command-buffer completion failure reaches the VM, and the next run recovers.
+        probe::FAIL_COMPLETION.with(|v| v.set(true));
+        assert_eq!(run_chunk(&source).0, LanaError::UnsupportedOperation);
+        assert!(!probe::FAIL_COMPLETION.with(|v| v.get()));
+        assert_eq!(run_chunk(&source), (LanaError::Ok, "[[11], [0]]".into()));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn metal_completion_failure_reaches_vm() {
-        assert!(crate::metal::metal_available());
+    fn retired_gpu_matmul_never_reaches_the_gpu() {
+        // D041: old bytecode still loads, but the call fails before any device work.
         let chunk = assembler::assemble(
             "LOAD_CONST R0 1\nLOAD_STRING R1 663332\nHOST_CALL tensor_eye R0 2 R4\n\
              MOVE R0 R4\nMOVE R1 R4\nLOAD_STRING R2 666c6f61743332\n\
              HOST_CALL gpu_matmul R0 3 R5\nRETURN R5\n",
         )
         .unwrap();
-        crate::metal::probe::FAIL_COMPLETION.with(|v| v.set(true));
-        let before = crate::metal::probe::COMPLETIONS.with(|v| v.get());
-        let mut vm = Vm::new(&chunk);
-        assert_eq!(vm.run(), LanaError::UnsupportedOperation);
-        assert_eq!(
-            crate::metal::probe::COMPLETIONS.with(|v| v.get()),
-            before + 1
-        );
-        assert!(!vm
-            .result()
-            .is_ok_and(|v| matches!(v.value.kind, ValueKind::Tensor(_))));
-        let mut recovered = Vm::new(&chunk);
-        assert_eq!(recovered.run(), LanaError::Ok);
-        assert_eq!(recovered.result().unwrap().print(), "[[1]]");
+        assert_eq!(Vm::new(&chunk).run(), LanaError::Capability);
     }
 
     #[test]

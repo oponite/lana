@@ -128,6 +128,10 @@ Host ID 223 implements `gptq_matmul` with three arguments, or four for the
 stacked-expert form (D039). It uses `HOST_CALL`; existing IDs and LABC layouts
 remain unchanged.
 
+Host ID 97 (`gpu_matmul`) is retired (D041). The ID keeps its place, so
+existing chunks still load and verify, but the call always fails with
+`LANA_ERR_CAPABILITY` and never reaches a device.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

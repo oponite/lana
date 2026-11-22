@@ -448,91 +448,6 @@ mod imp {
             .as_ref()
     }
 
-    pub fn sgemm(m: usize, k: usize, n: usize, a: *const f32, b: *const f32, c: *mut f32) -> bool {
-        if m == 0 || n == 0 {
-            return true; // nothing to write
-        }
-        if m > u32::MAX as usize || k > u32::MAX as usize || n > u32::MAX as usize {
-            return false;
-        }
-        let Some((device, pipeline)) = pipeline() else {
-            return false;
-        };
-        let Some(queue) = checked_queue(device) else {
-            return false;
-        };
-        let a_bytes = (m * k * std::mem::size_of::<f32>()) as u64;
-        let b_bytes = (k * n * std::mem::size_of::<f32>()) as u64;
-        let c_bytes = (m * n * std::mem::size_of::<f32>()) as u64;
-        let dims: [u32; 3] = [m as u32, k as u32, n as u32];
-        let Some(buf_a) = (unsafe {
-            checked_buffer(
-                device,
-                a_bytes.max(4),
-                if a_bytes == 0 {
-                    std::ptr::null()
-                } else {
-                    a as *const c_void
-                },
-            )
-        }) else {
-            return false;
-        };
-        let Some(buf_b) = (unsafe {
-            checked_buffer(
-                device,
-                b_bytes.max(4),
-                if b_bytes == 0 {
-                    std::ptr::null()
-                } else {
-                    b as *const c_void
-                },
-            )
-        }) else {
-            return false;
-        };
-        let Some(buf_c) = (unsafe { checked_buffer(device, c_bytes.max(4), std::ptr::null()) })
-        else {
-            return false;
-        };
-        let Some(buf_dims) = (unsafe {
-            checked_buffer(
-                device,
-                std::mem::size_of_val(&dims) as u64,
-                dims.as_ptr() as *const c_void,
-            )
-        }) else {
-            return false;
-        };
-
-        let Some(command_buffer) = checked_command(&queue) else {
-            return false;
-        };
-        let Some(encoder) = checked_encoder(command_buffer) else {
-            return false;
-        };
-        encoder.set_compute_pipeline_state(pipeline);
-        encoder.set_buffer(0, Some(&buf_a), 0);
-        encoder.set_buffer(1, Some(&buf_b), 0);
-        encoder.set_buffer(2, Some(&buf_c), 0);
-        encoder.set_buffer(3, Some(&buf_dims), 0);
-        encoder.set_buffer(4, Some(&buf_dims), 4);
-        encoder.set_buffer(5, Some(&buf_dims), 8);
-
-        let threads = MTLSize::new(16, 16, 1);
-        let groups = MTLSize::new(m.div_ceil(16) as u64, n.div_ceil(16) as u64, 1);
-        encoder.dispatch_thread_groups(groups, threads);
-        encoder.end_encoding();
-        command_buffer.commit();
-        if !completed(command_buffer) {
-            return false;
-        }
-        unsafe {
-            std::ptr::copy_nonoverlapping(buf_c.contents() as *const f32, c, m * n);
-        }
-        true
-    }
-
     pub fn available() -> bool {
         pipeline().is_some()
     }
@@ -554,9 +469,6 @@ mod imp {
         pub(crate) fn compute(_: &Self, _: super::Op<'_>) -> Option<Self> {
             None
         }
-    }
-    pub fn sgemm(_: usize, _: usize, _: usize, _: *const f32, _: *const f32, _: *mut f32) -> bool {
-        false
     }
     pub fn available() -> bool {
         false
@@ -592,21 +504,6 @@ pub(crate) enum Op<'a> {
         Option<&'a ResidentBuffer>,
         [usize; 5],
     ),
-}
-
-/// One row-major float32 general matrix multiply: `c = a . b` where `a` is
-/// `m x k`, `b` is `k x n`, and `c` is `m x n`. Returns `false` when no Metal
-/// device is available or a Metal call fails; the caller maps that to
-/// `LanaError::UnsupportedOperation`.
-pub fn metal_sgemm(
-    m: usize,
-    k: usize,
-    n: usize,
-    a: *const f32,
-    b: *const f32,
-    c: *mut f32,
-) -> bool {
-    imp::sgemm(m, k, n, a, b, c)
 }
 
 pub fn metal_available() -> bool {

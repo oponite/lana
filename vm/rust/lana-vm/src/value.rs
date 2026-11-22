@@ -608,7 +608,7 @@ pub enum TensorDevice {
 #[derive(Debug)]
 pub(crate) enum TensorStorage {
     Host(crate::heap::Buffer<u8>),
-    Metal(Arc<crate::metal::ResidentBuffer>),
+    Device(Arc<crate::metal::ResidentBuffer>),
 }
 impl PartialEq for TensorStorage {
     fn eq(&self, other: &Self) -> bool {
@@ -620,7 +620,7 @@ impl std::ops::Deref for TensorStorage {
     fn deref(&self) -> &[u8] {
         match self {
             Self::Host(bytes) => bytes,
-            Self::Metal(buffer) => buffer.bytes(),
+            Self::Device(buffer) => buffer.bytes(),
         }
     }
 }
@@ -628,7 +628,7 @@ impl std::ops::DerefMut for TensorStorage {
     fn deref_mut(&mut self) -> &mut [u8] {
         match self {
             Self::Host(bytes) => bytes,
-            Self::Metal(_) => panic!("published Metal storage is immutable"),
+            Self::Device(_) => panic!("published device storage is immutable"),
         }
     }
 }
@@ -642,7 +642,9 @@ pub struct Tensor {
     /// docs/authority/SPEC.md dtype contract: numeric dtype (F64 default).
     pub(crate) dtype: TensorDtype,
     pub(crate) device: TensorDevice,
-    pub(crate) metal_buffer: Option<Arc<crate::metal::ResidentBuffer>>,
+    pub(crate) device_buffer: Option<Arc<crate::metal::ResidentBuffer>>,
+    /// D040: the `gpu` capabilities that authorized this device tensor and its inputs.
+    pub(crate) device_grants: Vec<Arc<CapabilityToken>>,
     /// docs/authority/SPEC.md dtype contract: compact byte buffer, `prod(shape) * element_width` bytes.
     /// Element access goes through the `tensor_get_*`/`tensor_set_*` helpers
     /// in `tensor.rs`, which convert between the storage dtype and f64.
@@ -651,7 +653,7 @@ pub struct Tensor {
     /// docs/authority/SPEC.md STATE-tensor contract: a STATE tensor (each element is a density matrix).
     pub(crate) is_state: bool,
     pub(crate) _owner: crate::heap::Reservation,
-    pub(crate) metal_charge: Option<Arc<crate::heap::Reservation>>,
+    pub(crate) device_charge: Option<Arc<crate::heap::Reservation>>,
 }
 
 impl Tensor {
