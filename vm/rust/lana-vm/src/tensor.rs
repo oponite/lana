@@ -435,12 +435,18 @@ pub(crate) fn promote_device(
         return Ok(());
     }
     let charge = alloc.reserve(tensor.data.len().max(4))?;
-    tensor.device_buffer = Some(Arc::new(
-        metal::ResidentBuffer::new(&tensor.data).ok_or(LanaError::UnsupportedOperation)?,
-    ));
-    tensor.device_charge = Some(Arc::new(charge));
+    if !metal::fits(tensor.data.len()) {
+        return Err(LanaError::Oom);
+    }
+    let buffer =
+        Arc::new(metal::ResidentBuffer::new(&tensor.data).ok_or(LanaError::UnsupportedOperation)?);
     metal::totals::add(&metal::totals::UPLOADS, 1);
     metal::totals::add(&metal::totals::UPLOAD_BYTES, tensor.data.len() as u64);
+    // D045: the device buffer is the only copy. Dropping this tensor's CPU storage releases its
+    // charge unless another tensor still shares it.
+    tensor.data = Arc::new(crate::value::TensorStorage::Device(buffer.clone()));
+    tensor.device_buffer = Some(buffer);
+    tensor.device_charge = Some(Arc::new(charge));
     Ok(())
 }
 
@@ -904,7 +910,8 @@ pub fn logical_index(tensor: &Tensor, mut linear: usize) -> usize {
     index
 }
 
-fn resident_contiguous(t: &Tensor) -> bool {
+/// Whether `t` is row-major from offset 0 and covers its whole storage.
+pub(crate) fn whole_contiguous(t: &Tensor) -> bool {
     let mut stride = 1;
     for axis in (0..t.ndim).rev() {
         if t.strides[axis] != stride {
@@ -912,8 +919,12 @@ fn resident_contiguous(t: &Tensor) -> bool {
         }
         stride *= t.shape[axis];
     }
+    t.offset == 0 && t.data.len() == stride * tensor_elem_bytes(t)
+}
+
+fn resident_contiguous(t: &Tensor) -> bool {
     // Some Metal-device producers skip upload; those take the CPU path and are promoted.
-    t.device_buffer.is_some() && t.offset == 0 && t.data.len() == stride * tensor_elem_bytes(t)
+    t.device_buffer.is_some() && whole_contiguous(t)
 }
 
 /// The one device dispatch entry point (D040); uploads go through `promote_device`.
@@ -935,6 +946,10 @@ fn device_dispatch(
     let mut result = tensor_new_dtype(alloc, shape.len(), shape, dtype)?;
     let charge = alloc.reserve(result.data.len().max(4))?;
     let _status_charge = alloc.reserve(4)?;
+    // The output and the 4-byte status buffer.
+    if !metal::fits(result.data.len().max(4) + 4) {
+        return Err(LanaError::Oom);
+    }
     let buffer = Arc::new(
         metal::ResidentBuffer::compute(
             a.device_buffer
@@ -5556,9 +5571,9 @@ mod resident_tests {
             counter.with(|v| v.set(0));
         }
         let gpu = tensor_rope(&heap, &x_gpu, &p_gpu, &base).unwrap();
-        // Uploaded positions keep their host copy, so building the table reads nothing back;
+        // Building the table reads the 3 positions back (D045: uploads keep no CPU copy);
         // only the (cos, sin) table is uploaded: 3 tokens x 4 pairs x 8 bytes.
-        assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+        assert_eq!(metal::probe::READS.with(|v| v.get()), 3);
         assert_eq!(metal::probe::UPLOAD_BYTES.with(|v| v.get()), 96);
         assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 1);
         assert!(matches!(&*gpu.data, crate::value::TensorStorage::Device(_)));
@@ -5570,6 +5585,83 @@ mod resident_tests {
                 "element {i}: {g} vs {c}"
             );
         }
+    }
+
+    #[test]
+    fn device_allocations_stop_at_the_recommended_working_set() {
+        // D045. Run with --nocapture to see this device's limits.
+        let [working_set, largest, in_use] = metal::limits().unwrap();
+        println!(
+            "metal limits: working set {working_set}, largest buffer {largest}, in use {in_use}"
+        );
+        assert!(working_set > 0 && largest > 0);
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let fill = |n: usize| {
+            let mut t = tensor_new_dtype(&heap, 1, &[n], TensorDtype::F32).unwrap();
+            for i in 0..n {
+                tensor_set_real(&mut t, i, (i % 5) as f64);
+            }
+            t.device = TensorDevice::Metal;
+            t.device_grants = vec![test_grant()];
+            t
+        };
+        let mut small = fill(1024);
+        promote_device(&heap, &mut small).unwrap();
+        let mut big = fill(1 << 20);
+        let baseline = heap.live_bytes();
+        // Leave 1 MiB of room: a 4 MiB upload and a 4 MiB kernel output are both refused.
+        metal::probe::ROOM.with(|v| v.set(Some(1 << 20)));
+        assert_eq!(promote_device(&heap, &mut big), Err(LanaError::Oom));
+        assert!(matches!(&*big.data, crate::value::TensorStorage::Host(_)));
+        // A small kernel output still fits.
+        assert!(tensor_elementwise_scalar(&heap, &small, 2.0, 2, false).is_ok());
+        metal::probe::ROOM.with(|v| v.set(None));
+        let mut column = fill(1 << 20);
+        promote_device(&heap, &mut column).unwrap();
+        metal::probe::ROOM.with(|v| v.set(Some(1 << 20)));
+        assert_eq!(
+            tensor_elementwise_scalar(&heap, &column, 2.0, 2, false).err(),
+            Some(LanaError::Oom)
+        );
+        metal::probe::ROOM.with(|v| v.set(None));
+        drop(column);
+        assert_eq!(heap.live_bytes(), baseline);
+        // Without the override, the same upload succeeds.
+        promote_device(&heap, &mut big).unwrap();
+    }
+
+    #[test]
+    fn upload_keeps_no_cpu_copy() {
+        // D045: after promote_device, the device buffer is the only copy of the values.
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let mut t = tensor_new_dtype(&heap, 1, &[1 << 20], TensorDtype::F32).unwrap();
+        for i in 0..1 << 20 {
+            tensor_set_real(&mut t, i, (i % 9) as f64);
+        }
+        let before = heap.live_bytes();
+        t.device = TensorDevice::Metal;
+        t.device_grants = vec![test_grant()];
+        promote_device(&heap, &mut t).unwrap();
+        // The 4 MiB host buffer's charge was released as the 4 MiB device charge was taken.
+        assert_eq!(heap.live_bytes(), before);
+        assert!(matches!(&*t.data, crate::value::TensorStorage::Device(_)));
+        assert_eq!(tensor_get_real(&t, 12), 3.0);
+        // A source that shares the storage keeps it, and its charge, until it is dropped.
+        let mut shared = tensor_new_dtype(&heap, 1, &[1 << 20], TensorDtype::F32).unwrap();
+        tensor_set_real(&mut shared, 5, 7.0);
+        let mut upload = shared.try_clone(&heap).unwrap();
+        upload.device = TensorDevice::Metal;
+        upload.device_grants = vec![test_grant()];
+        let with_source = heap.live_bytes();
+        promote_device(&heap, &mut upload).unwrap();
+        assert!(heap.live_bytes() >= with_source + (4 << 20));
+        assert!(matches!(
+            &*shared.data,
+            crate::value::TensorStorage::Host(_)
+        ));
+        assert_eq!(tensor_get_real(&upload, 5), 7.0);
+        drop(shared);
+        assert!(heap.live_bytes() < with_source);
     }
 
     #[test]
@@ -5761,7 +5853,8 @@ mod resident_tests {
             let whole = tensor_attention(&heap, &q, &k, &v, &positions(&all, gpu)).unwrap();
             if gpu {
                 assert_eq!(metal::probe::DISPATCHES.with(|r| r.get()), 1);
-                assert_eq!(metal::probe::READS.with(|r| r.get()), 0);
+                // Validation reads each position once (D045: uploads keep no CPU copy).
+                assert_eq!(metal::probe::READS.with(|r| r.get()), steps);
                 assert!(matches!(
                     &*whole.data,
                     crate::value::TensorStorage::Device(_)
@@ -6381,7 +6474,8 @@ mod resident_tests {
                         assert_eq!(metal::probe::COMPLETIONS.with(|v| v.get()), completions);
                         assert_eq!(heap.live_bytes(), baseline);
                         assert_eq!(tensor_get_real(&input, 0), 2.);
-                        assert_eq!(owner.strong_count(), 1);
+                        // The tensor's storage and its device_buffer (D045).
+                        assert_eq!(owner.strong_count(), 2);
                     }
                 }
                 let recovered = tensor_matmul(&heap, &input, &input, TensorDtype::F32).unwrap();
@@ -6419,7 +6513,8 @@ mod resident_tests {
                         assert!(!metal::probe::FAIL_COMPLETION.with(|v| v.get()));
                         assert_eq!(heap.live_bytes(), baseline);
                         assert_eq!(tensor_get_real(&input, 0), 2.);
-                        assert_eq!(owner.strong_count(), 1);
+                        // The tensor's storage and its device_buffer (D045).
+                        assert_eq!(owner.strong_count(), 2);
                     }
                 }
                 let recovered = tensor_matmul(&heap, &input, &input, TensorDtype::F32).unwrap();

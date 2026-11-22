@@ -34,11 +34,11 @@ if sys.platform == "darwin":
         "let z = sum(y, 0);\n"  # 1 dispatch
         "print(to_cpu(y));\n"  # 6 reads
         "print(y[1, 2]);\n"  # 1 read
-        "print(to_cpu(x));\n"  # 0 reads: an uploaded tensor keeps its CPU copy
+        "print(to_cpu(x));\n"  # 6 reads: an uploaded tensor keeps no CPU copy (D045)
         "print(to_cpu(z));\n"  # 3 reads
     )
     out, device = run(source)
-    assert device == {"dispatches": 2, "uploads": 1, "upload_bytes": 24, "reads": 10}, device
+    assert device == {"dispatches": 2, "uploads": 1, "upload_bytes": 24, "reads": 16}, device
     plain, none = run(source, stats=False)
     assert none is None and plain == out, "--stats changed the program output"
     print(f"device stats: {device}")

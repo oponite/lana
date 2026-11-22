@@ -619,7 +619,16 @@ impl Vm<'_> {
                         return LanaError::UnsupportedOperation;
                     }
                 }
-                let result = self.tensor_copy_contiguous(source);
+                // D045: a whole contiguous CPU tensor is uploaded from its own storage, which it
+                // keeps; the result then holds only the device copy.
+                let result = if target == TensorDevice::Metal
+                    && source.device == TensorDevice::Cpu
+                    && tensor::whole_contiguous(source)
+                {
+                    source.try_clone(&self.heap.clone()).map(Arc::new)
+                } else {
+                    self.tensor_copy_contiguous(source)
+                };
                 match result {
                     Ok(mut tensor) => {
                         if target == TensorDevice::Metal {

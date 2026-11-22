@@ -1444,6 +1444,12 @@ downcast. Mixed-device arithmetic is an error. `to_device(t, "metal", token)`
 is the only CPU-to-Metal transfer and requires an authorized `gpu` capability;
 `to_cpu` is explicit. An explicit unavailable or unsupported device fails rather
 than falling back. Device storage and staging remain within the memory limit.
+`to_device` copies a tensor's values into device memory; the result holds no
+CPU copy, so device storage counts once against the memory limit, and the
+source tensor is unchanged. A device allocation that would take the device's
+memory in use past the working-set size the device recommends fails with
+`LANA_ERR_OOM`, as the memory limit does; this check can only refuse, never
+extend, the memory limit.
 Metal f32 kernels treat subnormal operands and results as zero of the same
 sign, so Metal and CPU values may differ where a subnormal is involved.
 Metal `exp`, `softmax`, sums, means, and matrix products may also differ from
@@ -1473,8 +1479,8 @@ With `--stats`, `lana run` also reports totals for the whole run under
 `upload_bytes` count tensors placed on a device and their bytes; `reads` counts
 elements of device-computed tensors read by the CPU, through `to_cpu`,
 printing, element reads, reductions to a number, or a CPU computation on device
-data. A tensor uploaded with `to_device` keeps its CPU copy, so reading it
-counts no reads. The totals are reported only on request and never change
+data. Device tensors, including those placed by `to_device`, hold no CPU
+copy, so every CPU read of one counts. The totals are reported only on request and never change
 results or failures.
 
 A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every

@@ -75,10 +75,14 @@ TRACE = ["h", "q", "k", "v", "qn", "kn", "qr", "kr", "keys", "values", "attentio
          "h2", "logits", "slots", "weights", "gate", "up", "act", "down", "combined", "out"]
 
 
-def program(device, trace=True):
-    """Prefill, then one-token decode steps, then the whole sequence from an empty cache."""
-    put = (lambda e: f'to_device({e}, "metal", token)') if device == "metal" else (lambda e: e)
-    source = (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (
+def putter(device):
+    return (lambda e: f'to_device({e}, "metal", token)') if device == "metal" else (lambda e: e)
+
+
+def preamble(device):
+    """The harness, the weights loaded through read_tensor, the config and the input helpers."""
+    put = putter(device)
+    return (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (
         'let token = grant(capability("gpu"), "use");\n'
         f'let index = result_value(json_parse(read_text("{WORK / "index.json"}")));\n'
         f'let xs = result_value(json_parse(read_text("{WORK / "x.json"}")));\n'
@@ -106,6 +110,12 @@ def program(device, trace=True):
         "}\n"
     )
 
+
+def program(device, trace=True):
+    """Prefill, then one-token decode steps, then the whole sequence from an empty cache."""
+    put = putter(device)
+    source = preamble(device)
+
     def call(start, end, cache, label):
         nonlocal source
         source += (
@@ -132,6 +142,43 @@ def program(device, trace=True):
         call(0, PREFILL + DECODE, "empty, empty", "whole")
     source += f"print(device(r_{previous}[0]));\n"
     return source
+
+
+def repeat_program(device, steps, layers):
+    """Prefill, then `steps` one-token decode steps through `layers` layers that share one layer's
+    weights, each layer with its own KV cache (D045). Inputs cycle through x.json. Prints the output.
+    One trace map is reused: a fresh map per call is garbage the VM reclaims only under memory
+    pressure, which would hide a real leak in the live-memory measure."""
+    put = putter(device)
+    return preamble(device) + (
+        f'c["capacity"] = {PREFILL + steps};\n'
+        "let ks = [];\nlet vs = [];\nlet scratch = map_new();\n"
+        f"let l = 0;\nwhile (l < {layers}) {{ array_push(ks, empty); array_push(vs, empty); l = l + 1; }}\n"
+        f"fn depth(h, p, ks, vs, w, c, layers, scratch) {{\n"
+        "    let l = 0;\n"
+        "    while (l < layers) {\n"
+        "        let r = qwen_layer(h, p, ks[l], vs[l], w, c, scratch);\n"
+        "        h = r[0];\n        ks[l] = r[1];\n        vs[l] = r[2];\n        l = l + 1;\n"
+        "    }\n"
+        "    return h;\n"
+        "}\n"
+        f'let h = depth({put(f"tensor(rows(xs, 0, {PREFILL}), dtype: \"f32\")")}, '
+        f'{put(f"tensor(span(0, {PREFILL}), dtype: \"f32\")")}, ks, vs, w, c, {layers}, scratch);\n'
+        "let step = 0;\n"
+        f"while (step < {steps}) {{\n"
+        f"    let i = {PREFILL} + step;\n"
+        "    let row = i - floor(i / array_length(xs)) * array_length(xs);\n"
+        f'    h = depth({put("tensor([xs[row]], dtype: \"f32\")")}, {put("tensor([i], dtype: \"f32\")")}, '
+        f"ks, vs, w, c, {layers}, scratch);\n"
+        "    step = step + 1;\n"
+        "}\n"
+        "print(to_cpu(h));\nprint(device(h));\n"
+    )
+
+
+def stats_of(result):
+    found = json.loads(re.search(r"LANAVM_STATS (\{.*\})", result.stderr).group(1))
+    return found["allocated_bytes"], found["device"]
 
 
 def run(source, *flags):
@@ -303,9 +350,10 @@ if METAL:
     device_totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", stats.stderr).group(1))["device"]
     weight_bytes = sum(a.nbytes for a in weights.values())
     # Reads: the KV range check reads back one max and one min for each of the two appended tensors
-    # (4 per call, 1 + DECODE calls), plus the printed outputs (every row x H). Nothing else.
+    # (4 per call, 1 + DECODE calls); each position three times (the q and k rope tables and
+    # attention's validation, D045); and the printed outputs (every row x H). Nothing else.
     printed = (PREFILL + DECODE) * H
-    assert device_totals["reads"] == 4 * (1 + DECODE) + printed, device_totals
+    assert device_totals["reads"] == 4 * (1 + DECODE) + 3 * (PREFILL + DECODE) + printed, device_totals
     # Uploads beyond the weights: inputs, positions, rope tables and scalar operands only.
     extra = device_totals["upload_bytes"] - weight_bytes
     assert 0 <= extra < 0.01 * weight_bytes, (device_totals, weight_bytes)
@@ -314,12 +362,81 @@ if METAL:
     if peak:
         print(f"qwen layer metal peak resident set: {int(peak.group(1)) / 2**20:.0f} MiB "
               f"under --memory-limit-mib 1024 (weights {weight_bytes / 2**20:.0f} MiB)")
+if not FULL:
+    # Repeated execution: work per step is constant, and memory is bounded. The long run must fit
+    # in the smallest whole-MiB cap that fits the short one (Metal runs fewer steps: each dispatch
+    # costs about 2 ms). On Metal the process's peak resident set must also stay flat: before each
+    # dispatch drained its own autorelease pool, it grew by about 70 KB per dispatch.
+    def fits(device, steps, cap):
+        path = WORK / "layer.lana"
+        path.write_text(repeat_program(device, steps, 1))
+        result = subprocess.run([CLI, "run", str(path), "--memory-limit-mib", str(cap)], capture_output=True,
+                                text=True, timeout=900)
+        assert result.returncode == 0 or "LANA_ERR_OOM" in result.stderr, result.stderr[-400:]
+        return result.returncode == 0
+
+    def resident_set(device, steps):
+        path = WORK / "layer.lana"
+        path.write_text(repeat_program(device, steps, 1))
+        result = subprocess.run(["/usr/bin/time", "-l", CLI, "run", str(path)], capture_output=True, text=True,
+                                timeout=900)
+        assert result.returncode == 0, result.stderr[-400:]
+        return int(re.search(r"(\d+)\s+maximum resident set size", result.stderr).group(1))
+
+    for device in ["cpu", "metal"] if METAL else ["cpu"]:
+        measured = {n: stats_of(run(repeat_program(device, n, 1), "--stats")) for n in (8, 16, 64)}
+        (_, d8), (_, d16), (_, d64) = measured[8], measured[16], measured[64]
+        for key in ("dispatches", "reads", "uploads", "upload_bytes"):
+            assert d64[key] - d16[key] == 6 * (d16[key] - d8[key]), (device, key, d8, d16, d64)
+        short, long = (32, 128) if device == "metal" else (128, 512)
+        low, high = 4, 64  # binary search: the smallest cap that fits the short run
+        while low < high:
+            mid = (low + high) // 2
+            low, high = (low, mid) if fits(device, short, mid) else (mid + 1, high)
+        assert fits(device, long, low), f"{device}: {long} steps need more than the {low} MiB that {short} need"
+        print(f"qwen layer {device} repeat: {short} and {long} decode steps both fit in {low} MiB; "
+              f"{d16['dispatches'] - d8['dispatches']} dispatches per 8 steps, constant")
+        if device == "metal":
+            growth = resident_set(device, 128) - resident_set(device, 32)
+            assert growth < 16 * 2**20, f"metal: peak resident set grew {growth} bytes from 32 to 128 steps"
+            print(f"qwen layer metal repeat: peak resident set +{growth / 2**20:.1f} MiB from 32 to 128 steps")
 if FULL:
-    # The cap is enforced: half the limit fails cleanly with LANA_ERR_OOM instead of crashing.
+    # The cap is enforced: a limit below the weights fails cleanly with LANA_ERR_OOM, not a crash.
     path = WORK / "layer.lana"
-    small = subprocess.run([CLI, "run", str(path), "--memory-limit-mib", "512"], capture_output=True, text=True,
+    small = subprocess.run([CLI, "run", str(path), "--memory-limit-mib", "256"], capture_output=True, text=True,
                            timeout=1800)
     assert small.returncode != 0 and "LANA_ERR_OOM" in small.stderr, small.stderr[-400:]
-    print("qwen layer full size: --memory-limit-mib 512 fails cleanly with LANA_ERR_OOM")
+    print("qwen layer full size: --memory-limit-mib 256 fails cleanly with LANA_ERR_OOM")
+    if METAL:
+        # Full depth (D045): one layer's weights run 48 times, each pass with its own KV cache,
+        # through the prefill and DECODE one-token steps. Measures time, peak memory and the
+        # smallest whole-MiB cap that fits; the full-model budget multiplies the weights by 48.
+        import time
+        path.write_text(repeat_program("metal", DECODE, 48))
+        began = time.monotonic()
+        depth = subprocess.run(["/usr/bin/time", "-l", CLI, "run", str(path), "--memory-limit-mib", "1024", "--stats"],
+                               capture_output=True, text=True, timeout=3600)
+        seconds = time.monotonic() - began
+        assert depth.returncode == 0 and depth.stdout.strip().splitlines()[-1] == "metal", depth.stderr[-600:]
+        out = np.array(json.loads(depth.stdout.strip().splitlines()[0]))
+        assert out.shape == (1, H) and np.isfinite(out).all(), out.shape
+        live, totals = stats_of(depth)
+        peak = int(re.search(r"(\d+)\s+maximum resident set size", depth.stderr).group(1))
+        tokens = PREFILL + DECODE
+        print(f"qwen depth 48: {seconds:.1f} s for prefill {PREFILL} + {DECODE} decode steps; "
+              f"{totals['dispatches']} dispatches; peak resident set {peak / 2**20:.0f} MiB; "
+              f"live at end {live / 2**20:.0f} MiB; KV {48 * tokens * 2 * KV * D * 2} bytes")
+
+        def depth_fits(cap):
+            r = subprocess.run([CLI, "run", str(path), "--memory-limit-mib", str(cap)], capture_output=True, text=True,
+                               timeout=3600)
+            assert r.returncode == 0 or "LANA_ERR_OOM" in r.stderr, r.stderr[-400:]
+            return r.returncode == 0
+
+        low, high = 320, 1024
+        while high - low > 8:
+            mid = (low + high) // 2
+            low, high = (low, mid) if depth_fits(mid) else (mid, high)
+        print(f"qwen depth 48: fits in {high} MiB, not in {low} MiB (weights {weight_bytes / 2**20:.0f} MiB)")
     (WORK / "layer.bin").unlink()
 print("QWEN_LAYER_PASS")

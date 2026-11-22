@@ -13,6 +13,9 @@ pub(crate) mod probe {
         pub static FAIL_CREATION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static COMPLETIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The room `fits` sees left in the working set, so a test reaches the cap without
+        /// depending on other threads' device memory.
+        pub static ROOM: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     }
 }
 
@@ -189,7 +192,14 @@ mod imp {
             // No writer can access a resident buffer after it is published.
             unsafe { std::slice::from_raw_parts(self.buffer.contents() as *const u8, self.len) }
         }
+        /// One dispatch. The command buffer and encoder are autoreleased objects, so each dispatch
+        /// drains its own pool; without one, a long run (the CLI has no outer pool) grew by about
+        /// 70 KB per dispatch until Metal object creation failed.
         pub(crate) fn compute(a: &Self, op: Op<'_>) -> Option<Self> {
+            metal::objc::rc::autoreleasepool(|| Self::compute_in_pool(a, op))
+        }
+
+        fn compute_in_pool(a: &Self, op: Op<'_>) -> Option<Self> {
             let (device, _) = pipeline()?;
             let count = match op {
                 Op::Matmul(_, m, _, n) => m.checked_mul(n)?,
@@ -415,10 +425,7 @@ mod imp {
                     ("resident_topk", None)
                 }
             };
-            let function = library(device)?.get_function(name, None).ok()?;
-            let pipeline = device
-                .new_compute_pipeline_state_with_function(&function)
-                .ok()?;
+            let pipeline = kernel(device, name)?;
             let queue = checked_queue(device)?;
             let status = unsafe { checked_buffer(device, 4, [0u32].as_ptr() as *const c_void) }?;
             #[cfg(test)]
@@ -576,6 +583,26 @@ mod imp {
         device.new_library_with_source(SHADER, &options).ok()
     }
 
+    /// Each kernel's pipeline, compiled once from one library and cached by name.
+    fn kernel(device: &DeviceRef, name: &'static str) -> Option<ComputePipelineState> {
+        static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+        static KERNELS: OnceLock<
+            std::sync::Mutex<std::collections::HashMap<&'static str, ComputePipelineState>>,
+        > = OnceLock::new();
+        let kernels = KERNELS.get_or_init(Default::default);
+        let mut kernels = kernels.lock().ok()?;
+        if let Some(pipeline) = kernels.get(name) {
+            return Some(pipeline.clone());
+        }
+        let library = LIBRARY.get_or_init(|| library(device)).as_ref()?;
+        let function = library.get_function(name, None).ok()?;
+        let pipeline = device
+            .new_compute_pipeline_state_with_function(&function)
+            .ok()?;
+        kernels.insert(name, pipeline.clone());
+        Some(pipeline)
+    }
+
     /// The device and compiled pipeline are cached across calls (the VM is
     /// single-threaded). `None` means no Metal device is available.
     fn pipeline() -> Option<&'static (Device, ComputePipelineState)> {
@@ -594,6 +621,16 @@ mod imp {
 
     pub fn available() -> bool {
         pipeline().is_some()
+    }
+
+    /// `[recommended working set, largest buffer, memory in use]` in bytes.
+    pub fn limits() -> Option<[u64; 3]> {
+        let (device, _) = pipeline()?;
+        Some([
+            device.recommended_max_working_set_size(),
+            device.max_buffer_length(),
+            device.current_allocated_size(),
+        ])
     }
 }
 
@@ -616,6 +653,10 @@ mod imp {
     }
     pub fn available() -> bool {
         false
+    }
+
+    pub fn limits() -> Option<[u64; 3]> {
+        None
     }
 }
 
@@ -671,4 +712,22 @@ pub(crate) enum Op<'a> {
 
 pub fn metal_available() -> bool {
     imp::available()
+}
+
+/// `[recommended working set, largest buffer, memory in use]` in bytes, when Metal is present.
+pub fn limits() -> Option<[u64; 3]> {
+    imp::limits()
+}
+
+/// D045: whether a new device allocation of `bytes` fits in one buffer and keeps the device's
+/// memory in use within its recommended working set. Without Metal nothing is allocated.
+pub(crate) fn fits(bytes: usize) -> bool {
+    let Some([working_set, largest, in_use]) = limits() else {
+        return true;
+    };
+    let room = working_set.saturating_sub(in_use);
+    #[cfg(test)]
+    let room = probe::ROOM.with(|v| v.get()).unwrap_or(room);
+    let bytes = bytes as u64;
+    bytes <= largest && bytes <= room
 }
