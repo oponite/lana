@@ -190,14 +190,28 @@ mod imp {
                         .try_fold(1usize, |total, &s| total.checked_mul(s as usize))?
                 }
                 Op::Gather(ids, _, words) => (ids.len / 4).checked_mul(words)?,
-                Op::CastF16(n) => n,
+                Op::CastF16(n) | Op::CastF32F16(n) => n,
+                Op::Attention(_, _, _, _, [tokens, heads, _, d, _]) => {
+                    tokens.checked_mul(heads)?.checked_mul(d)?
+                }
+                Op::Rope(_, tokens, heads, pairs) => tokens
+                    .checked_mul(heads)?
+                    .checked_mul(pairs)?
+                    .checked_mul(2)?,
+                Op::Concat(_, outer, a_words, b_words) => {
+                    outer.checked_mul(a_words.checked_add(b_words)?)?
+                }
                 Op::MatmulF16T(_, tokens, _, n) => tokens.checked_mul(n)?,
                 Op::Gptq(_, _, _, [tokens, _, m, k, _]) => {
                     tokens.checked_mul(k.max(1))?.checked_mul(m)?
                 }
             };
             // Gather counts 16-bit words; every other output is f32.
-            let unit = if matches!(op, Op::Gather(..)) { 2 } else { 4 };
+            let unit = if matches!(op, Op::Gather(..) | Op::CastF32F16(_) | Op::Concat(..)) {
+                2
+            } else {
+                4
+            };
             let bytes = count.checked_mul(unit)?;
             let output = unsafe { checked_buffer(device, bytes.max(4) as u64, std::ptr::null()) }?;
             #[cfg(test)]
@@ -273,6 +287,53 @@ mod imp {
                         return None;
                     }
                     ("resident_cast_f16_f32", None)
+                }
+                Op::CastF32F16(n) => {
+                    if a.len != n.checked_mul(4)? {
+                        return None;
+                    }
+                    ("resident_cast_f32_f16", None)
+                }
+                Op::Attention(k, v, positions, half, [tokens, heads, kv_heads, d, keys]) => {
+                    // The kernel holds one output dimension per thread and indexes groups with u32.
+                    let kv_bytes = keys
+                        .checked_mul(kv_heads)?
+                        .checked_mul(d)?
+                        .checked_mul(if half { 2 } else { 4 })?;
+                    if d > 256
+                        || kv_heads == 0
+                        || heads % kv_heads != 0
+                        || tokens.checked_mul(heads)? > u32::MAX as usize
+                        || keys.checked_mul(kv_heads)?.checked_mul(d)? > u32::MAX as usize
+                        || a.len != count.checked_mul(4)?
+                        || k.len != kv_bytes
+                        || v.len != kv_bytes
+                        || positions.len != tokens.checked_mul(4)?
+                    {
+                        return None;
+                    }
+                    let name = if half {
+                        "resident_attention_f16"
+                    } else {
+                        "resident_attention_f32"
+                    };
+                    (name, Some(k))
+                }
+                Op::Rope(table, tokens, _, pairs) => {
+                    if a.len != count.checked_mul(4)?
+                        || table.len != tokens.checked_mul(pairs)?.checked_mul(8)?
+                    {
+                        return None;
+                    }
+                    ("resident_rope", Some(table))
+                }
+                Op::Concat(b, outer, a_words, b_words) => {
+                    if a.len != outer.checked_mul(a_words)?.checked_mul(2)?
+                        || b.len != outer.checked_mul(b_words)?.checked_mul(2)?
+                    {
+                        return None;
+                    }
+                    ("resident_concat", Some(b))
                 }
                 Op::MatmulF16T(w, tokens, k, n) => {
                     // The kernel indexes with u32.
@@ -377,9 +438,37 @@ mod imp {
                     encoder.set_bytes(5, 4, &count as *const u32 as *const c_void);
                     encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
                 }
-                Op::CastF16(_) => {
+                Op::CastF16(_) | Op::CastF32F16(_) => {
                     encoder.set_buffer(1, Some(&output), 0);
                     encoder.set_bytes(2, 4, &count as *const u32 as *const c_void);
+                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                }
+                Op::Attention(_, v, positions, _, p) => {
+                    let params = p.map(|value| value as u32);
+                    encoder.set_buffer(1, Some(&b?.buffer), 0);
+                    encoder.set_buffer(2, Some(&v.buffer), 0);
+                    encoder.set_buffer(3, Some(&positions.buffer), 0);
+                    encoder.set_buffer(4, Some(&output), 0);
+                    encoder.set_bytes(5, 20, params.as_ptr() as *const c_void);
+                    // The kernel's group reduction assumes exactly 256 threads per (query, head).
+                    encoder.dispatch_thread_groups(
+                        MTLSize::new((p[0] * p[1]) as u64, 1, 1),
+                        MTLSize::new(256, 1, 1),
+                    );
+                }
+                Op::Rope(_, tokens, heads, pairs) => {
+                    let params = [tokens as u32, heads as u32, pairs as u32];
+                    encoder.set_buffer(1, Some(&b?.buffer), 0);
+                    encoder.set_buffer(2, Some(&output), 0);
+                    encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
+                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                }
+                Op::Concat(_, outer, a_words, b_words) => {
+                    let params = [outer as u32, a_words as u32, b_words as u32];
+                    encoder.set_buffer(1, Some(&b?.buffer), 0);
+                    encoder.set_buffer(2, Some(&output), 0);
+                    encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
+                    encoder.set_bytes(4, 4, &count as *const u32 as *const c_void);
                     encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
                 }
                 Op::MatmulF16T(_, tokens, k, n) => {
@@ -493,6 +582,20 @@ pub(crate) enum Op<'a> {
     Gather(&'a ResidentBuffer, usize, usize),
     /// F16 to F32 conversion of `n` elements.
     CastF16(usize),
+    /// F32 to F16 conversion of `n` elements, round-to-nearest-even.
+    CastF32F16(usize),
+    /// D042 attention: `(k, v, positions, f16 k/v, [tokens, heads, kv_heads, d, keys])`, `d <= 256`.
+    Attention(
+        &'a ResidentBuffer,
+        &'a ResidentBuffer,
+        &'a ResidentBuffer,
+        bool,
+        [usize; 5],
+    ),
+    /// D042 rope: `(table, tokens, heads, pairs)` with a host-built f32 (cos, sin) table.
+    Rope(&'a ResidentBuffer, usize, usize, usize),
+    /// D042 concat: `(b, outer, a_words, b_words)` in 16-bit words per outer index.
+    Concat(&'a ResidentBuffer, usize, usize, usize),
     /// f32 `[tokens, k]` times the transpose of a row-major f16 `[n, k]` weight: `(weight, tokens, k, n)`.
     MatmulF16T(&'a ResidentBuffer, usize, usize, usize),
     /// D039 GPTQ matmul of f32 `[tokens, n]` by `qweight` u32 `[experts, n/8, m]` and `scales`

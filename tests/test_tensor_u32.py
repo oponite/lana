@@ -53,6 +53,7 @@ FAILURES = [
     ('zeros([2], "u32")', "LANA_ERR_TYPE"),
     ('matmul(tensor([[1]]), tensor([[1]]), out_dtype: "u32")', "LANA_ERR_TYPE"),
     (f"povm([{U}])", "LANA_ERR_TYPE"),
+    (f"concat({U}, {U}, 0)", "LANA_ERR_TYPE"),
 ]
 
 

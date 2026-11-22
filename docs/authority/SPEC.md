@@ -1492,6 +1492,36 @@ slot returns `LANA_ERR_INVALID_PARAMETERS` and a slot outside `[0, E)` returns
 Non-finite scales or inputs produce IEEE results, as in `matmul`. Metal results
 may differ from the CPU by f32 rounding, as for matrix products.
 
+`concat(a, b, axis)` joins two tensors along `axis`. Both must have the same
+dtype, device, and rank, and equal sizes on every other axis; a negative axis
+counts from the end. The result is a new contiguous tensor. A dtype mismatch
+returns `LANA_ERR_TYPE`; any other mismatch, or an axis outside
+`[-rank, rank)`, returns `LANA_ERR_INVALID_PARAMETERS`.
+
+`rope(x, positions, base)` applies rotary position embedding with half-split
+pairing. `x` is f32 `[T, H, D]` with `D` even, `positions` is f32 `[T]`, and
+`base` is a finite number greater than zero. For `i < D/2`, element `i` pairs
+with element `i + D/2`, and the angle is `positions[t] * base^(-2i/D)`. The
+result is `x[i] * cos - x[i + D/2] * sin` at `i`, and
+`x[i + D/2] * cos + x[i] * sin` at `i + D/2`. Angles, cosines, and sines are
+computed in f64 and rounded once to f32. Each position must be an integer from
+0 to 2^24 - 1. A wrong dtype returns `LANA_ERR_TYPE`; any other invalid input
+returns `LANA_ERR_INVALID_PARAMETERS`.
+
+`attention(q, k, v, positions)` is causal grouped-query attention. `q` is f32
+`[T, Hq, D]`. `k` and `v` are `[S, Hkv, D]`, both f16 or both f32. `Hq` is a
+multiple of `Hkv`, and `positions` is f32 `[T]`. Query head `h` uses key/value
+head `h / (Hq / Hkv)`. Query `t` attends only to keys `j <= positions[t]`;
+later keys are excluded, not masked with infinity. Scores are
+`q . k_j * D^(-1/2)`, and the softmax subtracts the row maximum. The result is
+f32 `[T, Hq, D]`, the weighted sum of `v`. Each position must be an integer
+with `0 <= positions[t] < S`. A wrong dtype returns `LANA_ERR_TYPE`; any other
+invalid input returns `LANA_ERR_INVALID_PARAMETERS`. Non-finite inputs produce
+IEEE results, as in `matmul`.
+
+For `rope` and `attention`, Metal results may differ from the CPU by f32
+rounding.
+
 `density_operator`, `povm`, `channel`, and `observable` validate their defining
 matrix properties before publication. Density operators are Hermitian,
 positive semidefinite, unit trace, and limited to ten qubits. POVMs sum to the

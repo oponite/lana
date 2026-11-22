@@ -132,6 +132,9 @@ Host ID 97 (`gpu_matmul`) is retired (D041). The ID keeps its place, so
 existing chunks still load and verify, but the call always fails with
 `LANA_ERR_CAPABILITY` and never reaches a device.
 
+Host IDs 224, 225, and 226 implement `concat`, `rope`, and `attention`
+(D042). They use `HOST_CALL`; existing IDs and LABC layouts remain unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

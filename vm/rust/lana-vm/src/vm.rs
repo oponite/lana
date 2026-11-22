@@ -705,6 +705,9 @@ pub const LANA_HOST_INFORMATION_SNAPSHOT: u32 = 220;
 pub const LANA_HOST_LIVE_REGISTER: u32 = 221;
 pub const LANA_HOST_DATASET_VALUES: u32 = 222;
 pub const LANA_HOST_GPTQ_MATMUL: u32 = 223;
+pub const LANA_HOST_CONCAT: u32 = 224;
+pub const LANA_HOST_ROPE: u32 = 225;
+pub const LANA_HOST_ATTENTION: u32 = 226;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -15020,7 +15023,10 @@ impl<'a> Vm<'a> {
             | LANA_HOST_TENSOR_MIN
             | LANA_HOST_TENSOR
             | LANA_HOST_TENSOR_COMPLEX
-            | LANA_HOST_GPTQ_MATMUL => self.host_tensor(host_id, arguments, out),
+            | LANA_HOST_GPTQ_MATMUL
+            | LANA_HOST_CONCAT
+            | LANA_HOST_ROPE
+            | LANA_HOST_ATTENTION => self.host_tensor(host_id, arguments, out),
             LANA_HOST_DENSITY_OPERATOR => {
                 if argc != 1 {
                     return LanaError::Type;

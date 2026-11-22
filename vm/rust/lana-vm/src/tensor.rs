@@ -35,46 +35,34 @@ pub fn f64_to_f16_bits(x: f64) -> u16 {
     }
     let bits = x.to_bits();
     let sign = (bits >> 63) as u32;
-    let mut exp = ((bits >> 52) & 0x7FF) as i32 - 1023;
+    let exp = ((bits >> 52) & 0x7FF) as i32 - 1023;
     let sig = (1u64 << 52) | (bits & ((1u64 << 52) - 1));
-
-    // Round the 53-bit significand to 11 bits (1 implicit + 10 explicit).
-    let drop = 42u64;
-    let round_bit = 1u64 << (drop - 1);
-    let mask = (1u64 << drop) - 1;
-    let lsb = 1u64 << drop;
-    let mut rounded = sig + round_bit;
-    if (sig & mask) == round_bit && (sig & lsb) == 0 {
-        rounded = sig;
+    // Round once from the 53-bit significand: to 11 bits for a normal result, or to
+    // the 2^-24 grid for a subnormal one. Rounding to 11 bits first and then to the
+    // grid would round twice (0x34900001 would give 0x0004 instead of 0x0005).
+    let drop = 42 + (-14 - exp).max(0);
+    if drop > 53 {
+        return (sign << 15) as u16; // below half the smallest subnormal: zero
     }
-    let mut sig11 = rounded >> drop;
-    if sig11 == (1u64 << 11) {
-        sig11 = 0;
+    let round_bit = 1u64 << (drop - 1);
+    let rest = sig & ((1u64 << drop) - 1);
+    let mut mant = sig >> drop;
+    if rest > round_bit || (rest == round_bit && (mant & 1) != 0) {
+        mant += 1;
+    }
+    if exp < -14 {
+        // Subnormal steps of 2^-24; rounding up to 1 << 10 is the smallest normal.
+        return ((sign << 15) | mant as u32) as u16;
+    }
+    let mut exp = exp;
+    if mant == 1u64 << 11 {
+        mant >>= 1;
         exp += 1;
     }
-    let mant10 = sig11 & 0x3FF;
-
     if exp > 15 {
         return ((sign << 15) | 0x7C00) as u16; // overflow to inf
     }
-    if exp >= -14 {
-        return ((sign << 15) | (((exp + 15) as u32) << 10) | mant10 as u32) as u16;
-    }
-    // Subnormal: value = sig11 * 2^exp, exp < -14.
-    let shift = -14 - exp;
-    if shift >= 11 {
-        return (sign << 15) as u16; // rounds to zero (even)
-    }
-    let mut sub_mant = sig11 >> shift;
-    let dropped = sig11 & ((1u64 << shift) - 1);
-    let half = 1u64 << (shift - 1);
-    if dropped > half || (dropped == half && (sub_mant & 1) != 0) {
-        sub_mant += 1;
-    }
-    if sub_mant == (1u64 << 10) {
-        return ((sign << 15) | (1u32 << 10)) as u16; // min normal 2^-14
-    }
-    ((sign << 15) | sub_mant as u32) as u16
+    ((sign << 15) | (((exp + 15) as u32) << 10) | (mant & 0x3FF) as u32) as u16
 }
 
 /// docs/authority/SPEC.md dtype contract: convert a binary16 (f16) bit pattern to a double. Mirrors
@@ -464,13 +452,21 @@ pub fn tensor_cast(
         return Err(LanaError::Type);
     }
     if t.dtype == dtype {
+        // D040: a same-dtype cast is a device view.
+        device_grants(&[t])?;
         return t.try_clone(alloc);
     }
-    if (t.dtype, dtype, t.device) == (TensorDtype::F16, TensorDtype::F32, TensorDevice::Metal)
-        && resident_contiguous(t)
-    {
+    if t.device == TensorDevice::Metal && resident_contiguous(t) {
         let n = tensor_element_count(t);
-        return device_dispatch(alloc, &[t], &t.shape, metal::Op::CastF16(n));
+        match (t.dtype, dtype) {
+            (TensorDtype::F16, TensorDtype::F32) => {
+                return device_dispatch(alloc, &[t], &t.shape, metal::Op::CastF16(n));
+            }
+            (TensorDtype::F32, TensorDtype::F16) => {
+                return device_dispatch(alloc, &[t], &t.shape, metal::Op::CastF32F16(n));
+            }
+            _ => {}
+        }
     }
     let mut r = tensor_new_dtype(alloc, t.ndim, &t.shape, dtype)?;
     inherit_device(&mut r, &[t])?;
@@ -490,6 +486,223 @@ pub fn tensor_cast(
     }
     promote_device(alloc, &mut r)?;
     Ok(r)
+}
+
+/// D042: join two tensors along `axis` into a new contiguous tensor.
+pub fn tensor_concat(
+    alloc: &crate::heap::Heap,
+    a: &Tensor,
+    b: &Tensor,
+    axis: &Value,
+) -> Result<Tensor, LanaError> {
+    let ValueKind::Number(axis) = axis.kind else {
+        return Err(LanaError::Type);
+    };
+    if a.dtype != b.dtype {
+        return Err(LanaError::Type);
+    }
+    let rank = a.ndim as f64;
+    if a.device != b.device
+        || a.ndim != b.ndim
+        || axis.fract() != 0.0
+        || !(-rank..rank).contains(&axis)
+    {
+        return Err(LanaError::InvalidParameters);
+    }
+    let axis = if axis < 0.0 { axis + rank } else { axis } as usize;
+    if (0..a.ndim).any(|d| d != axis && a.shape[d] != b.shape[d]) {
+        return Err(LanaError::InvalidParameters);
+    }
+    let (na, nb) = (a.shape[axis], b.shape[axis]);
+    let mut shape = a.shape.clone();
+    shape[axis] = na.checked_add(nb).ok_or(LanaError::Oom)?;
+    let outer: usize = a.shape[..axis].iter().product();
+    let inner: usize = a.shape[axis + 1..].iter().product();
+    if a.device == TensorDevice::Metal && resident_contiguous(a) && resident_contiguous(b) {
+        // Device dtypes are 2 or 4 bytes; the kernel copies 16-bit words.
+        let words = inner * tensor_elem_bytes(a) / 2;
+        let b_buffer = b
+            .device_buffer
+            .as_deref()
+            .ok_or(LanaError::UnsupportedOperation)?;
+        let op = metal::Op::Concat(b_buffer, outer, na * words, nb * words);
+        return device_dispatch(alloc, &[a, b], &shape, op);
+    }
+    let mut r = tensor_new_dtype(alloc, shape.len(), &shape, a.dtype)?;
+    inherit_device(&mut r, &[a, b])?;
+    for o in 0..outer {
+        for (source, n, start) in [(a, na, 0), (b, nb, na)] {
+            for k in 0..n * inner {
+                let from = logical_index(source, o * n * inner + k);
+                let to = (o * (na + nb) + start) * inner + k;
+                tensor_set_real(&mut r, to, tensor_get_real(source, from));
+                tensor_set_imag(&mut r, to, tensor_get_imag(source, from));
+            }
+        }
+    }
+    promote_device(alloc, &mut r)?;
+    Ok(r)
+}
+
+/// D042: causal grouped-query attention. Query `t` sees keys `j <= positions[t]`; query
+/// head `h` uses key/value head `h / (Hq / Hkv)`. The host computes in f64 in two passes.
+pub fn tensor_attention(
+    alloc: &crate::heap::Heap,
+    q: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    positions: &Tensor,
+) -> Result<Tensor, LanaError> {
+    if q.dtype != TensorDtype::F32
+        || positions.dtype != TensorDtype::F32
+        || k.dtype != v.dtype
+        || !matches!(k.dtype, TensorDtype::F16 | TensorDtype::F32)
+    {
+        return Err(LanaError::Type);
+    }
+    if [k, v, positions].iter().any(|t| t.device != q.device)
+        || q.ndim != 3
+        || k.ndim != 3
+        || k.shape != v.shape
+        || q.shape[2] != k.shape[2]
+        || k.shape[1] == 0
+        || !q.shape[1].is_multiple_of(k.shape[1])
+        || positions.ndim != 1
+        || positions.shape[0] != q.shape[0]
+    {
+        return Err(LanaError::InvalidParameters);
+    }
+    let (tokens, heads, d) = (q.shape[0], q.shape[1], q.shape[2]);
+    let (keys, kv_heads) = (k.shape[0], k.shape[1]);
+    let mut last = Vec::new();
+    last.try_reserve_exact(tokens).map_err(|_| LanaError::Oom)?;
+    for t in 0..tokens {
+        let position = tensor_get_real(positions, logical_index(positions, t));
+        if position.fract() != 0.0 || !(0.0..keys as f64).contains(&position) {
+            return Err(LanaError::InvalidParameters);
+        }
+        last.push(position as usize);
+    }
+    if q.device == TensorDevice::Metal
+        && d <= 256
+        && [q, k, v, positions].into_iter().all(resident_contiguous)
+    {
+        fn buffer(t: &Tensor) -> Result<&metal::ResidentBuffer, LanaError> {
+            t.device_buffer
+                .as_deref()
+                .ok_or(LanaError::UnsupportedOperation)
+        }
+        let op = metal::Op::Attention(
+            buffer(k)?,
+            buffer(v)?,
+            buffer(positions)?,
+            k.dtype == TensorDtype::F16,
+            [tokens, heads, kv_heads, d, keys],
+        );
+        return device_dispatch(alloc, &[q, k, v, positions], &q.shape, op);
+    }
+    let mut result = tensor_new_dtype(alloc, 3, &q.shape, TensorDtype::F32)?;
+    inherit_device(&mut result, &[q, k, v, positions])?;
+    let scale = (d as f64).powf(-0.5);
+    let mut scores = Vec::new();
+    scores.try_reserve_exact(keys).map_err(|_| LanaError::Oom)?;
+    for (t, &last) in last.iter().enumerate() {
+        for h in 0..heads {
+            let g = h / (heads / kv_heads);
+            let at = |tensor: &Tensor, row: usize, head: usize, count: usize, e: usize| {
+                tensor_get_real(tensor, logical_index(tensor, (row * count + head) * d + e))
+            };
+            scores.clear();
+            for j in 0..=last {
+                let dot: f64 = (0..d)
+                    .map(|e| at(q, t, h, heads, e) * at(k, j, g, kv_heads, e))
+                    .sum();
+                scores.push(dot * scale);
+            }
+            let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            for score in scores.iter_mut() {
+                *score = (*score - max).exp();
+            }
+            let total: f64 = scores.iter().sum();
+            for e in 0..d {
+                let weighted: f64 = scores
+                    .iter()
+                    .enumerate()
+                    .map(|(j, w)| w * at(v, j, g, kv_heads, e))
+                    .sum();
+                tensor_set_real(&mut result, (t * heads + h) * d + e, weighted / total);
+            }
+        }
+    }
+    promote_device(alloc, &mut result)?;
+    Ok(result)
+}
+
+/// D042: rotary position embedding with half-split pairing. The (cos, sin) table is
+/// computed in f64 and rounded once to f32; Metal then rotates each pair.
+pub fn tensor_rope(
+    alloc: &crate::heap::Heap,
+    x: &Tensor,
+    positions: &Tensor,
+    base: &Value,
+) -> Result<Tensor, LanaError> {
+    let ValueKind::Number(base) = base.kind else {
+        return Err(LanaError::Type);
+    };
+    if x.dtype != TensorDtype::F32 || positions.dtype != TensorDtype::F32 {
+        return Err(LanaError::Type);
+    }
+    if x.device != positions.device
+        || x.ndim != 3
+        || !x.shape[2].is_multiple_of(2)
+        || positions.ndim != 1
+        || positions.shape[0] != x.shape[0]
+        || !base.is_finite()
+        || base <= 0.0
+    {
+        return Err(LanaError::InvalidParameters);
+    }
+    let (tokens, heads, pairs) = (x.shape[0], x.shape[1], x.shape[2] / 2);
+    let mut table = tensor_new_dtype(alloc, 3, &[tokens, pairs, 2], TensorDtype::F32)?;
+    for t in 0..tokens {
+        let position = tensor_get_real(positions, logical_index(positions, t));
+        if position.fract() != 0.0 || !(0.0..16_777_216.0).contains(&position) {
+            return Err(LanaError::InvalidParameters);
+        }
+        for i in 0..pairs {
+            let angle = position * base.powf(-2.0 * i as f64 / (2 * pairs) as f64);
+            tensor_set_real(&mut table, 2 * (t * pairs + i), angle.cos());
+            tensor_set_real(&mut table, 2 * (t * pairs + i) + 1, angle.sin());
+        }
+    }
+    if x.device == TensorDevice::Metal && resident_contiguous(x) {
+        inherit_device(&mut table, &[x, positions])?;
+        promote_device(alloc, &mut table)?;
+        let table_buffer = table
+            .device_buffer
+            .as_deref()
+            .ok_or(LanaError::UnsupportedOperation)?;
+        let op = metal::Op::Rope(table_buffer, tokens, heads, pairs);
+        return device_dispatch(alloc, &[x, &table], &x.shape, op);
+    }
+    let mut result = tensor_new_dtype(alloc, 3, &x.shape, TensorDtype::F32)?;
+    inherit_device(&mut result, &[x, positions])?;
+    for row in 0..tokens * heads {
+        let t = row / heads;
+        for i in 0..pairs {
+            let (c, s) = (
+                tensor_get_real(&table, 2 * (t * pairs + i)),
+                tensor_get_real(&table, 2 * (t * pairs + i) + 1),
+            );
+            let (first, second) = (row * 2 * pairs + i, row * 2 * pairs + i + pairs);
+            let a = tensor_get_real(x, logical_index(x, first));
+            let b = tensor_get_real(x, logical_index(x, second));
+            tensor_set_real(&mut result, first, a * c - b * s);
+            tensor_set_real(&mut result, second, b * c + a * s);
+        }
+    }
+    promote_device(alloc, &mut result)?;
+    Ok(result)
 }
 
 /// Extract a shape from a `VAL_ARRAY` of numbers, mirroring
@@ -608,11 +821,11 @@ fn device_dispatch(
     // D040: every device operand's capabilities are checked before any device work.
     let grants = device_grants(operands)?;
     let a = operands[0];
-    // Gather keeps the table's dtype; every other kernel writes f32.
-    let dtype = if matches!(op, metal::Op::Gather(..)) {
-        a.dtype
-    } else {
-        TensorDtype::F32
+    // Gather and concat keep the input dtype, the f16 cast writes f16, and every other kernel writes f32.
+    let dtype = match op {
+        metal::Op::Gather(..) | metal::Op::Concat(..) => a.dtype,
+        metal::Op::CastF32F16(_) => TensorDtype::F16,
+        _ => TensorDtype::F32,
     };
     let mut result = tensor_new_dtype(alloc, shape.len(), shape, dtype)?;
     let charge = alloc.reserve(result.data.len().max(4))?;
@@ -3693,6 +3906,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn f16_rounding_rounds_once_in_the_subnormal_range() {
+        // 4.50000012 steps of 2^-24: rounding to 11 bits first, then to the grid, gave 4.
+        assert_eq!(f64_to_f16_bits(f32::from_bits(0x3490_0001) as f64), 0x0005);
+        // Exact ties go to even, keeping the sign of zero.
+        assert_eq!(f64_to_f16_bits(-(2f64.powi(-25))), 0x8000);
+        assert_eq!(f64_to_f16_bits(2f64.powi(-25) * 3.0), 0x0002);
+        assert_eq!(f64_to_f16_bits(2f64.powi(-24) * 1023.5), 0x0400); // rounds up to the smallest normal
+        assert_eq!(f64_to_f16_bits(2f64.powi(-26)), 0x0000);
+        assert_eq!(f64_to_f16_bits(65519.0), 0x7BFF);
+        assert_eq!(f64_to_f16_bits(65520.0), 0x7C00);
+    }
+
     fn unpack_uncertain(v: &Value) -> (Arc<Tensor>, Arc<Tensor>) {
         let (pred, var, unc) = tensor_uncertainty_unpack(v).unwrap();
         assert!(unc);
@@ -4942,6 +5168,329 @@ mod resident_tests {
     }
 
     #[test]
+    fn resident_f32_to_f16_cast_matches_host_bits() {
+        let heap = crate::heap::Heap::new(256 * 1024 * 1024);
+        // Every f16 value, the f32 midpoints between neighbours and one f32 ulp either side
+        // (the ties-to-even cases), specials, and pseudo-random f32 bit patterns.
+        let mut inputs: Vec<f32> = Vec::new();
+        for h in 0u16..=0xFFFF {
+            let value = f16_bits_to_f64(h) as f32;
+            if value.is_finite() {
+                inputs.push(value);
+                let next = f16_bits_to_f64(h.wrapping_add(1)) as f32;
+                if next.is_finite() && (h & 0x7FFF) != 0x7BFF {
+                    let mid = ((value as f64 + next as f64) / 2.0) as f32;
+                    inputs.extend([
+                        mid,
+                        f32::from_bits(mid.to_bits() + 1),
+                        f32::from_bits(mid.to_bits() - 1),
+                    ]);
+                }
+            }
+        }
+        inputs.extend([
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            0.0,
+            -0.0,
+            65519.0,
+            65520.0,
+            -65520.0,
+            1e-40,
+            -1e-40,
+            f32::MAX,
+        ]);
+        let mut seed = 0x9E37_79B9_u32;
+        for _ in 0..1_000_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            inputs.push(f32::from_bits(seed));
+        }
+        let bytes = inputs
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect::<Vec<_>>();
+        let mut cpu = tensor_new_dtype(&heap, 1, &[inputs.len()], TensorDtype::F32).unwrap();
+        Arc::get_mut(&mut cpu.data).unwrap().copy_from_slice(&bytes);
+        let mut gpu = cpu.try_clone(&heap).unwrap();
+        gpu.device = TensorDevice::Metal;
+        gpu.device_grants = vec![test_grant()];
+        promote_device(&heap, &mut gpu).unwrap();
+        metal::probe::DISPATCHES.with(|v| v.set(0));
+        let resident = tensor_cast(&heap, &gpu, TensorDtype::F16).unwrap();
+        assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 1);
+        assert_eq!(resident.dtype, TensorDtype::F16);
+        let host = tensor_cast(&heap, &cpu, TensorDtype::F16).unwrap();
+        let half = |t: &Tensor, i: usize| u16::from_ne_bytes([t.data[2 * i], t.data[2 * i + 1]]);
+        let mut mismatches = 0;
+        for (i, value) in inputs.iter().enumerate() {
+            let (g, h) = (half(&resident, i), half(&host, i));
+            // The host rewrites NaN payloads; Metal flushes f32 subnormal inputs (both give signed zero here).
+            let both_nan = (g & 0x7C00) == 0x7C00
+                && (g & 0x3FF) != 0
+                && (h & 0x7C00) == 0x7C00
+                && (h & 0x3FF) != 0;
+            if g != h && !both_nan {
+                mismatches += 1;
+                assert!(
+                    mismatches < 5,
+                    "input {value:e} ({:#010x}): gpu {g:#06x} host {h:#06x}",
+                    value.to_bits()
+                );
+            }
+        }
+        assert_eq!(mismatches, 0);
+    }
+
+    #[test]
+    fn resident_concat_matches_host() {
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let make = |shape: &[usize], dtype: TensorDtype, salt: usize| {
+            let mut cpu = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+            for i in 0..tensor_element_count(&cpu) {
+                tensor_set_real(&mut cpu, i, ((i * 7 + salt) % 23) as f64 - 11.0);
+            }
+            let mut gpu = cpu.try_clone(&heap).unwrap();
+            gpu.device = TensorDevice::Metal;
+            gpu.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut gpu).unwrap();
+            (cpu, gpu)
+        };
+        let same = |x: &Tensor, y: &Tensor| {
+            assert_eq!(x.shape, y.shape);
+            for i in 0..tensor_element_count(x) {
+                assert_eq!(
+                    tensor_get_real(x, logical_index(x, i)),
+                    tensor_get_real(y, logical_index(y, i)),
+                    "element {i}"
+                );
+            }
+        };
+        for dtype in [TensorDtype::F32, TensorDtype::F16] {
+            for (a_shape, b_shape, axis) in [
+                (vec![3, 4, 5], vec![2, 4, 5], 0.0),
+                (vec![3, 4, 5], vec![3, 1, 5], 1.0),
+                (vec![3, 4, 5], vec![3, 4, 7], -1.0),
+                (vec![0, 4], vec![2, 4], 0.0),
+                (vec![1, 300], vec![1, 0], 1.0),
+            ] {
+                let (a_cpu, a_gpu) = make(&a_shape, dtype, 1);
+                let (b_cpu, b_gpu) = make(&b_shape, dtype, 5);
+                let axis = Value::number(axis);
+                metal::probe::READS.with(|v| v.set(0));
+                let gpu = tensor_concat(&heap, &a_gpu, &b_gpu, &axis).unwrap();
+                assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+                assert_eq!(gpu.dtype, dtype);
+                same(&gpu, &tensor_concat(&heap, &a_cpu, &b_cpu, &axis).unwrap());
+            }
+        }
+        // A transposed view takes the host path and still joins logical elements.
+        let (a_cpu, a_gpu) = make(&[4, 3], TensorDtype::F32, 2);
+        let (b_cpu, b_gpu) = make(&[3, 2], TensorDtype::F32, 3);
+        let at_gpu = match tensor_transpose(&heap, &a_gpu).unwrap().kind {
+            ValueKind::Tensor(t) => t,
+            _ => panic!("tensor"),
+        };
+        let at_cpu = match tensor_transpose(&heap, &a_cpu).unwrap().kind {
+            ValueKind::Tensor(t) => t,
+            _ => panic!("tensor"),
+        };
+        let axis = Value::number(1.0);
+        let gpu = tensor_concat(&heap, &at_gpu, &b_gpu, &axis).unwrap();
+        assert_eq!(gpu.device, TensorDevice::Metal);
+        same(&gpu, &tensor_concat(&heap, &at_cpu, &b_cpu, &axis).unwrap());
+        // Errors match the host.
+        let (c_cpu, c_gpu) = make(&[3, 2], TensorDtype::F16, 0);
+        for (axis, other_cpu, other_gpu) in [
+            (2.0, &b_cpu, &b_gpu),
+            (-3.0, &b_cpu, &b_gpu),
+            (0.5, &b_cpu, &b_gpu),
+            (0.0, &a_cpu, &a_gpu),
+            (1.0, &c_cpu, &c_gpu),
+        ] {
+            let axis = Value::number(axis);
+            let expected = tensor_concat(&heap, &b_cpu, other_cpu, &axis).err();
+            assert!(expected.is_some(), "{axis:?}");
+            assert_eq!(
+                tensor_concat(&heap, &b_gpu, other_gpu, &axis).err(),
+                expected
+            );
+        }
+        assert_eq!(
+            tensor_concat(&heap, &b_cpu, &b_gpu, &Value::number(0.)).err(),
+            Some(LanaError::InvalidParameters)
+        );
+    }
+
+    #[test]
+    fn resident_rope_uploads_only_its_table() {
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let upload = |shape: &[usize], values: &dyn Fn(usize) -> f64| {
+            let mut cpu = tensor_new_dtype(&heap, shape.len(), shape, TensorDtype::F32).unwrap();
+            for i in 0..tensor_element_count(&cpu) {
+                tensor_set_real(&mut cpu, i, values(i));
+            }
+            let mut gpu = cpu.try_clone(&heap).unwrap();
+            gpu.device = TensorDevice::Metal;
+            gpu.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut gpu).unwrap();
+            (cpu, gpu)
+        };
+        let (x_cpu, x_gpu) = upload(&[3, 4, 8], &|i| (i % 11) as f64 - 5.0);
+        let (p_cpu, p_gpu) = upload(&[3], &|i| [0.0, 5.0, 40959.0][i]);
+        let base = Value::number(1e6);
+        for counter in [
+            &metal::probe::DISPATCHES,
+            &metal::probe::READS,
+            &metal::probe::UPLOAD_BYTES,
+        ] {
+            counter.with(|v| v.set(0));
+        }
+        let gpu = tensor_rope(&heap, &x_gpu, &p_gpu, &base).unwrap();
+        // Uploaded positions keep their host copy, so building the table reads nothing back;
+        // only the (cos, sin) table is uploaded: 3 tokens x 4 pairs x 8 bytes.
+        assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+        assert_eq!(metal::probe::UPLOAD_BYTES.with(|v| v.get()), 96);
+        assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 1);
+        assert!(matches!(&*gpu.data, crate::value::TensorStorage::Device(_)));
+        let cpu = tensor_rope(&heap, &x_cpu, &p_cpu, &base).unwrap();
+        for i in 0..tensor_element_count(&cpu) {
+            let (g, c) = (tensor_get_real(&gpu, i), tensor_get_real(&cpu, i));
+            assert!(
+                (g - c).abs() <= 1e-5 * (1.0 + c.abs()),
+                "element {i}: {g} vs {c}"
+            );
+        }
+    }
+
+    #[test]
+    fn attention_incremental_equals_whole_sequence_bit_for_bit() {
+        // D042: a query's result depends only on keys up to its position, so one-token decoding
+        // over a growing cache reproduces the whole-sequence rows exactly, on each device.
+        let heap = crate::heap::Heap::new(256 * 1024 * 1024);
+        let (steps, heads, kv_heads, d) = (300, 2, 1, 16);
+        let value =
+            |i: usize, salt: usize| ((i * 7919 + salt * 104_729) % 1000) as f64 / 250.0 - 2.0;
+        let make = |shape: &[usize], dtype: TensorDtype, salt: usize, gpu: bool| {
+            let mut t = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+            for i in 0..tensor_element_count(&t) {
+                tensor_set_real(&mut t, i, value(i, salt));
+            }
+            if gpu {
+                t.device = TensorDevice::Metal;
+                t.device_grants = vec![test_grant()];
+                promote_device(&heap, &mut t).unwrap();
+            }
+            t
+        };
+        let positions = |values: &[usize], gpu: bool| {
+            let mut t = make(&[values.len()], TensorDtype::F32, 0, false);
+            for (i, &p) in values.iter().enumerate() {
+                tensor_set_real(&mut t, i, p as f64);
+            }
+            if gpu {
+                t.device = TensorDevice::Metal;
+                t.device_grants = vec![test_grant()];
+                promote_device(&heap, &mut t).unwrap();
+            }
+            t
+        };
+        for gpu in [false, true] {
+            let q = make(&[steps, heads, d], TensorDtype::F32, 1, gpu);
+            let k = make(&[steps, kv_heads, d], TensorDtype::F16, 2, gpu);
+            let v = make(&[steps, kv_heads, d], TensorDtype::F16, 3, gpu);
+            let all: Vec<usize> = (0..steps).collect();
+            metal::probe::READS.with(|r| r.set(0));
+            metal::probe::DISPATCHES.with(|r| r.set(0));
+            let whole = tensor_attention(&heap, &q, &k, &v, &positions(&all, gpu)).unwrap();
+            if gpu {
+                assert_eq!(metal::probe::DISPATCHES.with(|r| r.get()), 1);
+                assert_eq!(metal::probe::READS.with(|r| r.get()), 0);
+                assert!(matches!(
+                    &*whole.data,
+                    crate::value::TensorStorage::Device(_)
+                ));
+            }
+            for step in [0, 1, 255, 256, 299] {
+                // The same rows, as fresh contiguous tensors: one query, and the first step + 1 keys.
+                let row = |source: &Tensor,
+                           rows: std::ops::Range<usize>,
+                           width: usize,
+                           dtype: TensorDtype| {
+                    let mut t = tensor_new_dtype(&heap, 3, &[rows.len(), width, d], dtype).unwrap();
+                    let start = rows.start * width * d;
+                    for i in 0..tensor_element_count(&t) {
+                        tensor_set_real(&mut t, i, tensor_get_real(source, start + i));
+                    }
+                    if gpu {
+                        t.device = TensorDevice::Metal;
+                        t.device_grants = vec![test_grant()];
+                        promote_device(&heap, &mut t).unwrap();
+                    }
+                    t
+                };
+                let one = tensor_attention(
+                    &heap,
+                    &row(&q, step..step + 1, heads, TensorDtype::F32),
+                    &row(&k, 0..step + 1, kv_heads, TensorDtype::F16),
+                    &row(&v, 0..step + 1, kv_heads, TensorDtype::F16),
+                    &positions(&[step], gpu),
+                )
+                .unwrap();
+                for i in 0..heads * d {
+                    let (a, b) = (
+                        tensor_get_real(&one, i),
+                        tensor_get_real(&whole, step * heads * d + i),
+                    );
+                    assert_eq!(
+                        a.to_bits(),
+                        b.to_bits(),
+                        "gpu {gpu} step {step} element {i}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn concat_grown_cache_frees_old_versions() {
+        // D042: each append makes a new cache; dropping the old one returns its memory, so live
+        // memory tracks the current cache, and everything returns to baseline at the end.
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let baseline = heap.live_bytes();
+        {
+            let device = |mut t: Tensor| {
+                t.device = TensorDevice::Metal;
+                t.device_grants = vec![test_grant()];
+                promote_device(&heap, &mut t).unwrap();
+                t
+            };
+            let row = device(tensor_new_dtype(&heap, 3, &[1, 4, 128], TensorDtype::F16).unwrap());
+            let mut cache =
+                device(tensor_new_dtype(&heap, 3, &[0, 4, 128], TensorDtype::F16).unwrap());
+            let fixed = heap.live_bytes() - baseline;
+            let row_bytes = 4 * 128 * 2;
+            for step in 1..=64 {
+                cache = tensor_concat(&heap, &cache, &row, &Value::number(0.)).unwrap();
+                assert!(matches!(
+                    &*cache.data,
+                    crate::value::TensorStorage::Device(_)
+                ));
+                assert_eq!(cache.shape[0], step);
+                // The current cache twice over (host shadow and device buffer) plus small per-tensor overhead.
+                let live = heap.live_bytes() - baseline - fixed;
+                assert!(
+                    live <= 2 * step * row_bytes + 1024,
+                    "step {step}: {live} bytes live"
+                );
+            }
+        }
+        assert_eq!(heap.live_bytes(), baseline);
+    }
+
+    #[test]
     fn revoked_gpu_capability_stops_device_work() {
         // D040: a revoked `gpu` capability stops every later device operation; reads stay allowed.
         let heap = crate::heap::Heap::new(64 * 1024 * 1024);
@@ -4968,6 +5517,7 @@ mod resident_tests {
         let y = tensor_matmul(&heap, &x, &w, TensorDtype::F32).unwrap();
         assert_eq!(y.device_grants.len(), 2);
         let ids = make(&[1], TensorDtype::F32, &a);
+        let heads = make(&[1, 2, 4], TensorDtype::F32, &a);
         let half = make(&[4, 128], TensorDtype::F16, &a);
         let q = make(&[16, 2], TensorDtype::U32, &a);
         let s = make(&[1, 2], TensorDtype::F16, &a);
@@ -5029,6 +5579,18 @@ mod resident_tests {
             (
                 "gptq",
                 tensor_ok(tensor_gptq_matmul(&heap, &x, &q, &s, None)),
+            ),
+            (
+                "rope",
+                tensor_ok(tensor_rope(&heap, &heads, &ids, &Value::number(10000.))),
+            ),
+            (
+                "concat",
+                tensor_ok(tensor_concat(&heap, &x, &x, &Value::number(0.))),
+            ),
+            (
+                "attention",
+                tensor_ok(tensor_attention(&heap, &heads, &heads, &heads, &ids)),
             ),
             ("transpose", value_ok(tensor_transpose(&heap, &x))),
             (
@@ -5328,6 +5890,69 @@ mod resident_tests {
             (&[3, 2048][..], &[3, 768][..])
         );
     }
+    #[test]
+    fn resident_qk_norm_at_head_shape_stays_resident() {
+        // Per-head RMSNorm for q [3, 32, 128] and k [3, 4, 128]; tests/test_metal_rmsnorm_silu.py checks values.
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let upload = |shape: &[usize], dtype: TensorDtype| {
+            let mut t = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+            for i in 0..shape.iter().product::<usize>() {
+                tensor_set_real(&mut t, i, ((i * 37) % 101) as f64 / 25.0 - 2.0);
+            }
+            t.device = TensorDevice::Metal;
+            t.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut t).unwrap();
+            t
+        };
+        let tensor = |v: Value| match v.kind {
+            ValueKind::Tensor(t) => t,
+            _ => panic!("tensor expected"),
+        };
+        let shape = |dims: &[f64]| {
+            Value::array(Arc::new(std::sync::Mutex::new(
+                crate::value::Array::from_items(
+                    &heap,
+                    dims.iter().map(|&d| Value::number(d)).collect(),
+                )
+                .unwrap(),
+            )))
+        };
+        let inputs = [
+            (upload(&[3, 32 * 128], TensorDtype::F32), 32.0),
+            (upload(&[3, 4 * 128], TensorDtype::F32), 4.0),
+        ];
+        let weight = upload(&[128], TensorDtype::F16);
+        for counter in [&metal::probe::DISPATCHES, &metal::probe::READS] {
+            counter.with(|v| v.set(0));
+        }
+        for (projected, heads) in &inputs {
+            // h = reshape(x, [3, heads, 128]); h / sqrt(reshape(mean(h * h, -1), [3, heads, 1]) + eps) * cast(w)
+            let h =
+                tensor(tensor_reshape(&heap, projected, &shape(&[3.0, *heads, 128.0])).unwrap());
+            let square = tensor_elementwise(&heap, &h, &h, 2).unwrap();
+            let mean = tensor(tensor_reduce_axis(&heap, &square, 1, &Value::number(-1.0)).unwrap());
+            let column = tensor(tensor_reshape(&heap, &mean, &shape(&[3.0, *heads, 1.0])).unwrap());
+            let shifted = tensor_elementwise_scalar(&heap, &column, 0.000001, 0, false).unwrap();
+            let rms = tensor(tensor_unary_math(&heap, &shifted, 2).unwrap());
+            let scaled = tensor_elementwise(&heap, &h, &rms, 3).unwrap();
+            let normed = tensor_elementwise(
+                &heap,
+                &scaled,
+                &tensor_cast(&heap, &weight, TensorDtype::F32).unwrap(),
+                2,
+            )
+            .unwrap();
+            assert_eq!(normed.shape, [3, *heads as usize, 128]);
+            assert!(matches!(
+                &*normed.data,
+                crate::value::TensorStorage::Device(_)
+            ));
+        }
+        assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+        // Seven kernels per tensor: square, mean, + eps, sqrt, divide, cast, multiply.
+        assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 14);
+    }
+
     #[test]
     fn resident_driver_allocation_failure_is_recoverable() {
         assert!(metal::metal_available());

@@ -75,6 +75,9 @@ pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
             | LANA_HOST_UPDATE
             | LANA_HOST_RESUME
             | LANA_HOST_STATE_TENSOR
+            | LANA_HOST_CONCAT
+            | LANA_HOST_ROPE
+            | LANA_HOST_ATTENTION
     ) && arguments.iter().any(|value| {
         holds_u32(value, 4) || matches!(&value.kind, ValueKind::String(s) if &**s == "u32")
     })
@@ -909,6 +912,66 @@ impl Vm<'_> {
                     unreachable!("argc checked")
                 };
                 match tensor::tensor_gptq_matmul(&self.heap.clone(), x, qweight, scales, slots) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_CONCAT => {
+                if argc != 3 {
+                    return LanaError::Type;
+                }
+                let (ValueKind::Tensor(a), ValueKind::Tensor(b)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                match tensor::tensor_concat(&self.heap.clone(), a, b, &arguments[2]) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_ROPE => {
+                if argc != 3 {
+                    return LanaError::Type;
+                }
+                let (ValueKind::Tensor(x), ValueKind::Tensor(positions)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                match tensor::tensor_rope(&self.heap.clone(), x, positions, &arguments[2]) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_ATTENTION => {
+                if argc != 4 {
+                    return LanaError::Type;
+                }
+                let (
+                    ValueKind::Tensor(q),
+                    ValueKind::Tensor(k),
+                    ValueKind::Tensor(v),
+                    ValueKind::Tensor(positions),
+                ) = (
+                    &arguments[0].kind,
+                    &arguments[1].kind,
+                    &arguments[2].kind,
+                    &arguments[3].kind,
+                )
+                else {
+                    return LanaError::Type;
+                };
+                match tensor::tensor_attention(&self.heap.clone(), q, k, v, positions) {
                     Ok(t) => {
                         *out = Value::tensor(Arc::new(t));
                         LanaError::Ok

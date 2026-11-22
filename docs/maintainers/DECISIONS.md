@@ -52,6 +52,7 @@ commands documented in `docs/authority/SPEC.md`, and the Rust-only runtime.
 | D039 | Add a storage-only `u32` tensor dtype for packed words and `gptq_matmul` for GPTQ 4-bit weights (group 128, zero 8), with a stacked-expert form; integer arithmetic stays out of scope. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md` |
 | D040 | Device tensors retain their authorizing `gpu` capabilities, and every device operation re-checks them, so revocation stops GPU work at the next operation; reads into host values, such as `to_cpu`, stay allowed after revocation. | `docs/authority/SPEC.md`, `docs/authority/VM.md` |
 | D041 | Retire `gpu_matmul`, which reached the GPU without a capability: the compiler drops it, and host ID 97 stays reserved but always fails with `LANA_ERR_CAPABILITY`. `to_device` then `matmul` replaces it. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md` |
+| D042 | Add generic `concat`, `rope`, and `attention` built-ins. A KV cache grows by immutable `concat`. Model-specific limits (Qwen's 40,960 positions, the f16 range of cached values, cache capacity) belong to the model harness, not the built-ins. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md` |
 
 The package-manager proposal formerly numbered 17 was never implemented as
 accepted behavior and is intentionally absent. Current hosted packages are

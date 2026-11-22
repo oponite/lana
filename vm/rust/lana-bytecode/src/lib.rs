@@ -129,9 +129,11 @@ mod tests {
         {
             chunk.code[0] = Instruction::new(OpCode::HostCall, 0, 222, 0, 0, 1);
             assert!(verifier::verify(&chunk).is_ok());
-            chunk.code[0] = Instruction::new(OpCode::HostCall, 0, 223, 0, 0, 1);
-            assert!(verifier::verify(&chunk).is_ok());
-            let id = 224;
+            for id in 223..=226 {
+                chunk.code[0] = Instruction::new(OpCode::HostCall, 0, id, 0, 0, 1);
+                assert!(verifier::verify(&chunk).is_ok(), "host id {id}");
+            }
+            let id = 227;
             chunk.code[0] = Instruction::new(OpCode::HostCall, 0, id, 0, 0, 1);
             assert_eq!(
                 verifier::verify(&chunk).unwrap_err().code,

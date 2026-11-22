@@ -259,6 +259,9 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "live_register",
     "dataset_values",
     "gptq_matmul",
+    "concat",
+    "rope",
+    "attention",
 ];
 
 struct Label {

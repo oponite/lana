@@ -77,6 +77,58 @@ static float group_reduce(threadgroup float* scratch, uint t, float v, uint how)
     return result;
 }
 
+// D042 causal grouped-query attention. One 256-thread group per (query t, head h). Keys are taken in chunks of
+// 256, one per thread, with an online softmax, so a query's result depends only on keys j <= positions[t] and never
+// on how many queries share the call: incremental decoding equals the whole sequence bit for bit.
+// p = [tokens, heads, kv_heads, d, keys] with d <= 256; positions were validated on the host.
+template <typename KV>
+static void attention_group(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* y, constant uint* p, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
+    uint heads = p[1], kv_heads = p[2], d = p[3];
+    uint token = group / heads, kv = (group % heads) / (heads / kv_heads);
+    uint last = uint(positions[token]);
+    float scale = 1.0f / precise::sqrt(float(d));
+    const device float* query = q + (ulong)group * d;
+    float m = -INFINITY, z = 0.0f, acc = 0.0f;
+    for (uint start = 0; start <= last; start += 256) {
+        uint j = start + t;
+        bool valid = j <= last;
+        float s = -INFINITY;
+        if (valid) {
+            const device KV* key = k + ((ulong)j * kv_heads + kv) * d;
+            float dot = 0.0f;
+            for (uint e = 0; e < d; ++e) { dot += query[e] * float(key[e]); }
+            s = dot * scale;
+        }
+        // Keys after the query's position are excluded: they add nothing to any sum.
+        float next = fmax(m, group_reduce(scratch, t, s, 2));
+        float w = valid ? precise::exp(s - next) : 0.0f;
+        weights[t] = w;
+        float rescale = precise::exp(m - next);
+        z = z * rescale + group_reduce(scratch, t, w, 0);
+        if (t < d) {
+            float sum = 0.0f;
+            uint count = min(256u, last + 1 - start);
+            for (uint i = 0; i < count; ++i) { sum += weights[i] * float(v[((ulong)(start + i) * kv_heads + kv) * d + t]); }
+            acc = acc * rescale + sum;
+        }
+        m = next;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (t < d) { y[(ulong)group * d + t] = acc / z; }
+}
+
+kernel void resident_attention_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float scratch[256];
+    threadgroup float weights[256];
+    attention_group<float>(q, k, v, positions, y, p, group, t, scratch, weights);
+}
+
+kernel void resident_attention_f16(const device float* q [[buffer(0)]], const device half* k [[buffer(1)]], const device half* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float scratch[256];
+    threadgroup float weights[256];
+    attention_group<half>(q, k, v, positions, y, p, group, t, scratch, weights);
+}
+
 // One 256-thread group per row of a contiguous [rows, k] input. op is the tensor_reduce code (0 sum, 1 mean, 2 max, 3 min) or 4 softmax.
 kernel void resident_reduce(const device float* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], uint row [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
     threadgroup float scratch[256];
@@ -181,6 +233,33 @@ kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint
         }
     }
     y[i] = acc;
+}
+
+// F32 to F16 with round-to-nearest-even; overflow becomes infinity, as on the host.
+kernel void resident_cast_f32_f16(const device float* x [[buffer(0)]], device half* y [[buffer(1)]], constant uint& n [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    if (i < n) { y[i] = half(x[i]); }
+}
+
+// D042 concat of two row-major tensors, copied as 16-bit words so one kernel serves every dtype.
+// p = [outer, a_words, b_words]: the words of each operand per outer index.
+kernel void resident_concat(const device ushort* a [[buffer(0)]], const device ushort* b [[buffer(1)]], device ushort* y [[buffer(2)]], constant uint* p [[buffer(3)]], constant uint& n [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    if (i >= n) { return; }
+    uint aw = p[1], bw = p[2], row = aw + bw;
+    uint o = i / row, c = i % row;
+    y[i] = c < aw ? a[o * aw + c] : b[o * bw + c - aw];
+}
+
+// D042 rope with half-split pairing. p = [tokens, heads, pairs]; table[t * pairs + j] = (cos, sin),
+// computed on the host in f64 and rounded once to f32. One thread per pair; output has 2 * pairs per head.
+kernel void resident_rope(const device float* x [[buffer(0)]], const device float2* table [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    uint heads = p[1], pairs = p[2];
+    if (i >= p[0] * heads * pairs) { return; }
+    uint j = i % pairs, row = i / pairs;
+    float2 cs = table[(row / heads) * pairs + j];
+    uint first = row * 2 * pairs + j, second = first + pairs;
+    float a = x[first], b = x[second];
+    y[first] = a * cs.x - b * cs.y;
+    y[second] = b * cs.x + a * cs.y;
 }
 
 kernel void resident_cast_f16_f32(const device half* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint& n [[buffer(2)]], uint i [[thread_position_in_grid]]) {
