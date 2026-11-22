@@ -4,6 +4,8 @@
   {"name": "tensor_u32_storage", "command": ["{python}", "{root}/tests/test_tensor_u32.py", "{cli}"], "contains": ["TENSOR_U32_PASS"]},
   {"name": "gptq_matmul_reference", "command": ["{python}", "{root}/tests/test_gptq_matmul.py", "{cli}"], "timeout": 300},
   {"name": "rope_attention_reference", "command": ["{python}", "{root}/tests/test_rope_attention.py", "{cli}"], "timeout": 600},
+  {"name": "topk_reference", "command": ["{python}", "{root}/tests/test_topk.py", "{cli}"], "contains": ["TOPK_PASS"], "timeout": 300},
+  {"name": "moe_composition", "command": ["{python}", "{root}/tests/test_moe.py", "{cli}"], "contains": ["MOE_PASS"], "timeout": 600},
   {"name": "kv_cache_composition", "command": ["{python}", "{root}/tests/test_kv_cache.py", "{cli}"], "contains": ["KV_CACHE_PASS"], "timeout": 600},
   {"name": "tensor_concat", "command": ["{cli}", "run", "{root}/tests/regression/tensor_concat.lana"], "contains": ["\\[\\[1,\\ 2\\],\\ \\[3,\\ 4\\],\\ \\[5,\\ 6\\]\\]", "\\[\\[1,\\ 2,\\ 7\\],\\ \\[3,\\ 4,\\ 8\\]\\]", "\\[1\\.5\\]", "TENSOR_CONCAT_PASS"]},
   {"name": "gpu_matmul_retired", "command": ["{cli}", "run", "{root}/tests/regression/gpu_matmul_retired.lana"], "expect_failure": true, "contains": ["unknown function gpu_matmul"]},

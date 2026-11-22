@@ -78,6 +78,7 @@ pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
             | LANA_HOST_CONCAT
             | LANA_HOST_ROPE
             | LANA_HOST_ATTENTION
+            | LANA_HOST_TOPK
     ) && arguments.iter().any(|value| {
         holds_u32(value, 4) || matches!(&value.kind, ValueKind::String(s) if &**s == "u32")
     })
@@ -978,6 +979,34 @@ impl Vm<'_> {
                     }
                     Err(error) => error,
                 }
+            }
+            LANA_HOST_TOPK => {
+                if argc != 2 {
+                    return LanaError::Type;
+                }
+                let ValueKind::Tensor(x) = &arguments[0].kind else {
+                    return LanaError::Type;
+                };
+                let (values, indices) =
+                    match tensor::tensor_topk(&self.heap.clone(), x, &arguments[1]) {
+                        Ok(pair) => pair,
+                        Err(error) => return error,
+                    };
+                let mut items = match self.allocate_array_items(2) {
+                    Ok(items) => items,
+                    Err(error) => return error,
+                };
+                if let Err(error) = items.extend([
+                    Value::tensor(Arc::new(values)),
+                    Value::tensor(Arc::new(indices)),
+                ]) {
+                    return error;
+                }
+                *out = Value::array(Arc::new(Mutex::new(match Array::from_buffer(items) {
+                    Ok(array) => array,
+                    Err(error) => return error,
+                })));
+                LanaError::Ok
             }
             LANA_HOST_TENSOR_COMPLEX => {
                 if argc != 2 {

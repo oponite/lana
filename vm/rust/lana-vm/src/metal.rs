@@ -202,9 +202,10 @@ mod imp {
                     outer.checked_mul(a_words.checked_add(b_words)?)?
                 }
                 Op::MatmulF16T(_, tokens, _, n) => tokens.checked_mul(n)?,
-                Op::Gptq(_, _, _, [tokens, _, m, k, _]) => {
+                Op::Gptq(_, _, _, [tokens, _, m, k, _, _]) => {
                     tokens.checked_mul(k.max(1))?.checked_mul(m)?
                 }
+                Op::Topk(rows, _, k, _) => rows.checked_mul(k)?,
             };
             // Gather counts 16-bit words; every other output is f32.
             let unit = if matches!(op, Op::Gather(..) | Op::CastF32F16(_) | Op::Concat(..)) {
@@ -346,18 +347,25 @@ mod imp {
                     }
                     ("resident_matmul_f16t", Some(w))
                 }
-                Op::Gptq(qweight, scales, slots, [tokens, n, m, k, experts]) => {
+                Op::Gptq(qweight, scales, slots, [tokens, n, m, k, experts, per_slot]) => {
                     // The kernel indexes with u32, so every buffer stays below 2^32 elements;
                     // slot rows stay below 2^30 for the status priority, experts exact in f32.
                     let words = experts.checked_mul(n / 8)?.checked_mul(m)?;
+                    let x_rows = if per_slot == 1 {
+                        tokens.checked_mul(k)?
+                    } else {
+                        tokens
+                    };
                     if n % 128 != 0
                         || (k == 0) != slots.is_none()
                         || (k == 0 && experts != 1)
                         || experts > 1 << 24
                         || tokens.checked_mul(k)? >= 1 << 30
-                        || tokens.checked_mul(n)? > u32::MAX as usize
+                        || per_slot > 1
+                        || (per_slot == 1 && k == 0)
+                        || x_rows.checked_mul(n)? > u32::MAX as usize
                         || words > u32::MAX as usize
-                        || a.len != tokens.checked_mul(n)?.checked_mul(4)?
+                        || a.len != x_rows.checked_mul(n)?.checked_mul(4)?
                         || qweight.len != words.checked_mul(4)?
                         || scales.len
                             != experts
@@ -371,6 +379,17 @@ mod imp {
                         return None;
                     }
                     ("resident_gptq", Some(qweight))
+                }
+                Op::Topk(rows, width, k, _) => {
+                    // The kernel indexes rows with u32; positions stay exact in f32.
+                    if width > 1 << 24
+                        || k > width
+                        || rows.checked_mul(width)? > u32::MAX as usize
+                        || a.len != rows.checked_mul(width)?.checked_mul(4)?
+                    {
+                        return None;
+                    }
+                    ("resident_topk", None)
                 }
             };
             let function = library(device)?.get_function(name, None).ok()?;
@@ -485,11 +504,22 @@ mod imp {
                     encoder.set_buffer(1, Some(&b?.buffer), 0);
                     encoder.set_buffer(2, Some(&scales.buffer), 0);
                     encoder.set_buffer(3, Some(&output), 0);
-                    encoder.set_bytes(4, 20, params.as_ptr() as *const c_void);
+                    encoder.set_bytes(4, 24, params.as_ptr() as *const c_void);
                     // The dense form never reads slots; bind the input so the slot is valid.
                     encoder.set_buffer(5, Some(&slots.unwrap_or(a).buffer), 0);
                     encoder.set_buffer(6, Some(&status), 0);
                     encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                }
+                Op::Topk(rows, width, k, indices) => {
+                    // shortcut: one thread per row with k scans; parallelize the row if wide rows matter.
+                    let params = [rows as u32, width as u32, k as u32, u32::from(indices)];
+                    encoder.set_buffer(1, Some(&output), 0);
+                    encoder.set_bytes(2, 16, params.as_ptr() as *const c_void);
+                    encoder.set_buffer(3, Some(&status), 0);
+                    encoder.dispatch_thread_groups(
+                        MTLSize::new(rows.div_ceil(256) as u64, 1, 1),
+                        MTLSize::new(256, 1, 1),
+                    );
                 }
             }
             encoder.end_encoding();
@@ -599,14 +629,18 @@ pub(crate) enum Op<'a> {
     /// f32 `[tokens, k]` times the transpose of a row-major f16 `[n, k]` weight: `(weight, tokens, k, n)`.
     MatmulF16T(&'a ResidentBuffer, usize, usize, usize),
     /// D039 GPTQ matmul of f32 `[tokens, n]` by `qweight` u32 `[experts, n/8, m]` and `scales`
-    /// f16 `[experts, n/128, m]`, with `[tokens, n, m, k, experts]`. `k = 0` is the dense form
-    /// (one expert, no slots); otherwise f32 `slots` `[tokens, k]` pick the expert of each row.
+    /// f16 `[experts, n/128, m]`, with `[tokens, n, m, k, experts, per_slot]`. `k = 0` is the dense
+    /// form (one expert, no slots); otherwise f32 `slots` `[tokens, k]` pick the expert of each row.
+    /// `per_slot = 1` (D043) reads x as `[tokens, k, n]`, one input row per output row.
     Gptq(
         &'a ResidentBuffer,
         &'a ResidentBuffer,
         Option<&'a ResidentBuffer>,
-        [usize; 5],
+        [usize; 6],
     ),
+    /// D043 topk over the last axis of f32 `[rows, width]`: `(rows, width, k, indices)` writes
+    /// the selected values, or their positions as f32 when `indices` is true.
+    Topk(usize, usize, usize, bool),
 }
 
 pub fn metal_available() -> bool {

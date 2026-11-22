@@ -201,8 +201,9 @@ kernel void resident_matmul_f16t(const device float* x [[buffer(0)]], const devi
 }
 
 // D039 GPTQ 4-bit matmul, decoded while summing: one thread per output, summed in index order.
-// p = [tokens, n, m, k, experts]; y[t, o] = sum_i x[t, i] * scale[i / 128, o] * (q[i, o] - 8).
-// k = 0 is the dense form. Otherwise output row t * k + j uses stacked expert slots[t * k + j].
+// p = [tokens, n, m, k, experts, per_slot]; y[t, o] = sum_i x[t, i] * scale[i / 128, o] * (q[i, o] - 8).
+// k = 0 is the dense form. Otherwise output row t * k + j uses stacked expert slots[t * k + j],
+// and with per_slot = 1 (D043) it reads input row t * k + j of x [tokens, k, n] instead of row t.
 kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint* qweight [[buffer(1)]], const device half* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], uint i [[thread_position_in_grid]]) {
     uint n = p[1], m = p[2], k = p[3];
     uint row_index = i / m, o = i % m;
@@ -223,7 +224,7 @@ kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint
         qweight += expert * (n / 8) * m;
         scales += expert * (n / 128) * m;
     }
-    const device float* row = x + token * n;
+    const device float* row = x + (p[5] != 0u ? row_index : token) * n;
     float acc = 0.0f;
     for (uint r = 0; r < n / 8; ++r) {
         uint word = qweight[r * m + o];
@@ -260,6 +261,37 @@ kernel void resident_rope(const device float* x [[buffer(0)]], const device floa
     float a = x[first], b = x[second];
     y[first] = a * cs.x - b * cs.y;
     y[second] = b * cs.x + a * cs.y;
+}
+
+// D043 topk over the last axis of f32 [rows, width], one thread per row. Values compare as
+// order-preserving integer keys of their bits, so subnormals are never flushed, and -0 keys as +0.
+// p = [rows, width, k, write_indices]. A NaN anywhere in the row sets status 1.
+static uint topk_key(uint bits) {
+    if (bits == 0x80000000u) { bits = 0u; }
+    return (bits & 0x80000000u) != 0u ? ~bits : bits | 0x80000000u;
+}
+
+kernel void resident_topk(const device uint* x [[buffer(0)]], device uint* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], uint r [[thread_position_in_grid]]) {
+    uint width = p[1], k = p[2];
+    if (r >= p[0]) { return; }
+    const device uint* row = x + r * width;
+    for (uint i = 0; i < width; i++) {
+        if ((row[i] & 0x7fffffffu) > 0x7f800000u) { atomic_store_explicit(status, 1u, memory_order_relaxed); return; }
+    }
+    // Rank j takes the first entry, scanning upward, with the largest key ordered after rank j - 1:
+    // a smaller key, or an equal key at a higher position.
+    uint last = 0u, last_key = 0u;
+    for (uint j = 0; j < k; j++) {
+        uint best = width, best_key = 0u;
+        for (uint i = 0; i < width; i++) {
+            uint key = topk_key(row[i]);
+            bool after = j == 0u || key < last_key || (key == last_key && i > last);
+            if (after && (best == width || key > best_key)) { best = i; best_key = key; }
+        }
+        y[r * k + j] = p[3] != 0u ? as_type<uint>(float(best)) : row[best];
+        last = best;
+        last_key = best_key;
+    }
 }
 
 kernel void resident_cast_f16_f32(const device half* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint& n [[buffer(2)]], uint i [[thread_position_in_grid]]) {

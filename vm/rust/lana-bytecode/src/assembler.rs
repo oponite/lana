@@ -262,6 +262,7 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "concat",
     "rope",
     "attention",
+    "topk",
 ];
 
 struct Label {

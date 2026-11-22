@@ -1490,7 +1490,21 @@ mismatch or mixed devices return `LANA_ERR_INVALID_PARAMETERS`. A non-integer
 slot returns `LANA_ERR_INVALID_PARAMETERS` and a slot outside `[0, E)` returns
 `LANA_ERR_KEY`; the first bad slot in row-major order decides which.
 Non-finite scales or inputs produce IEEE results, as in `matmul`. Metal results
-may differ from the CPU by f32 rounding, as for matrix products.
+may differ from the CPU by f32 rounding, as for matrix products. With `slots`,
+`x` may also be f32 `[T, k, n]`; row `[t, j]` then multiplies `x[t, j]` instead
+of `x[t]`.
+
+`topk(x, k)` selects the `k` largest values along the last axis of an f32
+tensor `x` with at least one dimension. `k` is an integer from 0 to the
+last-axis size, and the last-axis size is at most 2^24. It returns
+`[values, indices]`: `values` is f32 `[..., k]` on `x`'s device, and `indices`
+is f32 of the same shape, holding each value's position on the last axis. Each
+row is ordered by value descending, and equal values by lower position first;
+`+0` and `-0` are equal. Selection does not round, so the CPU and Metal give
+identical results for identical inputs; on Metal, an input that differs by
+rounding, such as a matmul result, can change which entries are selected. A
+wrong dtype returns `LANA_ERR_TYPE`. A NaN, a scalar `x`, or an invalid `k`
+returns `LANA_ERR_INVALID_PARAMETERS`.
 
 `concat(a, b, axis)` joins two tensors along `axis`. Both must have the same
 dtype, device, and rank, and equal sizes on every other axis; a negative axis

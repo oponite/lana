@@ -135,6 +135,10 @@ existing chunks still load and verify, but the call always fails with
 Host IDs 224, 225, and 226 implement `concat`, `rope`, and `attention`
 (D042). They use `HOST_CALL`; existing IDs and LABC layouts remain unchanged.
 
+Host ID 227 implements `topk` (D043). It uses `HOST_CALL`; existing IDs and
+LABC layouts remain unchanged. Host ID 223 also accepts the per-slot
+`[T, k, n]` input form of `gptq_matmul`; its encoding is unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

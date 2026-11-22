@@ -544,6 +544,57 @@ pub fn tensor_concat(
     Ok(r)
 }
 
+/// D043: the `k` largest values along the last axis of an f32 tensor, value descending,
+/// lower position first on ties (`+0 == -0`). Returns `(values, indices)`, both f32.
+pub fn tensor_topk(
+    alloc: &crate::heap::Heap,
+    x: &Tensor,
+    k: &Value,
+) -> Result<(Tensor, Tensor), LanaError> {
+    let ValueKind::Number(k) = k.kind else {
+        return Err(LanaError::Type);
+    };
+    if x.dtype != TensorDtype::F32 {
+        return Err(LanaError::Type);
+    }
+    let width = x.shape.last().copied().unwrap_or(0);
+    if x.ndim == 0 || width > 1 << 24 || k.fract() != 0.0 || !(0.0..=width as f64).contains(&k) {
+        return Err(LanaError::InvalidParameters);
+    }
+    let k = k as usize;
+    let rows: usize = x.shape[..x.ndim - 1].iter().product();
+    let mut shape = x.shape.clone();
+    shape[x.ndim - 1] = k;
+    if x.device == TensorDevice::Metal && resident_contiguous(x) && rows * k > 0 {
+        let values = device_dispatch(alloc, &[x], &shape, metal::Op::Topk(rows, width, k, false))?;
+        let indices = device_dispatch(alloc, &[x], &shape, metal::Op::Topk(rows, width, k, true))?;
+        return Ok((values, indices));
+    }
+    let read = |i: usize| tensor_get_real(x, logical_index(x, i));
+    if (0..rows * width).any(|i| read(i).is_nan()) {
+        return Err(LanaError::InvalidParameters);
+    }
+    let mut values = tensor_new_dtype(alloc, shape.len(), &shape, TensorDtype::F32)?;
+    let mut indices = tensor_new_dtype(alloc, shape.len(), &shape, TensorDtype::F32)?;
+    inherit_device(&mut values, &[x])?;
+    inherit_device(&mut indices, &[x])?;
+    let mut row = crate::heap::Buffer::filled(alloc, width, (0.0f64, 0usize))?;
+    for r in 0..rows {
+        for (i, entry) in row.iter_mut().enumerate() {
+            *entry = (read(r * width + i), i);
+        }
+        // No NaN remains, so partial_cmp is total; it treats +0 and -0 as equal.
+        row.sort_unstable_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
+        for (j, &(value, index)) in row[..k].iter().enumerate() {
+            tensor_set_real(&mut values, r * k + j, value);
+            tensor_set_real(&mut indices, r * k + j, index as f64);
+        }
+    }
+    promote_device(alloc, &mut values)?;
+    promote_device(alloc, &mut indices)?;
+    Ok((values, indices))
+}
+
 /// D042: causal grouped-query attention. Query `t` sees keys `j <= positions[t]`; query
 /// head `h` uses key/value head `h / (Hq / Hkv)`. The host computes in f64 in two passes.
 pub fn tensor_attention(
@@ -916,18 +967,22 @@ pub fn tensor_gptq_matmul(
         return Err(LanaError::Type);
     }
     let stacked = usize::from(slots.is_some());
+    // D043: with slots, x may be [T, k, n], one input row per selected expert.
+    let per_slot = x.ndim == 3;
     if [qweight, scales]
         .into_iter()
         .chain(slots)
         .any(|t| t.device != x.device)
-        || x.ndim != 2
+        || !(x.ndim == 2 || (stacked == 1 && per_slot))
         || qweight.ndim != 2 + stacked
         || scales.ndim != 2 + stacked
-        || slots.is_some_and(|s| s.ndim != 2 || s.shape[0] != x.shape[0])
+        || slots.is_some_and(|s| {
+            s.ndim != 2 || s.shape[0] != x.shape[0] || (per_slot && s.shape[1] != x.shape[1])
+        })
     {
         return Err(LanaError::InvalidParameters);
     }
-    let (tokens, n) = (x.shape[0], x.shape[1]);
+    let (tokens, n) = (x.shape[0], x.shape[x.ndim - 1]);
     let m = qweight.shape[1 + stacked];
     let experts = qweight.shape[0];
     if qweight.shape[stacked].checked_mul(8) != Some(n)
@@ -938,9 +993,11 @@ pub fn tensor_gptq_matmul(
         return Err(LanaError::InvalidParameters);
     }
     let k = slots.map_or(1, |s| s.shape[1]);
-    // With m = 0 the kernel runs no threads, so the host loop still checks the slots.
+    // With m = 0 the kernel runs no threads, so the host loop still checks the slots; with
+    // k = 0 slots the kernel would read p[3] as the dense form, so the host returns the empty result.
     if x.device == TensorDevice::Metal
         && m > 0
+        && k > 0
         && [x, qweight, scales]
             .into_iter()
             .chain(slots)
@@ -953,8 +1010,11 @@ pub fn tensor_gptq_matmul(
                 .ok_or(LanaError::UnsupportedOperation)
         }
         let (shape, p) = match slots {
-            Some(_) => (vec![tokens, k, m], [tokens, n, m, k, experts]),
-            None => (vec![tokens, m], [tokens, n, m, 0, 1]),
+            Some(_) => (
+                vec![tokens, k, m],
+                [tokens, n, m, k, experts, usize::from(per_slot)],
+            ),
+            None => (vec![tokens, m], [tokens, n, m, 0, 1, 0]),
         };
         let op = metal::Op::Gptq(
             buffer(qweight)?,
@@ -1019,9 +1079,17 @@ pub fn tensor_gptq_matmul(
                 );
                 for j in 0..8 {
                     let q = ((word >> (4 * j)) & 15) as f64 - 8.0;
+                    let i = 8 * r + j;
                     let xi = tensor_get_real(
                         x,
-                        x.offset + token * x.strides[0] + (8 * r + j) * x.strides[1],
+                        if per_slot {
+                            x.offset
+                                + token * x.strides[0]
+                                + (row % k) * x.strides[1]
+                                + i * x.strides[2]
+                        } else {
+                            x.offset + token * x.strides[0] + i * x.strides[1]
+                        },
                     );
                     sum += xi * (scale * q);
                 }
@@ -5116,6 +5184,36 @@ mod resident_tests {
             assert!(expected.is_err(), "{bad:?}");
             assert_eq!(actual.err(), expected.err(), "{bad:?}");
         }
+        // D043 per-slot input [tokens, k, n]: bit-identical, and the same slot errors.
+        let (x3_cpu, x3_gpu) = make(&[tokens, k, n], TensorDtype::F32, &|i| (i % 5) as f64 - 2.0);
+        let gpu = tensor_gptq_matmul(&heap, &x3_gpu, &q_gpu, &s_gpu, Some(&slot_gpu)).unwrap();
+        let cpu = tensor_gptq_matmul(&heap, &x3_cpu, &q_cpu, &s_cpu, Some(&slot_cpu)).unwrap();
+        assert!(matches!(&*gpu.data, crate::value::TensorStorage::Device(_)));
+        for i in 0..tokens * k * m {
+            assert_eq!(
+                tensor_get_real(&gpu, i),
+                tensor_get_real(&cpu, i),
+                "per-slot output {i}"
+            );
+        }
+        for (bad, error) in [
+            ([0.0, 0.0, 9.0, 0.5, 0.0, 0.0], LanaError::Key),
+            ([0.0, 0.0, 0.5, 9.0, 0.0, 0.0], LanaError::InvalidParameters),
+        ] {
+            let (slot_cpu, slot_gpu) = slots(&bad);
+            for (x, s) in [(&x3_cpu, &slot_cpu), (&x3_gpu, &slot_gpu)] {
+                let (q, sc) = if x.device == TensorDevice::Metal {
+                    (&q_gpu, &s_gpu)
+                } else {
+                    (&q_cpu, &s_cpu)
+                };
+                assert_eq!(
+                    tensor_gptq_matmul(&heap, x, q, sc, Some(s)).err(),
+                    Some(error),
+                    "{bad:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -5361,6 +5459,69 @@ mod resident_tests {
             assert!(
                 (g - c).abs() <= 1e-5 * (1.0 + c.abs()),
                 "element {i}: {g} vs {c}"
+            );
+        }
+    }
+
+    #[test]
+    fn resident_topk_matches_host_bits_including_subnormals() {
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        // Subnormals, signed zeros, infinities and ties: Metal must not flush or reorder any.
+        let row = [
+            1e-40,
+            -0.0,
+            2e-40,
+            0.0,
+            -1e-40,
+            1e-40,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -3.5,
+            1e-40,
+            2e-40,
+            -0.0,
+        ];
+        let shape = [3, row.len()];
+        let mut cpu = tensor_new_dtype(&heap, 2, &shape, TensorDtype::F32).unwrap();
+        for i in 0..3 * row.len() {
+            // Each row is a different permutation, so some rows put -0 before +0.
+            tensor_set_real(&mut cpu, i, row[(i * 5 + i / row.len()) % row.len()]);
+        }
+        let mut gpu = cpu.try_clone(&heap).unwrap();
+        gpu.device = TensorDevice::Metal;
+        gpu.device_grants = vec![test_grant()];
+        promote_device(&heap, &mut gpu).unwrap();
+        let k = Value::number(row.len() as f64);
+        metal::probe::DISPATCHES.with(|v| v.set(0));
+        metal::probe::READS.with(|v| v.set(0));
+        let (gv, gi) = tensor_topk(&heap, &gpu, &k).unwrap();
+        assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 2);
+        assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+        assert!(matches!(&*gv.data, crate::value::TensorStorage::Device(_)));
+        let (cv, ci) = tensor_topk(&heap, &cpu, &k).unwrap();
+        for i in 0..3 * row.len() {
+            assert_eq!(
+                tensor_get_real(&gv, i).to_bits(),
+                tensor_get_real(&cv, i).to_bits(),
+                "value {i}"
+            );
+            assert_eq!(
+                tensor_get_real(&gi, i),
+                tensor_get_real(&ci, i),
+                "index {i}"
+            );
+        }
+        // A NaN anywhere fails on Metal as on the host.
+        let mut nan = tensor_new_dtype(&heap, 2, &shape, TensorDtype::F32).unwrap();
+        tensor_set_real(&mut nan, 20, f64::NAN);
+        let mut nan_gpu = nan.try_clone(&heap).unwrap();
+        nan_gpu.device = TensorDevice::Metal;
+        nan_gpu.device_grants = vec![test_grant()];
+        promote_device(&heap, &mut nan_gpu).unwrap();
+        for t in [&nan, &nan_gpu] {
+            assert_eq!(
+                tensor_topk(&heap, t, &Value::number(1.0)).err(),
+                Some(LanaError::InvalidParameters)
             );
         }
     }

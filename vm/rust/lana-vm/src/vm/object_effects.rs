@@ -149,6 +149,7 @@ fn host_effect(id: u32) -> u32 {
         | Some("concat")
         | Some("rope")
         | Some("attention")
+        | Some("topk")
         | Some("rules_learn")
         | Some("rules_predict")
         | Some("trees_fit")
