@@ -7,6 +7,11 @@ With a second argument `full`, it runs one layer at Qwen3-30B-A3B's real sizes i
 under `--memory-limit-mib 1024`, reporting the process's peak memory. That mode is opt-in and not in
 tests/cases.json.
 
+With `real` instead (batch 9), the weights are layer 0 of the pinned Qwen3-30B-A3B GPTQ-Int4 checkpoint
+and the inputs are its embedding rows for fixed token IDs, loaded by tests/qwen/checkpoint.py (about
+330 MB of range reads, cached). It also records the gate value ranges and reports, for information
+only, how far the quantized layer is from the BF16 original. Opt-in and not in tests/cases.json.
+
 Each stage's reference is computed from Lana's own output of the previous stage, so a failure names
 the first divergence. Weights load from one raw file through `read_tensor`.
 
@@ -29,7 +34,9 @@ CLI = sys.argv[1]
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-qwen-layer-"))
 METAL = sys.platform == "darwin"
-FULL = sys.argv[2:] == ["full"]
+MODE = sys.argv[2] if len(sys.argv) > 2 else "small"
+assert MODE in ("small", "full", "real"), MODE
+FULL, REAL = MODE != "small", MODE == "real"  # real runs at full size
 H, HEADS, KV, D, E, I, TOPK = (2048, 32, 4, 128, 128, 768, 8) if FULL else (256, 4, 2, 64, 128, 128, 8)
 PREFILL, DECODE = (4, 2) if FULL else (5, 3)
 LIMIT = ["--memory-limit-mib", "1024"] if FULL else []
@@ -48,17 +55,26 @@ def gptq(experts, n, m, scale):
     return words, (rng.uniform(0.5, 1.5, scales) * scale).astype(np.float16)
 
 
-weights = {
-    "input_norm": rng.uniform(0.5, 1.5, H).astype(np.float16),
-    "post_norm": rng.uniform(0.5, 1.5, H).astype(np.float16),
-    "q_norm": rng.uniform(0.5, 1.5, D).astype(np.float16),
-    "k_norm": rng.uniform(0.5, 1.5, D).astype(np.float16),
-    "router": rng.normal(0, 0.06, (E, H)).astype(np.float16),
-}
-for name, (experts, n, m, scale) in {"q_proj": (0, H, HEADS * D, 0.01), "k_proj": (0, H, KV * D, 0.01),
-                                     "v_proj": (0, H, KV * D, 0.01), "o_proj": (0, HEADS * D, H, 0.01),
-                                     "gate": (E, H, I, 0.01), "up": (E, H, I, 0.01), "down": (E, I, H, 0.02)}.items():
-    weights[f"{name}.q"], weights[f"{name}.s"] = gptq(experts, n, m, scale)
+if REAL:
+    from qwen import checkpoint
+    weights = checkpoint.harness_weights(0)
+    # Fixed token IDs (arbitrary, not a tokenized text); layer 0's input is their embedding rows.
+    TOKENS = [9707, 11, 1879, 0, 576, 3974]
+    assert len(TOKENS) == PREFILL + DECODE
+    x_all = checkpoint.embedding_rows(TOKENS).astype(np.float32)
+else:
+    weights = {
+        "input_norm": rng.uniform(0.5, 1.5, H).astype(np.float16),
+        "post_norm": rng.uniform(0.5, 1.5, H).astype(np.float16),
+        "q_norm": rng.uniform(0.5, 1.5, D).astype(np.float16),
+        "k_norm": rng.uniform(0.5, 1.5, D).astype(np.float16),
+        "router": rng.normal(0, 0.06, (E, H)).astype(np.float16),
+    }
+    for name, (experts, n, m, scale) in {"q_proj": (0, H, HEADS * D, 0.01), "k_proj": (0, H, KV * D, 0.01),
+                                         "v_proj": (0, H, KV * D, 0.01), "o_proj": (0, HEADS * D, H, 0.01),
+                                         "gate": (E, H, I, 0.01), "up": (E, H, I, 0.01),
+                                         "down": (E, I, H, 0.02)}.items():
+        weights[f"{name}.q"], weights[f"{name}.s"] = gptq(experts, n, m, scale)
 
 # One raw little-endian file and an index of [dtype, shape, offset], as a checkpoint loader would see.
 index, blob = {}, bytearray()
@@ -68,7 +84,8 @@ for name, array in weights.items():
     blob += array.astype(array.dtype.newbyteorder("<")).tobytes()
 (WORK / "layer.bin").write_bytes(bytes(blob))
 (WORK / "index.json").write_text(json.dumps(index))
-x_all = rng.normal(0, 1, (PREFILL + DECODE, H)).astype(np.float32)
+if not REAL:
+    x_all = rng.normal(0, 1, (PREFILL + DECODE, H)).astype(np.float32)
 (WORK / "x.json").write_text(json.dumps(x_all.tolist()))
 
 TRACE = ["h", "q", "k", "v", "qn", "kn", "qr", "kr", "keys", "values", "attention", "o", "residual",
@@ -306,6 +323,7 @@ def check_layer(device, label, x, positions, s):
     return worst
 
 
+finals = {}
 for device in ["cpu", "metal"] if METAL else ["cpu"]:
     lines = run(program(device)).stdout.strip().splitlines()
     calls = ["prefill"] + [f"decode{i}" for i in range(DECODE)] + ["whole"]
@@ -324,6 +342,12 @@ for device in ["cpu", "metal"] if METAL else ["cpu"]:
         worst = check_layer(device, label, x_all[start:end].astype(np.float64), list(range(start, end)), traces[label])
         totals = {k: max(totals.get(k, 0), v) for k, v in worst.items()}
     print(f"qwen layer {device}: worst error of the bound " + ", ".join(f"{k} {v:.2e}" for k, v in totals.items()))
+    # SiLU is composed as g / (1 + exp(0 - g)): below about -88.7, exp overflows f32 to inf and the
+    # result is -0 instead of a tiny negative value. The silu*up check above would fail on that.
+    gates = np.concatenate([traces[label]["gate"].ravel() for label in calls])
+    print(f"qwen layer {device}: gate values in [{gates.min():.3f}, {gates.max():.3f}]; "
+          f"{int((gates < -88.7).sum())} below -88.7")
+    finals[device] = traces["whole"]
     # Cached decoding equals the whole-sequence call, and the grown cache equals the whole cache.
     whole = traces["whole"]["out"]
     cached = np.concatenate([traces["prefill"]["out"]] + [traces[f"decode{i}"]["out"] for i in range(DECODE)])
@@ -400,7 +424,7 @@ if not FULL:
             growth = resident_set(device, 128) - resident_set(device, 32)
             assert growth < 16 * 2**20, f"metal: peak resident set grew {growth} bytes from 32 to 128 steps"
             print(f"qwen layer metal repeat: peak resident set +{growth / 2**20:.1f} MiB from 32 to 128 steps")
-if FULL:
+if FULL and not REAL:
     # The cap is enforced: a limit below the weights fails cleanly with LANA_ERR_OOM, not a crash.
     path = WORK / "layer.lana"
     small = subprocess.run([CLI, "run", str(path), "--memory-limit-mib", "256"], capture_output=True, text=True,
@@ -438,5 +462,58 @@ if FULL:
             mid = (low + high) // 2
             low, high = (low, mid) if depth_fits(mid) else (mid, high)
         print(f"qwen depth 48: fits in {high} MiB, not in {low} MiB (weights {weight_bytes / 2**20:.0f} MiB)")
+if REAL:
+    # Quantization difference, for information only: the same layer in f64 from the same inputs,
+    # once with the GPTQ weights and once with the BF16 original, both with the f16 KV cache policy.
+    # Attention covers every token; the MoE runs for the last token only, so only the experts the
+    # BF16 router picks for it are fetched.
+    import functools
+    T, x64, p0 = PREFILL + DECODE, x_all.astype(np.float64), "model.layers.0."
+
+    def forward(proj, norm, router, expert_of):
+        h = rms(x64, norm("input_norm"))
+        q = (h @ proj("q_proj")).reshape(T, HEADS, D)
+        k = (h @ proj("k_proj")).reshape(T, KV, D)
+        v = (h @ proj("v_proj")).reshape(T, KV, D).astype(np.float16).astype(np.float64)
+        qr = rope(rms(q, norm("q_norm")), range(T))[0]
+        kr = rope(rms(k, norm("k_norm")), range(T))[0].astype(np.float16).astype(np.float64)
+        a = attention(qr[-1:], kr, v, [T - 1])[0].reshape(HEADS * D)
+        r = x64[-1] + a @ proj("o_proj")
+        h2 = rms(r, norm("post_norm"))
+        logits = router @ h2
+        top = sorted(range(E), key=lambda e: (-logits[e], e))[:TOPK]
+        p = np.exp(logits[top] - logits[top].max())
+        y = 0
+        for pe, e in zip(p / p.sum(), top):
+            g, u = h2 @ expert_of("gate", e), h2 @ expert_of("up", e)
+            y = y + pe * ((g / (1 + np.exp(-g)) * u) @ expert_of("down", e))
+        return r + y, top
+
+    BF_PROJ = {"q_proj": [HEADS * D, H], "k_proj": [KV * D, H], "v_proj": [KV * D, H], "o_proj": [H, HEADS * D]}
+    BF_NORM = {"input_norm": ("input_layernorm", H), "post_norm": ("post_attention_layernorm", H),
+               "q_norm": ("self_attn.q_norm", D), "k_norm": ("self_attn.k_norm", D)}
+    bf_proj = functools.cache(lambda n: checkpoint.bf16(f"{p0}self_attn.{n}.weight", BF_PROJ[n]).T)
+    bf_norm = functools.cache(lambda n: checkpoint.bf16(f"{p0}{BF_NORM[n][0]}.weight", [BF_NORM[n][1]]))
+    bf_expert = functools.cache(lambda n, e: checkpoint.bf16(f"{p0}mlp.experts.{e}.{n}_proj.weight",
+                                                             [H, I] if n == "down" else [I, H]).T)
+    gq_out, gq_top = forward(W.__getitem__, F.__getitem__, F["router"], expert)
+    bf_out, bf_top = forward(bf_proj, bf_norm, checkpoint.bf16(f"{p0}mlp.gate.weight", [E, H]), bf_expert)
+    rel = lambda a, b: float(np.linalg.norm(a - b) / np.linalg.norm(b))
+    # The residual input dominates the output, so compare the layer's update to it.
+    update = lambda out: out - x64[-1]
+    for device, s in finals.items():
+        same = s["slots"][-1].astype(int).tolist() == gq_top
+        print(f"qwen real layer {device}: last-token update differs from f64 on the same GPTQ weights by "
+              f"{rel(update(s['out'][-1]), update(gq_out)):.2e} (relative L2); routing "
+              f"{'identical' if same else 'differs'}")
+    attn = max(rel(W[n], bf_proj(n)) for n in BF_PROJ)
+    both = sorted(set(gq_top) & set(bf_top))
+    experts = max((rel(expert(n, e), bf_expert(n, e)) for e in both for n in ("gate", "up", "down")), default=0)
+    fetched = sum(f.stat().st_size for f in (checkpoint.CACHE / "bf16").rglob("*") if f.is_file())
+    print(f"qwen real layer quantization (informational): GPTQ vs BF16 weights, worst relative L2 "
+          f"{attn:.3f} over attention projections and {experts:.3f} over {len(both)} shared experts; "
+          f"last-token update differs by {rel(update(gq_out), update(bf_out)):.3f}; "
+          f"{len(both)} of {TOPK} routed experts shared; {fetched} BF16 bytes cached")
+if FULL:
     (WORK / "layer.bin").unlink()
 print("QWEN_LAYER_PASS")
