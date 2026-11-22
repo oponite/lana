@@ -16,6 +16,24 @@ pub(crate) mod probe {
     }
 }
 
+/// D044: whole-run device totals, reported by `lana run --stats`. They never affect results.
+pub mod totals {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    pub static DISPATCHES: AtomicU64 = AtomicU64::new(0);
+    pub static UPLOADS: AtomicU64 = AtomicU64::new(0);
+    pub static UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
+    pub static READS: AtomicU64 = AtomicU64::new(0);
+
+    pub(crate) fn add(counter: &AtomicU64, n: u64) {
+        counter.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// `[dispatches, uploads, upload_bytes, reads]`.
+    pub fn snapshot() -> [u64; 4] {
+        [&DISPATCHES, &UPLOADS, &UPLOAD_BYTES, &READS].map(|c| c.load(Ordering::Relaxed))
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use std::os::raw::c_void;
@@ -176,7 +194,7 @@ mod imp {
             let count = match op {
                 Op::Matmul(_, m, _, n) => m.checked_mul(n)?,
                 Op::Unary(_, n) => n,
-                Op::Reduce(code, rows, k) => {
+                Op::Reduce(code, rows, k, _) => {
                     if code == 4 {
                         rows.checked_mul(k)?
                     } else {
@@ -243,9 +261,14 @@ mod imp {
                     }
                     ("resident_unary", None)
                 }
-                Op::Reduce(code, rows, k) => {
+                Op::Reduce(code, rows, k, inner) => {
+                    // Softmax writes rows in place, so it reduces only the last axis.
                     if code > 4
+                        || inner == 0
+                        || (code == 4 && inner != 1)
+                        || rows % inner != 0
                         || k > u32::MAX as usize
+                        || inner > u32::MAX as usize
                         || a.len != rows.checked_mul(k)?.checked_mul(4)?
                     {
                         return None;
@@ -429,10 +452,11 @@ mod imp {
                     encoder.set_bytes(4, 4, &code as *const u32 as *const c_void);
                     encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
                 }
-                Op::Reduce(code, rows, k) => {
-                    let params = [code, k as u32];
+                Op::Reduce(code, rows, k, inner) => {
+                    // shortcut: one 256-thread group per output even when k is small (the MoE combine has k = 8); add a narrow path if it shows in decode time (batch 8).
+                    let params = [code, k as u32, inner as u32];
                     encoder.set_buffer(1, Some(&output), 0);
-                    encoder.set_bytes(2, 8, params.as_ptr() as *const c_void);
+                    encoder.set_bytes(2, 12, params.as_ptr() as *const c_void);
                     encoder.set_buffer(3, Some(&status), 0);
                     // The kernel's group reduction assumes exactly 256 threads per row.
                     encoder.dispatch_thread_groups(
@@ -534,6 +558,7 @@ mod imp {
             if !completed(command) {
                 return None;
             }
+            super::totals::add(&super::totals::DISPATCHES, 1);
             Some(Self {
                 buffer: output,
                 len: bytes,
@@ -603,8 +628,9 @@ pub(crate) enum Op<'a> {
     Matmul(&'a ResidentBuffer, usize, usize, usize),
     /// `tensor_unary_math` code (0 exp, 2 sqrt, 3 relu) and element count.
     Unary(u32, usize),
-    /// `tensor_reduce` code (0 sum, 1 mean, 2 max, 3 min) or 4 softmax over the last axis of `[rows, k]`.
-    Reduce(u32, usize, usize),
+    /// `tensor_reduce` code (0 sum, 1 mean, 2 max, 3 min) or 4 softmax: `(code, rows, k, inner)`
+    /// reduces the middle axis of `[rows / inner, k, inner]` (D044); softmax needs `inner = 1`.
+    Reduce(u32, usize, usize, usize),
     /// `[op, ndim, a_offset, b_offset, shape.., a_strides.., b_strides..]` in
     /// elements; op 0..=3 is add, sub, mul, div.
     Binary(&'a ResidentBuffer, &'a [u32]),

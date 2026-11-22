@@ -595,8 +595,9 @@ fn run_command(args: &[String]) -> ExitCode {
                 .unwrap_or("UNKNOWN");
             opcodes.push_str(&format!("\"{name}\":{count}"));
         }
+        let [dispatches, uploads, upload_bytes, reads] = lana_vm::metal::totals::snapshot();
         eprintln!(
-            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"opcodes\":{{{}}}}}",
+            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"device\":{{\"dispatches\":{dispatches},\"uploads\":{uploads},\"upload_bytes\":{upload_bytes},\"reads\":{reads}}},\"opcodes\":{{{}}}}}",
             vm.instruction_count(),
             vm.state_transition_count(),
             vm.allocation_count(),

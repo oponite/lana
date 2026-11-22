@@ -980,6 +980,37 @@ impl Vm<'_> {
                     Err(error) => error,
                 }
             }
+            LANA_HOST_READ_TENSOR => {
+                if argc != 4 {
+                    return LanaError::Type;
+                }
+                let (ValueKind::String(path), ValueKind::String(dtype)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                let dtype = match TensorDtype::from_str(dtype) {
+                    Some(d @ (TensorDtype::F32 | TensorDtype::F16 | TensorDtype::U32)) => d,
+                    _ => return LanaError::Type,
+                };
+                // A virtual file system holds only text.
+                if self.virtual_fs.is_some() {
+                    return LanaError::Io;
+                }
+                match tensor::tensor_read_file(
+                    &self.heap.clone(),
+                    path,
+                    dtype,
+                    &arguments[2],
+                    &arguments[3],
+                ) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
             LANA_HOST_TOPK => {
                 if argc != 2 {
                     return LanaError::Type;

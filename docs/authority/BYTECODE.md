@@ -139,6 +139,9 @@ Host ID 227 implements `topk` (D043). It uses `HOST_CALL`; existing IDs and
 LABC layouts remain unchanged. Host ID 223 also accepts the per-slot
 `[T, k, n]` input form of `gptq_matmul`; its encoding is unchanged.
 
+Host ID 228 implements `read_tensor` (D044). It uses `HOST_CALL`; existing IDs
+and LABC layouts remain unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

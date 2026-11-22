@@ -154,8 +154,10 @@ pub fn tensor_elem_bytes(t: &Tensor) -> usize {
 /// including `offset`), converting from the storage dtype to f64. Mirrors
 /// `tensor_get_real` in `6aacbde2f67f:vm/c/vm.c`.
 pub fn tensor_get_real(t: &Tensor, i: usize) -> f64 {
-    #[cfg(test)]
+    // Every CPU read of device memory comes through here (complex tensors never reach a device).
     if matches!(&*t.data, crate::value::TensorStorage::Device(_)) {
+        metal::totals::add(&metal::totals::READS, 1);
+        #[cfg(test)]
         metal::probe::READS.with(|count| count.set(count.get() + 1));
     }
     match t.dtype {
@@ -437,6 +439,8 @@ pub(crate) fn promote_device(
         metal::ResidentBuffer::new(&tensor.data).ok_or(LanaError::UnsupportedOperation)?,
     ));
     tensor.device_charge = Some(Arc::new(charge));
+    metal::totals::add(&metal::totals::UPLOADS, 1);
+    metal::totals::add(&metal::totals::UPLOAD_BYTES, tensor.data.len() as u64);
     Ok(())
 }
 
@@ -593,6 +597,56 @@ pub fn tensor_topk(
     promote_device(alloc, &mut values)?;
     promote_device(alloc, &mut indices)?;
     Ok((values, indices))
+}
+
+/// D044: read a contiguous CPU tensor of `dtype` and `shape` from little-endian bytes at
+/// `offset`. The caller has checked the argument types.
+pub fn tensor_read_file(
+    alloc: &crate::heap::Heap,
+    path: &str,
+    dtype: TensorDtype,
+    shape: &Value,
+    offset: &Value,
+) -> Result<Tensor, LanaError> {
+    use std::io::{Read, Seek, SeekFrom};
+    // Any malformed shape or offset is InvalidParameters (SPEC), unlike zeros' Type for a non-array.
+    let shape = tensor_shape_from_array(alloc, shape).map_err(|e| match e {
+        LanaError::Oom => LanaError::Oom,
+        _ => LanaError::InvalidParameters,
+    })?;
+    let ValueKind::Number(offset) = offset.kind else {
+        return Err(LanaError::InvalidParameters);
+    };
+    let offset = tensor_dimension(offset)? as u64;
+    // The caller allows only f32, f16 and u32.
+    let size = if dtype == TensorDtype::F16 { 2 } else { 4 };
+    let bytes = shape
+        .iter()
+        .try_fold(size, |n: usize, &d| n.checked_mul(d))
+        .ok_or(LanaError::InvalidParameters)?;
+    let mut file = std::fs::File::open(path).map_err(|_| LanaError::Io)?;
+    let length = file.metadata().map_err(|_| LanaError::Io)?.len();
+    if offset
+        .checked_add(bytes as u64)
+        .is_none_or(|end| end > length)
+    {
+        return Err(LanaError::InvalidParameters);
+    }
+    let mut t = tensor_new_dtype(alloc, shape.len(), &shape, dtype)?;
+    let data = Arc::get_mut(&mut t.data).expect("fresh tensor");
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|_| LanaError::Io)?;
+    file.read_exact(&mut data[..bytes])
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => LanaError::InvalidParameters,
+            _ => LanaError::Io,
+        })?;
+    if cfg!(target_endian = "big") {
+        for element in data[..bytes].chunks_exact_mut(size) {
+            element.reverse();
+        }
+    }
+    Ok(t)
 }
 
 /// D042: causal grouped-query attention. Query `t` sees keys `j <= positions[t]`; query
@@ -1143,7 +1197,7 @@ pub fn tensor_softmax_like(
         && width <= u32::MAX as usize
         && resident_contiguous(source)
     {
-        let op = metal::Op::Reduce(4, outer, width);
+        let op = metal::Op::Reduce(4, outer, width, 1);
         return Ok(Value::tensor(Arc::new(device_dispatch(
             alloc,
             &[source],
@@ -2290,6 +2344,18 @@ pub fn tensor_reduce(alloc: &crate::heap::Heap, t: &Tensor, op: u32) -> Result<V
     if total == 0 && op != 0 {
         return Err(LanaError::InvalidParameters);
     }
+    // D044: max and min (exact on both devices) reduce on Metal and read back one value. A
+    // revoked tensor takes the host path, since reads into host values stay allowed (D040).
+    if (op == 2 || op == 3)
+        && t.device == TensorDevice::Metal
+        && t.dtype == TensorDtype::F32
+        && total <= u32::MAX as usize
+        && resident_contiguous(t)
+        && device_grants(&[t]).is_ok()
+    {
+        let r = device_dispatch(alloc, &[t], &[], metal::Op::Reduce(op, 1, total, 1))?;
+        return Ok(Value::number(tensor_get_real(&r, 0)));
+    }
     let fp32 = reduction_accumulation_fp32(t);
     let mut re = if op == 2 {
         f64::NEG_INFINITY
@@ -2377,14 +2443,17 @@ pub fn tensor_reduce_axis(
             j += 1;
         }
     }
-    if axis + 1 == t.ndim
-        && t.device == TensorDevice::Metal
+    // D044: any axis, as the middle axis of [outer, count, inner].
+    let inner: usize = t.shape[axis + 1..t.ndim].iter().product();
+    if t.device == TensorDevice::Metal
         && t.dtype == TensorDtype::F32
         && count <= u32::MAX as usize
+        && inner <= u32::MAX as usize
         && resident_contiguous(t)
     {
         let rows = shape[..j].iter().product();
-        let result = device_dispatch(alloc, &[t], &shape[..j], metal::Op::Reduce(op, rows, count))?;
+        let op = metal::Op::Reduce(op, rows, count, inner.max(1));
+        let result = device_dispatch(alloc, &[t], &shape[..j], op)?;
         return Ok(Value::tensor(Arc::new(result)));
     }
     let mut r = tensor_new_dtype(alloc, t.ndim - 1, &shape[..j], t.dtype)?;
@@ -3975,6 +4044,46 @@ mod tests {
     }
 
     #[test]
+    fn read_file_keeps_stored_bits() {
+        let heap = crate::heap::Heap::new(1024 * 1024);
+        // NaN with a payload, -0, an f32 subnormal and infinity, after a 3-byte header.
+        let words = [0x7fc0_1234u32, 0x8000_0000, 0x0000_0001, 0x7f80_0000];
+        let mut bytes = vec![1u8, 2, 3];
+        bytes.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        let path = std::env::temp_dir().join(format!("lana-read-file-{}.bin", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let shape = Value::array(Arc::new(std::sync::Mutex::new(
+            crate::value::Array::from_items(&heap, vec![Value::number(4.0)]).unwrap(),
+        )));
+        let read = |dtype| {
+            tensor_read_file(
+                &heap,
+                path.to_str().unwrap(),
+                dtype,
+                &shape,
+                &Value::number(3.0),
+            )
+        };
+        let t = read(TensorDtype::F32).unwrap();
+        for (i, word) in words.iter().enumerate() {
+            assert_eq!(
+                &t.data[i * 4..i * 4 + 4],
+                &word.to_ne_bytes(),
+                "f32 word {i}"
+            );
+        }
+        let h = read(TensorDtype::F16).unwrap();
+        assert_eq!(
+            &h.data[..8],
+            &bytes[3..11]
+                .chunks(2)
+                .flat_map(|c| u16::from_le_bytes([c[0], c[1]]).to_ne_bytes())
+                .collect::<Vec<_>>()[..]
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn f16_rounding_rounds_once_in_the_subnormal_range() {
         // 4.50000012 steps of 2^-24: rounding to 11 bits first, then to the grid, gave 4.
         assert_eq!(f64_to_f16_bits(f32::from_bits(0x3490_0001) as f64), 0x0005);
@@ -5464,6 +5573,90 @@ mod resident_tests {
     }
 
     #[test]
+    fn resident_reductions_over_any_axis_match_host() {
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let upload = |shape: &[usize], value: &dyn Fn(usize) -> f64| {
+            let mut cpu = tensor_new_dtype(&heap, shape.len(), shape, TensorDtype::F32).unwrap();
+            for i in 0..tensor_element_count(&cpu) {
+                tensor_set_real(&mut cpu, i, value(i));
+            }
+            let mut gpu = cpu.try_clone(&heap).unwrap();
+            gpu.device = TensorDevice::Metal;
+            gpu.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut gpu).unwrap();
+            (cpu, gpu)
+        };
+        let result = |v: Value| match v.kind {
+            ValueKind::Tensor(t) => t,
+            _ => panic!("tensor expected"),
+        };
+        // [T, 8, n] is the MoE combine; 300 > 256 makes a group stride over its rows.
+        for shape in [[3usize, 5, 7], [2, 8, 300], [1, 300, 2]] {
+            let (cpu, gpu) = upload(&shape, &|i| ((i * 37) % 101) as f64 / 8.0 - 6.0);
+            for axis in 0..3 {
+                for op in 0..4 {
+                    let axis_value = Value::number(axis as f64 - if op == 1 { 3.0 } else { 0.0 });
+                    metal::probe::DISPATCHES.with(|v| v.set(0));
+                    metal::probe::READS.with(|v| v.set(0));
+                    let g = result(tensor_reduce_axis(&heap, &gpu, op, &axis_value).unwrap());
+                    assert_eq!(
+                        metal::probe::DISPATCHES.with(|v| v.get()),
+                        1,
+                        "{shape:?} {axis} {op}"
+                    );
+                    assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+                    assert!(matches!(&*g.data, crate::value::TensorStorage::Device(_)));
+                    let c = result(tensor_reduce_axis(&heap, &cpu, op, &axis_value).unwrap());
+                    assert_eq!(g.shape, c.shape);
+                    let k = shape[axis] as f64;
+                    for i in 0..tensor_element_count(&c) {
+                        let (gv, cv) = (tensor_get_real(&g, i), tensor_get_real(&c, i));
+                        if op >= 2 {
+                            assert_eq!(gv, cv, "{shape:?} axis {axis} op {op} element {i}");
+                        } else {
+                            // |terms| <= 6.5 each: the frozen sum bound, scaled by 1/k for the mean.
+                            let bound =
+                                (k + 1.0) * 2f64.powi(-24) * 6.5 * if op == 1 { 1.0 } else { k };
+                            assert!(
+                                (gv - cv).abs() <= bound,
+                                "{shape:?} axis {axis} op {op}: {gv} vs {cv}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Whole-tensor max and min run on Metal and read back one value; equal to the host.
+        let (cpu, gpu) = upload(&[3, 300], &|i| ((i * 53) % 997) as f64 / 7.0 - 70.0);
+        for op in [2, 3] {
+            metal::probe::DISPATCHES.with(|v| v.set(0));
+            metal::probe::READS.with(|v| v.set(0));
+            let g = tensor_reduce(&heap, &gpu, op).unwrap().as_number();
+            assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 1);
+            assert_eq!(metal::probe::READS.with(|v| v.get()), 1);
+            assert_eq!(g, tensor_reduce(&heap, &cpu, op).unwrap().as_number());
+        }
+        // A non-finite value in a middle-axis column fails on Metal as on the host.
+        let (cpu, gpu) = upload(&[2, 3, 4], &|i| if i == 17 { f64::INFINITY } else { 1.0 });
+        for t in [&cpu, &gpu] {
+            for op in 0..4 {
+                assert_eq!(
+                    tensor_reduce_axis(&heap, t, op, &Value::number(1.0)).err(),
+                    Some(LanaError::InvalidParameters),
+                    "op {op} on {:?}",
+                    t.device
+                );
+                assert_eq!(
+                    tensor_reduce(&heap, t, op).err(),
+                    Some(LanaError::InvalidParameters),
+                    "whole-tensor op {op} on {:?}",
+                    t.device
+                );
+            }
+        }
+    }
+
+    #[test]
     fn resident_topk_matches_host_bits_including_subnormals() {
         let heap = crate::heap::Heap::new(64 * 1024 * 1024);
         // Subnormals, signed zeros, infinities and ties: Metal must not flush or reorder any.
@@ -5768,6 +5961,9 @@ mod resident_tests {
         assert_eq!(tensor_get_real(&x, 1), 1.0);
         assert!(tensor_argmax(&heap, &x, None).is_ok());
         assert!(tensor_reduce(&heap, &x, 0).is_ok());
+        // max and min run on Metal while live (D044) and fall back to the host once revoked.
+        assert_eq!(tensor_reduce(&heap, &x, 2).unwrap().as_number(), 2.0);
+        assert_eq!(tensor_reduce(&heap, &x, 3).unwrap().as_number(), 0.0);
         let element = Value::array(Arc::new(std::sync::Mutex::new(
             crate::value::Array::from_buffer(
                 crate::heap::Buffer::from_slice(&heap, &[Value::number(0.), Value::number(1.)])

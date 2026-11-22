@@ -1,0 +1,72 @@
+// A Qwen3-MoE decoder layer composed from Lana built-ins (D042-D044).
+// The model policy lives here, not in the backend: routing on logits with top-k then softmax,
+// SiLU-gated experts, the 1e-6 RMSNorm epsilon, and the KV cache's f16 range and capacity checks.
+// Each function records its intermediates in `trace`, a map the caller may ignore.
+// `w` maps weight names to tensors; `c` holds heads, kv_heads, head_dim, rope_base, capacity, top_k.
+
+fn rms_norm(x, weight) {
+    let s = shape(x);
+    s[array_length(s) - 1] = 1;
+    return x / sqrt(reshape(mean(x * x, -1), s) + 0.000001) * cast(weight, "f32");
+}
+
+fn kv_check(cache, rows, capacity) {
+    if (shape(cache)[0] + shape(rows)[0] > capacity) { return "limit"; }
+    if (max(rows) > 65504) { return "overflow"; }
+    if (min(rows) < -65504) { return "overflow"; }
+    return "ok";
+}
+
+fn kv_append(cache, rows, capacity) {
+    let status = kv_check(cache, rows, capacity);
+    assert(status == "ok", status);
+    return concat(cache, cast(rows, "f16"), 0);
+}
+
+fn qwen_attention(x, positions, keys, values, w, c, trace) {
+    let t = shape(x)[0];
+    let d = c["head_dim"];
+    let h = rms_norm(x, w["input_norm"]);
+    let q = reshape(gptq_matmul(h, w["q_proj.q"], w["q_proj.s"]), [t, c["heads"], d]);
+    let k = reshape(gptq_matmul(h, w["k_proj.q"], w["k_proj.s"]), [t, c["kv_heads"], d]);
+    let v = reshape(gptq_matmul(h, w["v_proj.q"], w["v_proj.s"]), [t, c["kv_heads"], d]);
+    let qn = rms_norm(q, w["q_norm"]);
+    let kn = rms_norm(k, w["k_norm"]);
+    let qr = rope(qn, positions, c["rope_base"]);
+    let kr = rope(kn, positions, c["rope_base"]);
+    let next_keys = kv_append(keys, kr, c["capacity"]);
+    let next_values = kv_append(values, v, c["capacity"]);
+    let a = attention(qr, next_keys, next_values, positions);
+    let o = gptq_matmul(reshape(a, [t, c["heads"] * d]), w["o_proj.q"], w["o_proj.s"]);
+    let out = x + o;
+    trace["h"] = h; trace["q"] = q; trace["k"] = k; trace["v"] = v;
+    trace["qn"] = qn; trace["kn"] = kn; trace["qr"] = qr; trace["kr"] = kr;
+    trace["keys"] = next_keys; trace["values"] = next_values;
+    trace["attention"] = a; trace["o"] = o; trace["residual"] = out;
+    return [out, next_keys, next_values];
+}
+
+fn qwen_moe(x, w, c, trace) {
+    let h = rms_norm(x, w["post_norm"]);
+    let logits = matmul(h, transpose(w["router"]));
+    let top = topk(logits, c["top_k"]);
+    let weights = softmax(top[0], -1);
+    let slots = top[1];
+    let g = gptq_matmul(h, w["gate.q"], w["gate.s"], slots);
+    let u = gptq_matmul(h, w["up.q"], w["up.s"], slots);
+    let act = g / (1 + exp(0 - g)) * u;
+    let y = gptq_matmul(act, w["down.q"], w["down.s"], slots);
+    let s = shape(weights);
+    let combined = sum(y * reshape(weights, [s[0], s[1], 1]), 1);
+    let out = x + combined;
+    trace["h2"] = h; trace["logits"] = logits; trace["slots"] = slots; trace["weights"] = weights;
+    trace["gate"] = g; trace["up"] = u; trace["act"] = act; trace["down"] = y;
+    trace["combined"] = combined; trace["out"] = out;
+    return out;
+}
+
+// Returns [output, keys, values]: the layer output and the grown KV cache.
+fn qwen_layer(x, positions, keys, values, w, c, trace) {
+    let a = qwen_attention(x, positions, keys, values, w, c, trace);
+    return [qwen_moe(a[0], w, c, trace), a[1], a[2]];
+}

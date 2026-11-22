@@ -13,7 +13,7 @@ use crate::opcode::{OpCode, LANA_MAX_REGISTERS};
 /// calls (run_async/future_all/future_race/sleep) occupy ids 126-129 and the
 /// dataset calls ids 130-140, docs/authority/SPEC.md FFI contract FFI calls 157-159, docs/authority/SPEC.md network contract net
 /// calls 160-165, docs/authority/SPEC.md dtype contract cast at 166, matching the C11 VM.
-pub const LANA_HOST_COUNT: u32 = 228;
+pub const LANA_HOST_COUNT: u32 = 229;
 
 const LANA_TRANSFORM_NEUTRALIZE: u32 = 1;
 const LANA_MEASURE_SAMPLE: u32 = 2;

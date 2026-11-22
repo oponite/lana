@@ -1468,6 +1468,15 @@ only way onto the GPU: the former `gpu_matmul` built-in is retired, the
 compiler no longer accepts it, and existing bytecode that calls it fails with
 `LANA_ERR_CAPABILITY`.
 
+With `--stats`, `lana run` also reports totals for the whole run under
+`device`: `dispatches` is the number of device kernels completed; `uploads` and
+`upload_bytes` count tensors placed on a device and their bytes; `reads` counts
+elements of device-computed tensors read by the CPU, through `to_cpu`,
+printing, element reads, reductions to a number, or a CPU computation on device
+data. A tensor uploaded with `to_device` keeps its CPU copy, so reading it
+counts no reads. The totals are reported only on request and never change
+results or failures.
+
 A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
 value given to `tensor(values, dtype: "u32")` must be an integer from 0 to
 4294967295; otherwise the call returns `LANA_ERR_INVALID_PARAMETERS`. A `u32`
@@ -1505,6 +1514,19 @@ identical results for identical inputs; on Metal, an input that differs by
 rounding, such as a matmul result, can change which entries are selected. A
 wrong dtype returns `LANA_ERR_TYPE`. A NaN, a scalar `x`, or an invalid `k`
 returns `LANA_ERR_INVALID_PARAMETERS`.
+
+`read_tensor(path, dtype, shape, offset)` reads a tensor from raw bytes.
+`dtype` is `"f32"`, `"f16"`, or `"u32"`; `shape` is an array of nonnegative
+integers; `offset` is a nonnegative integer byte position. It reads exactly the
+element count times the element size, starting at `offset`, as little-endian
+row-major values, and returns a contiguous CPU tensor. Values are taken as
+stored, including non-finite values and subnormals. The tensor counts against
+the memory limit before any byte is read. File access is the same as for
+`read_text`; a virtual file system holds only text, so there `read_tensor`
+returns `LANA_ERR_IO`. A missing or unreadable file returns `LANA_ERR_IO`. A
+file shorter than `offset` plus the byte count, an invalid shape, or an invalid
+offset returns `LANA_ERR_INVALID_PARAMETERS`. A non-string path, a non-string
+dtype, or another dtype returns `LANA_ERR_TYPE`.
 
 `concat(a, b, axis)` joins two tensors along `axis`. Both must have the same
 dtype, device, and rank, and equal sizes on every other axis; a negative axis

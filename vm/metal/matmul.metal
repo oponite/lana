@@ -132,13 +132,14 @@ kernel void resident_attention_f16(const device float* q [[buffer(0)]], const de
 // One 256-thread group per row of a contiguous [rows, k] input. op is the tensor_reduce code (0 sum, 1 mean, 2 max, 3 min) or 4 softmax.
 kernel void resident_reduce(const device float* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], uint row [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
     threadgroup float scratch[256];
-    uint op = p[0], k = p[1];
-    const device float* r = x + (ulong)row * k;
+    // D044: row (o, i) reduces the middle axis of [outer, k, inner]: element j is r[j * inner].
+    uint op = p[0], k = p[1], inner = p[2];
+    const device float* r = x + ((ulong)(row / inner) * k) * inner + row % inner;
     // Pass 1: the extreme for max/min/softmax, the largest magnitude for sum/mean. Non-finite inputs fail as on
     // the host, where softmax still accepts -inf entries.
     float acc = op == 2 || op == 4 ? -INFINITY : op == 3 ? INFINITY : 0.0f;
     for (uint j = t; j < k; j += 256) {
-        float v = r[j];
+        float v = r[(ulong)j * inner];
         if (op == 4 ? isnan(v) || v == INFINITY : !isfinite(v)) { atomic_store_explicit(status, 1u, memory_order_relaxed); }
         acc = op == 2 || op == 4 ? fmax(acc, v) : op == 3 ? fmin(acc, v) : fmax(acc, fabs(v));
     }
@@ -162,7 +163,7 @@ kernel void resident_reduce(const device float* x [[buffer(0)]], device float* y
     // Pass 2: sum terms scaled below 2, so no partial sum overflows unless the true result does.
     int e = acc > 0.0f ? ilogb(acc) : 0;
     float sum = 0.0f;
-    for (uint j = t; j < k; j += 256) { sum += ldexp(r[j], -e); }
+    for (uint j = t; j < k; j += 256) { sum += ldexp(r[(ulong)j * inner], -e); }
     sum = group_reduce(scratch, t, sum, 0);
     if (t == 0) { y[row] = ldexp(op == 1 ? sum / float(k) : sum, e); }
 }

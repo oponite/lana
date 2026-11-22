@@ -709,6 +709,7 @@ pub const LANA_HOST_CONCAT: u32 = 224;
 pub const LANA_HOST_ROPE: u32 = 225;
 pub const LANA_HOST_ATTENTION: u32 = 226;
 pub const LANA_HOST_TOPK: u32 = 227;
+pub const LANA_HOST_READ_TENSOR: u32 = 228;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -15028,7 +15029,8 @@ impl<'a> Vm<'a> {
             | LANA_HOST_CONCAT
             | LANA_HOST_ROPE
             | LANA_HOST_ATTENTION
-            | LANA_HOST_TOPK => self.host_tensor(host_id, arguments, out),
+            | LANA_HOST_TOPK
+            | LANA_HOST_READ_TENSOR => self.host_tensor(host_id, arguments, out),
             LANA_HOST_DENSITY_OPERATOR => {
                 if argc != 1 {
                     return LanaError::Type;

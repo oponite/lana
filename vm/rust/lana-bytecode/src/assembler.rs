@@ -263,6 +263,7 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "rope",
     "attention",
     "topk",
+    "read_tensor",
 ];
 
 struct Label {
