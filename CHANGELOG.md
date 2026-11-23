@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+Autodiff and tensor correctness.
+
+- Differentiate tensor arithmetic with a number on either side, arithmetic and
+  negation on differentiated numbers, and tensor indexing and slicing. These
+  previously returned a silent zero gradient.
+- Fail with `LANA_ERR_UNSUPPORTED_OPERATION`, naming the operation, when a
+  differentiated output depends on its input through an operation without a
+  reverse-mode rule, instead of returning a zero gradient.
+- Visit each derivation node once per backward pass. Gradient cost was
+  exponential in the number of reused values along a path. Gradients of graphs
+  with reused values change in the last digits (summation order).
+- Compute `number - tensor` and `number / tensor` in the stated operand order.
+  They previously computed `tensor - number` and `tensor / number`.
+- Pack `matmul` operands whose row stride is shorter than a row, such as
+  transposed vectors. These previously aborted the process inside BLAS.
+- Accept STATE tensors in `measure_with` through the differentiable
+  measurement path.
+
 ## 4.2.0
 
 - Accept decimal exponent literals such as `1e-5` and `2.5E+3`; an incomplete

@@ -160,5 +160,12 @@
   {"name": "native_optional_semicolons_same_line", "command": ["{cli}", "run", "{root}/tests/regression/optional_semicolons_same_line.lana"], "expect_failure": true, "contains": ["end the statement with a new line or ;", ":1:11-1:11: error\\[parse/LANA_ERR_PARSE\\]"], "source_span": "{root}/tests/regression/optional_semicolons_same_line.lana"},
   {"name": "native_new_invalid_project_name", "command": ["{cli}", "new", "{work}/My Project"], "expect_failure": true, "contains": ["must use lowercase letters"]},
   {"name": "native_lex_non_ascii_after_symbol_rejected", "command": ["{cli}", "run", "{root}/tests/regression/lex_non_ascii_after_symbol_rejected.lana"], "expect_failure": true, "contains": ["unexpected character 'é'", ":1:12-1:12: error\\[parse/LANA_ERR_PARSE\\]"], "source_span": "{root}/tests/regression/lex_non_ascii_after_symbol_rejected.lana"},
-  {"name": "native_lex_non_ascii_strings_pass", "command": ["{cli}", "run", "{root}/tests/regression/lex_non_ascii_strings_pass.lana"], "contains": ["café ☕ 🌊", "LEX_NON_ASCII_PASS"]}
+  {"name": "native_lex_non_ascii_strings_pass", "command": ["{cli}", "run", "{root}/tests/regression/lex_non_ascii_strings_pass.lana"], "contains": ["café ☕ 🌊", "LEX_NON_ASCII_PASS"]},
+  {"name": "native_autodiff_scalar_operands", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_scalar_operands_pass.lana"], "contains": ["AUTODIFF_SCALAR_PASS"]},
+  {"name": "native_autodiff_index", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_index_pass.lana"], "contains": ["AUTODIFF_INDEX_PASS"]},
+  {"name": "native_tensor_scalar_left", "command": ["{cli}", "run", "{root}/tests/regression/tensor_scalar_left_pass.lana"], "contains": ["TENSOR_SCALAR_LEFT_PASS"]},
+  {"name": "native_matmul_transposed_view", "command": ["{cli}", "run", "{root}/tests/regression/matmul_transposed_view_pass.lana"], "contains": ["MATMUL_TRANSPOSED_PASS"]},
+  {"name": "native_autodiff_linear_backward", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_linear_backward_pass.lana"], "contains": ["AUTODIFF_LINEAR_PASS"], "timeout": 30},
+  {"name": "native_autodiff_state_measure", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_state_measure_pass.lana"], "contains": ["\\[\\[\\[\\[0\\.5, 0\\], \\[1\\.2, 0\\]\\], \\[\\[1\\.2, 0\\], \\[0\\.5, 0\\]\\]\\]\\]", "AUTODIFF_STATE_MEASURE_PASS"]},
+  {"name": "native_autodiff_unrecorded_op_rejected", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_unrecorded_op_fail.lana"], "expect_failure": true, "contains": ["LANA_ERR_UNSUPPORTED_OPERATION", "tensor_cast has no reverse-mode rule"]}
 ]

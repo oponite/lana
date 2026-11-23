@@ -1,0 +1,15 @@
+// Indexing and slicing stay on the autodiff tape.
+fn near(x, y) { let d = x - y; if (d < 0.0) { d = 0.0 - d; } return d < 0.000000001; }
+fn halves(p) { return sum(p[0:2] * p[2:4]); }
+fn element(p) { return p[3] * p[0] + p[-1] * 2.0; }
+fn row(m) { return sum(m[1] * m[1]) + m[0, 1]; }
+let g = grad(halves, tensor([1.0, 2.0, 3.0, 4.0]));
+assert(near(g[0], 3.0), "slice 0"); assert(near(g[1], 4.0), "slice 1");
+assert(near(g[2], 1.0), "slice 2"); assert(near(g[3], 2.0), "slice 3");
+let e = grad(element, tensor([1.0, 2.0, 3.0, 4.0]));
+assert(near(e[0], 4.0), "element 0"); assert(near(e[1], 0.0), "element 1");
+assert(near(e[3], 3.0), "element 3");
+let r = grad(row, tensor([[1.0, 2.0], [3.0, 4.0]]));
+assert(near(r[0, 0], 0.0), "row 00"); assert(near(r[0, 1], 1.0), "row 01");
+assert(near(r[1, 0], 6.0), "row 10"); assert(near(r[1, 1], 8.0), "row 11");
+print("AUTODIFF_INDEX_PASS");

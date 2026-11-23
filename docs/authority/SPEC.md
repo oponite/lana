@@ -1458,9 +1458,17 @@ tensor product with APPEND.
 automatic differentiation only for pure differentiable functions. The
 derivation graph is the tape; gradients retain provenance. Unsupported
 operations, impure functions, and shape mismatches fail without a partial
-gradient. STATE-tensor operations preserve density validity and differentiate
-through tensor product, channel application, expectation, mixture, and the
-supported measurement path.
+gradient. Tensor arithmetic with a number operand on either side, arithmetic on
+differentiated numbers (such as a full `sum`), indexing and slicing, and
+`matmul` are differentiable. A differentiated output that depends on the input
+through an operation without a reverse-mode rule fails with
+`LANA_ERR_UNSUPPORTED_OPERATION` instead of returning a zero gradient. Each
+derivation node is visited once per backward pass, so gradient cost is linear
+in the recorded graph. STATE-tensor operations preserve density validity and
+differentiate through tensor product, channel application, expectation,
+mixture, and the supported measurement path: `measure_with(s, povm)` on a STATE
+tensor `s` returns real outcome probabilities `Tr(rho E_i)` that are
+differentiable in `s`.
 
 `sgd` and `adam` create explicit optimizer values. `train(model, data, loss,
 optimizer, initial_params, epochs:, batch_size:)` starts only from the supplied

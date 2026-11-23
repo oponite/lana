@@ -514,6 +514,37 @@ pub fn logical_index(tensor: &Tensor, mut linear: usize) -> usize {
     index
 }
 
+/// For autodiff of indexing: the logical linear position in `source` of every
+/// element `tensor_index(source, spec)` selects, as a contiguous f64 tensor
+/// shaped like the selection (0-d when the selection is a single number).
+/// Applying the same `spec` to a tensor of positions keeps the mapping exactly
+/// consistent with forward indexing for every index form.
+pub fn tensor_selected_positions(
+    alloc: &crate::heap::Heap,
+    source: &Tensor,
+    spec: &Value,
+) -> Result<Tensor, LanaError> {
+    let mut positions = tensor_new(alloc, source.ndim, &source.shape, false)?;
+    for i in 0..tensor_element_count(&positions) {
+        tensor_set_real(&mut positions, i, i as f64);
+    }
+    match tensor_index(alloc, &positions, spec)?.kind {
+        ValueKind::Number(n) => {
+            let mut out = tensor_new(alloc, 0, &[], false)?;
+            tensor_set_real(&mut out, 0, n);
+            Ok(out)
+        }
+        ValueKind::Tensor(view) => {
+            let mut out = tensor_new(alloc, view.ndim, &view.shape, false)?;
+            for e in 0..tensor_element_count(&view) {
+                tensor_set_real(&mut out, e, tensor_get_real(&view, logical_index(&view, e)));
+            }
+            Ok(out)
+        }
+        _ => Err(LanaError::Type),
+    }
+}
+
 pub fn tensor_unary_math(
     alloc: &crate::heap::Heap,
     source: &Tensor,
@@ -1159,12 +1190,18 @@ pub fn tensor_elementwise(
 
 /// docs/authority/SPEC.md dtype contract: element-wise between a tensor and a scalar number. The scalar
 /// adopts the tensor's dtype (cast to it), so `f16_tensor + 1.0` is "f16".
+/// `t op s`, or `s op t` when `scalar_left` is set. `op` is 0 add, 1 subtract,
+/// 2 multiply, 3 divide; any other code is a type error.
 pub fn tensor_elementwise_scalar(
     alloc: &crate::heap::Heap,
     t: &Tensor,
     s: f64,
     op: u32,
+    scalar_left: bool,
 ) -> Result<Tensor, LanaError> {
+    if op > 3 {
+        return Err(LanaError::Type);
+    }
     let mut r = tensor_new_dtype(alloc, t.ndim, &t.shape, t.dtype)?;
     r.device = t.device;
     let total: usize = t.shape.iter().product();
@@ -1182,33 +1219,43 @@ pub fn tensor_elementwise_scalar(
         if t.is_complex {
             let ar = tensor_get_real(t, t.offset + src);
             let aim = tensor_get_imag(t, t.offset + src);
-            let (rr, ri) = match op {
-                0 => (ar + s, aim),
-                1 => (ar - s, aim),
-                2 => (ar * s, aim * s),
-                _ => {
+            let (rr, ri) = match (op, scalar_left) {
+                (0, _) => (ar + s, aim),
+                (1, false) => (ar - s, aim),
+                (1, true) => (s - ar, -aim),
+                (2, _) => (ar * s, aim * s),
+                (_, false) => {
                     if s == 0.0 {
                         return Err(LanaError::InvalidParameters);
                     }
                     (ar / s, aim / s)
+                }
+                (_, true) => {
+                    // s / (ar + i aim) = s (ar - i aim) / |a|^2
+                    let norm = ar * ar + aim * aim;
+                    if norm == 0.0 {
+                        return Err(LanaError::InvalidParameters);
+                    }
+                    (s * ar / norm, -s * aim / norm)
                 }
             };
             tensor_set_real(&mut r, lin, rr);
             tensor_set_imag(&mut r, lin, ri);
         } else {
             let v = tensor_get_real(t, t.offset + src);
+            let (x, y) = if scalar_left { (s, v) } else { (v, s) };
             tensor_set_real(
                 &mut r,
                 lin,
                 match op {
-                    0 => v + s,
-                    1 => v - s,
-                    2 => v * s,
+                    0 => x + y,
+                    1 => x - y,
+                    2 => x * y,
                     _ => {
-                        if s == 0.0 {
+                        if y == 0.0 {
                             return Err(LanaError::InvalidParameters);
                         }
-                        v / s
+                        x / y
                     }
                 },
             );
@@ -1398,17 +1445,25 @@ pub fn tensor_matmul(
     // the direct `*const f64` fast path is invalid; gather it into a double
     // scratch buffer via tensor_get_real. Complex (interleaved doubles) and
     // f64 read directly.
+    // BLAS requires a row-major leading dimension of at least the row length.
+    // A view whose rows overlap (for example a transposed column vector,
+    // strides [1, 1]) cannot be passed directly; pack it. A single-row core
+    // never steps to a second row, so it can take the row length as its ld.
+    let a_rows_overlap = !a_vec && m > 1 && a_row_stride < k;
+    let b_rows_overlap = !b_vec && k > 1 && b_row_stride < n;
     let pack_a = a_col_stride != 1
+        || a_rows_overlap
         || (a.dtype != TensorDtype::F64 && a.dtype != TensorDtype::Complex)
         || !(a.data.as_ptr() as usize).is_multiple_of(std::mem::align_of::<f64>());
     let pack_b = b_col_stride != 1
+        || b_rows_overlap
         || (b.dtype != TensorDtype::F64 && b.dtype != TensorDtype::Complex)
         || !(b.data.as_ptr() as usize).is_multiple_of(std::mem::align_of::<f64>());
     // Leading dimensions for direct (non-packed) operands: the true row
     // stride of the view, which BLAS accepts instead of a copy. A promoted
     // vector has one row (lda = K) or one column (ldb = its row stride).
-    let a_ld = if pack_a || a_vec { k } else { a_row_stride };
-    let b_ld = if pack_b { n } else { b_row_stride };
+    let a_ld = if pack_a || a_vec || m <= 1 { k } else { a_row_stride };
+    let b_ld = if pack_b || k <= 1 { n } else { b_row_stride };
     let a_core = m * k * mult;
     let b_core = k * n * mult;
     let mut a_packed: crate::heap::Buffer<f64> = crate::heap::Buffer::new(alloc, 0, 0)?;
@@ -3259,6 +3314,68 @@ mod tests {
         let r = tensor_matmul(&crate::heap::Heap::default(), &a, &b, TensorDtype::F64).unwrap();
         assert_eq!(r.shape, vec![2, 2]);
         assert_eq!(tensor_f64(&r), vec![4.0, 5.0, 12.0, 13.0]);
+    }
+
+    #[test]
+    fn selected_positions_follow_forward_indexing() {
+        let heap = crate::heap::Heap::default();
+        let t = tensor(&[2, 3], &[0.0; 6]);
+        let pos = |spec: Value| tensor_f64(&tensor_selected_positions(&heap, &t, &spec).unwrap());
+        assert_eq!(pos(Value::number(1.0)), vec![3.0, 4.0, 5.0]);
+        assert_eq!(pos(Value::number(-1.0)), vec![3.0, 4.0, 5.0]);
+        let element = tensor_selected_positions(&heap, &t, &array(vec![Value::number(1.0), Value::number(2.0)])).unwrap();
+        assert_eq!(element.ndim, 0);
+        assert_eq!(tensor_f64(&element), vec![5.0]);
+    }
+
+    #[test]
+    fn scalar_operand_side_is_respected() {
+        let heap = crate::heap::Heap::default();
+        let x = tensor(&[2], &[0.5, -0.25]);
+        let f = |op, left| tensor_f64(&tensor_elementwise_scalar(&heap, &x, 2.0, op, left).unwrap());
+        assert_eq!(f(1, false), vec![-1.5, -2.25]);
+        assert_eq!(f(1, true), vec![1.5, 2.25]);
+        assert_eq!(f(3, false), vec![0.25, -0.125]);
+        assert_eq!(f(3, true), vec![4.0, -8.0]);
+        assert_eq!(f(0, true), f(0, false));
+        assert_eq!(f(2, true), f(2, false));
+        assert_eq!(
+            tensor_elementwise_scalar(&heap, &x, 2.0, 4, false).unwrap_err(),
+            LanaError::Type
+        );
+        let zero = tensor(&[1], &[0.0]);
+        assert_eq!(
+            tensor_elementwise_scalar(&heap, &zero, 1.0, 3, true).unwrap_err(),
+            LanaError::InvalidParameters
+        );
+        // Complex: 1 - (1 + 2i) = -2i; 5 / (1 + 2i) = 1 - 2i.
+        let mut z = tensor_new(&heap, 1, &[1], true).unwrap();
+        set_f64(&mut z, &[1.0, 2.0]);
+        assert_eq!(tensor_f64(&tensor_elementwise_scalar(&heap, &z, 1.0, 1, true).unwrap()), vec![0.0, -2.0]);
+        assert_eq!(tensor_f64(&tensor_elementwise_scalar(&heap, &z, 5.0, 3, true).unwrap()), vec![1.0, -2.0]);
+    }
+
+    #[test]
+    fn matmul_packs_overlapping_rows() {
+        // A transposed [2,1] column is a [1,2] row with strides [1,1]; a
+        // transposed [1,2] row is a [2,1] column with strides [1,1]. Their
+        // row strides are shorter than a row, which BLAS rejects by aborting
+        // the process, so they must be packed or given ld = row length.
+        let col = tensor(&[2, 1], &[0.5, -0.3]);
+        let row = tensor(&[1, 2], &[1.0, 2.0]);
+        let col_t = view(&col, &[1, 2], &[1, 1], 0);
+        let row_t = view(&row, &[2, 1], &[1, 1], 0);
+        let heap = crate::heap::Heap::default();
+        let r = tensor_matmul(&heap, &col_t, &row_t, TensorDtype::F64).unwrap();
+        assert_eq!(r.shape, vec![1, 1]);
+        assert!((tensor_f64(&r)[0] - (-0.1)).abs() < 1e-15);
+        let outer = tensor_matmul(&heap, &row_t, &col_t, TensorDtype::F64).unwrap();
+        assert_eq!(outer.shape, vec![2, 2]);
+        assert_eq!(tensor_f64(&outer), vec![0.5, -0.3, 1.0, -0.6]);
+        let square = tensor(&[2, 2], &[1.0, 2.0, 3.0, 4.0]);
+        let left = tensor_matmul(&heap, &col_t, &square, TensorDtype::F64).unwrap();
+        let got = tensor_f64(&left);
+        assert!((got[0] - (-0.4)).abs() < 1e-15 && (got[1] - (-0.2)).abs() < 1e-15, "{got:?}");
     }
 
     #[test]
