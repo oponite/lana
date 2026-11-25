@@ -1,4 +1,5 @@
-"""RMSNorm, per-head q/k norm and SiLU composed in Lana source on Metal, checked against numpy f64.
+"""RMSNorm, per-head q/k norm and SiLU composed in Lana source on Metal, and the rms_norm and
+silu_mul built-ins (D046) on Metal and on the CPU, checked against numpy f64.
 
 numpy is a test-only reference dependency; the check skips without it or without macOS.
 Bounds come from the frozen kernel bounds in LANA_GPU_BACKEND.md (batch 3).
@@ -85,18 +86,27 @@ for name, heads in [("q", HEADS), ("k", KV_HEADS)]:
         f"let {name}r = sqrt(reshape(mean({name}h * {name}h, -1), [{T}, {heads}, 1]) + 0.000001);\n"
         f'print(to_cpu({name}h / {name}r * cast({name}w, "f32")));\n'
     )
+# The built-ins on Metal, then on the CPU from host copies of the same inputs.
+for place in ["", "to_cpu"]:
+    program += (
+        f"print(to_cpu(rms_norm({place}(x), {place}(w), 0.000001)));\n"
+        f"print(to_cpu(silu_mul({place}(gate), {place}(up))));\n"
+        f"print(to_cpu(rms_norm(reshape({place}(q), [{T}, {HEADS}, {D}]), {place}(qw), 0.000001)));\n"
+        f"print(to_cpu(rms_norm(reshape({place}(k), [{T}, {KV_HEADS}, {D}]), {place}(kw), 0.000001)));\n"
+    )
 with tempfile.TemporaryDirectory(prefix="lana-rmsnorm-silu-") as directory:
     source = pathlib.Path(directory) / "rmsnorm_silu.lana"
     source.write_text(program)
     result = subprocess.run([sys.argv[1], "run", str(source)], capture_output=True, text=True, timeout=120)
 assert result.returncode == 0, result.stderr
 lines = result.stdout.strip().splitlines()
-assert len(lines) == len(inputs) + 4, result.stdout[:200]
+assert len(lines) == len(inputs) + 12, result.stdout[:200]
 # Twelve printed digits recover each f32 exactly.
 printed = [np.array(json.loads(line), dtype=np.float64).astype(np.float32) for line in lines]
 for name, ours, theirs in zip(inputs, values, printed):
     assert np.array_equal(ours.astype(np.float32), theirs), f"input {name} differs from numpy"
-normed, mlp, q_normed, k_normed = (a.astype(np.float64) for a in printed[len(inputs):])
+normed, mlp, q_normed, k_normed = (a.astype(np.float64) for a in printed[len(inputs):len(inputs) + 4])
+builtins = [a.astype(np.float64) for a in printed[len(inputs) + 4:]]
 
 # f64 references on the identical inputs; the source scalar 0.000001 is rounded to f32 first.
 x64, w64, g64, u64 = (a.astype(np.float64) for a in (x, w, gate, up))
@@ -118,6 +128,15 @@ checks = [
     ("q norm", q_normed, head_norm(q, HEADS, qw), (D / 2 + 6) * U),
     ("k norm", k_normed, head_norm(k, KV_HEADS, kw), (D / 2 + 6) * U),
 ]
+for offset, device in [(0, "metal"), (4, "cpu")]:
+    checks += [
+        (f"rms_norm {device}", builtins[offset], reference, (K / 2 + 6) * U),
+        (f"silu_mul {device}", builtins[offset + 1], silu_reference, 8 * U),
+        (f"rms_norm q heads {device}", builtins[offset + 2].reshape(T, HEADS * D).reshape(T, HEADS, D),
+         head_norm(q, HEADS, qw), (D / 2 + 6) * U),
+        (f"rms_norm k heads {device}", builtins[offset + 3].reshape(T, KV_HEADS, D),
+         head_norm(k, KV_HEADS, kw), (D / 2 + 6) * U),
+    ]
 for name, actual, expected, relative in checks:
     assert actual.shape == expected.shape, (name, actual.shape)
     bound = relative * np.abs(expected) + TINY

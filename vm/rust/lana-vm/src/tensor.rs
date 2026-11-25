@@ -816,6 +816,95 @@ pub fn tensor_rope(
     Ok(result)
 }
 
+/// D046 `rms_norm(x, weight, eps)`: each last-axis row is `x / sqrt(s / n + eps) * weight`, with
+/// `s` the f32 sum of the row's squares in index order (Metal sums in a fixed per-row order of its
+/// own) and an f16 weight converted exactly. Non-finite values give IEEE results.
+pub fn tensor_rms_norm(
+    alloc: &crate::heap::Heap,
+    x: &Tensor,
+    weight: &Tensor,
+    eps: &Value,
+) -> Result<Tensor, LanaError> {
+    let ValueKind::Number(eps) = eps.kind else {
+        return Err(LanaError::Type);
+    };
+    if x.dtype != TensorDtype::F32 || !matches!(weight.dtype, TensorDtype::F16 | TensorDtype::F32) {
+        return Err(LanaError::Type);
+    }
+    if x.ndim == 0
+        || x.shape[x.ndim - 1] == 0
+        || weight.ndim != 1
+        || weight.shape[0] != x.shape[x.ndim - 1]
+        || x.device != weight.device
+        || !eps.is_finite()
+        || eps < 0.0
+    {
+        return Err(LanaError::InvalidParameters);
+    }
+    let n = x.shape[x.ndim - 1];
+    let rows = tensor_element_count(x) / n;
+    let eps = eps as f32;
+    if x.device == TensorDevice::Metal && resident_contiguous(x) && resident_contiguous(weight) {
+        let w = weight
+            .device_buffer
+            .as_deref()
+            .ok_or(LanaError::UnsupportedOperation)?;
+        let op = metal::Op::RmsNorm(w, rows, n, eps.to_bits(), weight.dtype == TensorDtype::F16);
+        return device_dispatch(alloc, &[x, weight], &x.shape, op);
+    }
+    let mut result = tensor_new_dtype(alloc, x.ndim, &x.shape, TensorDtype::F32)?;
+    inherit_device(&mut result, &[x, weight])?;
+    let w: Vec<f32> = (0..n)
+        .map(|i| tensor_get_real(weight, logical_index(weight, i)) as f32)
+        .collect();
+    let mut row = vec![0f32; n];
+    for r in 0..rows {
+        let mut s = 0f32;
+        for (i, v) in row.iter_mut().enumerate() {
+            *v = tensor_get_real(x, logical_index(x, r * n + i)) as f32;
+            s += *v * *v;
+        }
+        let d = (s / n as f32 + eps).sqrt();
+        for (i, v) in row.iter().enumerate() {
+            tensor_set_real(&mut result, r * n + i, (*v / d * w[i]) as f64);
+        }
+    }
+    promote_device(alloc, &mut result)?;
+    Ok(result)
+}
+
+/// D046 `silu_mul(g, u)`: `g / (1 + exp(-g)) * u` element by element, f32, same shapes.
+pub fn tensor_silu_mul(
+    alloc: &crate::heap::Heap,
+    g: &Tensor,
+    u: &Tensor,
+) -> Result<Tensor, LanaError> {
+    if g.dtype != TensorDtype::F32 || u.dtype != TensorDtype::F32 {
+        return Err(LanaError::Type);
+    }
+    if g.shape != u.shape || g.device != u.device {
+        return Err(LanaError::InvalidParameters);
+    }
+    let count = tensor_element_count(g);
+    if g.device == TensorDevice::Metal && resident_contiguous(g) && resident_contiguous(u) {
+        let b = u
+            .device_buffer
+            .as_deref()
+            .ok_or(LanaError::UnsupportedOperation)?;
+        return device_dispatch(alloc, &[g, u], &g.shape, metal::Op::SiluMul(b, count));
+    }
+    let mut result = tensor_new_dtype(alloc, g.ndim, &g.shape, TensorDtype::F32)?;
+    inherit_device(&mut result, &[g, u])?;
+    for i in 0..count {
+        let a = tensor_get_real(g, logical_index(g, i)) as f32;
+        let b = tensor_get_real(u, logical_index(u, i)) as f32;
+        let e = (-(a as f64)).exp() as f32;
+        tensor_set_real(&mut result, i, (a / (1.0 + e) * b) as f64);
+    }
+    promote_device(alloc, &mut result)?;
+    Ok(result)
+}
+
 /// Extract a shape from a `VAL_ARRAY` of numbers, mirroring
 /// `tensor_shape_from_array`. Non-array input raises `Type`; non-number items
 /// raise `Type`; negative or non-integer items raise `InvalidParameters`. The
@@ -944,11 +1033,18 @@ fn device_dispatch(
         _ => TensorDtype::F32,
     };
     let mut result = tensor_new_dtype(alloc, shape.len(), shape, dtype)?;
-    let charge = alloc.reserve(result.data.len().max(4))?;
-    let _status_charge = alloc.reserve(4)?;
-    // The output and the 4-byte status buffer.
+    let charge = Arc::new(alloc.reserve(result.data.len().max(4))?);
+    let status_charge = alloc.reserve(4)?;
+    // The output and its 4-byte status slot.
     if !metal::fits(result.data.len().max(4) + 4) {
         return Err(LanaError::Oom);
+    }
+    // D046: queued work keeps its inputs' and output's charges until the device completes it.
+    let mut keep: Vec<metal::Keep> = vec![charge.clone(), Arc::new(status_charge)];
+    for operand in operands {
+        if let Some(input) = &operand.device_charge {
+            keep.push(input.clone());
+        }
     }
     let buffer = Arc::new(
         metal::ResidentBuffer::compute(
@@ -956,19 +1052,13 @@ fn device_dispatch(
                 .as_deref()
                 .ok_or(LanaError::UnsupportedOperation)?,
             op,
+            keep,
         )
         .ok_or(LanaError::UnsupportedOperation)?,
     );
-    if buffer.status != 0 {
-        return Err(if buffer.status & 1 == 0 {
-            LanaError::Key
-        } else {
-            LanaError::InvalidParameters
-        });
-    }
     result.data = Arc::new(crate::value::TensorStorage::Device(buffer.clone()));
     result.device_buffer = Some(buffer);
-    result.device_charge = Some(Arc::new(charge));
+    result.device_charge = Some(charge);
     result.device = TensorDevice::Metal;
     result.device_grants = grants;
     Ok(result)
@@ -2369,6 +2459,10 @@ pub fn tensor_reduce(alloc: &crate::heap::Heap, t: &Tensor, op: u32) -> Result<V
         && device_grants(&[t]).is_ok()
     {
         let r = device_dispatch(alloc, &[t], &[], metal::Op::Reduce(op, 1, total, 1))?;
+        // D046: a reduction to a number reads the device, so it reports a failed dispatch itself.
+        if let Some(buffer) = &r.device_buffer {
+            buffer.ready()?;
+        }
         return Ok(Value::number(tensor_get_real(&r, 0)));
     }
     let fp32 = reduction_accumulation_fp32(t);
@@ -4340,6 +4434,42 @@ mod tests {
 mod resident_tests {
     use super::*;
 
+    /// D046: a device result as its first reader sees it, with the deferred error of the work it
+    /// depends on.
+    fn settled<T: Settle>(result: Result<T, LanaError>) -> Result<T, LanaError> {
+        let value = result?;
+        value.ready()?;
+        Ok(value)
+    }
+
+    trait Settle {
+        fn ready(&self) -> Result<(), LanaError>;
+    }
+    impl Settle for Tensor {
+        fn ready(&self) -> Result<(), LanaError> {
+            self.device_buffer.as_ref().map_or(Ok(()), |b| b.ready())
+        }
+    }
+    impl Settle for Value {
+        fn ready(&self) -> Result<(), LanaError> {
+            match &self.kind {
+                ValueKind::Tensor(t) => t.ready(),
+                _ => Ok(()),
+            }
+        }
+    }
+    impl Settle for Arc<Tensor> {
+        fn ready(&self) -> Result<(), LanaError> {
+            (**self).ready()
+        }
+    }
+    impl Settle for (Tensor, Tensor) {
+        fn ready(&self) -> Result<(), LanaError> {
+            self.0.ready()?;
+            self.1.ready()
+        }
+    }
+
     /// A fresh `gpu` capability for tensors these tests place on Metal by hand (D040).
     fn test_grant() -> Arc<crate::value::CapabilityToken> {
         Arc::new(crate::value::CapabilityToken {
@@ -4392,13 +4522,17 @@ mod resident_tests {
             assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
             assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 3);
             assert_eq!(metal::probe::UPLOAD_BYTES.with(|v| v.get()), 56);
-            assert_eq!(metal::probe::ALLOCATIONS.with(|v| v.get()), 9);
+            // D046: three inputs, three outputs and one shared status buffer, nothing submitted yet.
+            assert_eq!(metal::probe::ALLOCATIONS.with(|v| v.get()), 7);
+            metal::flush();
             let before = heap.live_bytes();
             metal::probe::FAIL.with(|v| v.set(true));
             assert!(matches!(
                 tensor_matmul(&heap, &a, &b, TensorDtype::F32),
                 Err(LanaError::UnsupportedOperation)
             ));
+            // D046: the queued dispatch holds its charges until its batch completes.
+            metal::flush();
             assert_eq!(heap.live_bytes(), before);
             assert_eq!(tensor_get_real(&result, 0), 11.);
             assert_eq!(tensor_get_real(&result, 1), 0.);
@@ -4616,7 +4750,7 @@ mod resident_tests {
         }
         for zero in [0.0, -0.0] {
             assert_eq!(
-                tensor_elementwise_scalar(&heap, &t_gpu, zero, 3, false).unwrap_err(),
+                settled(tensor_elementwise_scalar(&heap, &t_gpu, zero, 3, false)).unwrap_err(),
                 LanaError::InvalidParameters
             );
         }
@@ -4633,7 +4767,7 @@ mod resident_tests {
             let (_, x) = make(&[2, 3], false);
             let before = heap.live_bytes();
             assert_eq!(
-                tensor_elementwise(&heap, &x, &z, 3).unwrap_err(),
+                settled(tensor_elementwise(&heap, &x, &z, 3)).unwrap_err(),
                 LanaError::InvalidParameters
             );
             assert_eq!(heap.live_bytes(), before);
@@ -4691,7 +4825,7 @@ mod resident_tests {
             input.device = TensorDevice::Metal;
             input.device_grants = vec![test_grant()];
             promote_device(&heap, &mut input).unwrap();
-            let actual = tensor_unary_math(&heap, &input, 3);
+            let actual = settled(tensor_unary_math(&heap, &input, 3));
             match (reference, actual) {
                 (Ok(a), Ok(b)) => {
                     let (ValueKind::Tensor(a), ValueKind::Tensor(b)) = (a.kind, b.kind) else {
@@ -4739,10 +4873,10 @@ mod resident_tests {
             (cpu, gpu)
         };
         let run = |t: &Tensor, op: u32| {
-            tensor_unary_math(&heap, t, op).map(|v| match v.kind {
+            settled(tensor_unary_math(&heap, t, op).map(|v| match v.kind {
                 ValueKind::Tensor(t) => t,
                 _ => panic!("tensor expected"),
-            })
+            }))
         };
         // A jittered stride over every f32 bit pattern reaches each binade.
         // A uniform grid adds density where exp gives normal f32 results.
@@ -4881,10 +5015,12 @@ mod resident_tests {
             (cpu, gpu)
         };
         let reduce = |t: &Tensor, op: u32, axis: f64| {
-            tensor_reduce_axis(&heap, t, op, &Value::number(axis)).map(|v| match v.kind {
-                ValueKind::Tensor(t) => t,
-                _ => panic!("tensor expected"),
-            })
+            settled(
+                tensor_reduce_axis(&heap, t, op, &Value::number(axis)).map(|v| match v.kind {
+                    ValueKind::Tensor(t) => t,
+                    _ => panic!("tensor expected"),
+                }),
+            )
         };
         let ftz = |v: f32| {
             if v.is_subnormal() {
@@ -5050,12 +5186,14 @@ mod resident_tests {
             (cpu, gpu)
         };
         let softmax = |t: &Tensor, axis: f64, logsumexp: bool| {
-            tensor_softmax_like(&heap, t, Some(&Value::number(axis)), logsumexp).map(|v| {
-                match v.kind {
-                    ValueKind::Tensor(t) => t,
-                    _ => panic!("tensor expected"),
-                }
-            })
+            settled(
+                tensor_softmax_like(&heap, t, Some(&Value::number(axis)), logsumexp).map(
+                    |v| match v.kind {
+                        ValueKind::Tensor(t) => t,
+                        _ => panic!("tensor expected"),
+                    },
+                ),
+            )
         };
         let ftz = |v: f32| {
             if v.is_subnormal() {
@@ -5304,7 +5442,13 @@ mod resident_tests {
         ] {
             let (slot_cpu, slot_gpu) = slots(&bad);
             let expected = tensor_gptq_matmul(&heap, &x_cpu, &q_cpu, &s_cpu, Some(&slot_cpu));
-            let actual = tensor_gptq_matmul(&heap, &x_gpu, &q_gpu, &s_gpu, Some(&slot_gpu));
+            let actual = settled(tensor_gptq_matmul(
+                &heap,
+                &x_gpu,
+                &q_gpu,
+                &s_gpu,
+                Some(&slot_gpu),
+            ));
             assert!(expected.is_err(), "{bad:?}");
             assert_eq!(actual.err(), expected.err(), "{bad:?}");
         }
@@ -5332,7 +5476,7 @@ mod resident_tests {
                     (&q_cpu, &s_cpu)
                 };
                 assert_eq!(
-                    tensor_gptq_matmul(&heap, x, q, sc, Some(s)).err(),
+                    settled(tensor_gptq_matmul(&heap, x, q, sc, Some(s))).err(),
                     Some(error),
                     "{bad:?}"
                 );
@@ -5625,6 +5769,7 @@ mod resident_tests {
         );
         metal::probe::ROOM.with(|v| v.set(None));
         drop(column);
+        metal::flush();
         assert_eq!(heap.live_bytes(), baseline);
         // Without the override, the same upload succeeds.
         promote_device(&heap, &mut big).unwrap();
@@ -5733,7 +5878,7 @@ mod resident_tests {
         for t in [&cpu, &gpu] {
             for op in 0..4 {
                 assert_eq!(
-                    tensor_reduce_axis(&heap, t, op, &Value::number(1.0)).err(),
+                    settled(tensor_reduce_axis(&heap, t, op, &Value::number(1.0))).err(),
                     Some(LanaError::InvalidParameters),
                     "op {op} on {:?}",
                     t.device
@@ -5805,7 +5950,7 @@ mod resident_tests {
         promote_device(&heap, &mut nan_gpu).unwrap();
         for t in [&nan, &nan_gpu] {
             assert_eq!(
-                tensor_topk(&heap, t, &Value::number(1.0)).err(),
+                settled(tensor_topk(&heap, t, &Value::number(1.0))).err(),
                 Some(LanaError::InvalidParameters)
             );
         }
@@ -5926,6 +6071,9 @@ mod resident_tests {
                     crate::value::TensorStorage::Device(_)
                 ));
                 assert_eq!(cache.shape[0], step);
+                // D046: queued appends hold the old caches until their batch completes; decoding
+                // reads once per token, which this flush stands in for.
+                metal::flush();
                 // The current cache twice over (host shadow and device buffer) plus small per-tensor overhead.
                 let live = heap.live_bytes() - baseline - fixed;
                 assert!(
@@ -5934,6 +6082,7 @@ mod resident_tests {
                 );
             }
         }
+        metal::flush();
         assert_eq!(heap.live_bytes(), baseline);
     }
 
@@ -6147,10 +6296,12 @@ mod resident_tests {
                 .collect::<Vec<_>>()
         };
         let gather = |t: &Tensor, i: &Tensor| {
-            tensor_gather_values(&heap, t, i, &Value::number(0.0)).map(|v| match v.kind {
-                ValueKind::Tensor(t) => t,
-                _ => panic!("tensor expected"),
-            })
+            settled(
+                tensor_gather_values(&heap, t, i, &Value::number(0.0)).map(|v| match v.kind {
+                    ValueKind::Tensor(t) => t,
+                    _ => panic!("tensor expected"),
+                }),
+            )
         };
         let resident = |t: &Tensor| matches!(&*t.data, crate::value::TensorStorage::Device(_));
         // Bit for bit, except that the host rewrites NaN payloads on its f64 round trip.
@@ -6446,6 +6597,234 @@ mod resident_tests {
         }
         assert_eq!(heap.live_bytes(), 0);
     }
+    /// D046 setup: a `[1, 2]` f32 Metal tensor `[1, 2]` holding `grant`.
+    fn queued_input(heap: &crate::heap::Heap, grant: Arc<crate::value::CapabilityToken>) -> Tensor {
+        let mut t = tensor_new_dtype(heap, 2, &[1, 2], TensorDtype::F32).unwrap();
+        tensor_set_real(&mut t, 0, 1.);
+        tensor_set_real(&mut t, 1, 2.);
+        t.device = TensorDevice::Metal;
+        t.device_grants = vec![grant];
+        promote_device(heap, &mut t).unwrap();
+        t
+    }
+    #[test]
+    fn queued_work_completes_after_revocation() {
+        assert!(metal::metal_available());
+        ::metal::objc::rc::autoreleasepool(|| {
+            let heap = crate::heap::Heap::new(1024 * 1024);
+            let grant = test_grant();
+            let t = queued_input(&heap, grant.clone());
+            metal::flush();
+            let queued = tensor_elementwise_scalar(&heap, &t, 2.0, 2, false).unwrap();
+            grant
+                .revoked
+                .store(true, std::sync::atomic::Ordering::Release);
+            // Requested before the revocation: it runs, and its value stays readable.
+            assert_eq!(tensor_get_real(&queued, 1), 4.);
+            // Requested after it: refused.
+            assert_eq!(
+                tensor_elementwise_scalar(&heap, &t, 2.0, 2, false).unwrap_err(),
+                LanaError::Capability
+            );
+            assert_eq!(metal::take_read_failure(), None);
+        });
+    }
+    #[test]
+    fn resident_topk_wide_rows_match_host() {
+        // Rows wider than the 256-thread group, with ties spread across threads: values repeat
+        // with period 97, so equal values sit at many positions.
+        assert!(metal::metal_available());
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        for (rows, width) in [(2usize, 70_000usize), (5, 1_000)] {
+            let fill = |nan_at: Option<usize>| {
+                let mut t = tensor_new_dtype(&heap, 2, &[rows, width], TensorDtype::F32).unwrap();
+                for i in 0..rows * width {
+                    let v = ((i * 7919) % 97) as f64 - 48.0;
+                    let v = if Some(i) == nan_at { f64::NAN } else { v };
+                    tensor_set_real(&mut t, i, if v == 0.0 { -0.0 } else { v });
+                }
+                t
+            };
+            let cpu = fill(None);
+            let mut gpu = fill(None);
+            gpu.device = TensorDevice::Metal;
+            gpu.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut gpu).unwrap();
+            for k in [1usize, 8, 37] {
+                let (cv, ci) = tensor_topk(&heap, &cpu, &Value::number(k as f64)).unwrap();
+                let (gv, gi) = settled(tensor_topk(&heap, &gpu, &Value::number(k as f64))).unwrap();
+                assert!(matches!(&*gi.data, crate::value::TensorStorage::Device(_)));
+                for j in 0..rows * k {
+                    assert_eq!(
+                        tensor_get_real(&ci, j),
+                        tensor_get_real(&gi, j),
+                        "{width} k={k} at {j}"
+                    );
+                    assert_eq!(
+                        tensor_get_real(&cv, j).to_bits(),
+                        tensor_get_real(&gv, j).to_bits(),
+                        "{width} k={k} at {j}"
+                    );
+                }
+            }
+            // A NaN far past the first 256 positions fails on Metal as on the host.
+            let nan = fill(Some(width - 3));
+            let mut nan_gpu = fill(Some(width - 3));
+            nan_gpu.device = TensorDevice::Metal;
+            nan_gpu.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut nan_gpu).unwrap();
+            for t in [&nan, &nan_gpu] {
+                assert_eq!(
+                    settled(tensor_topk(&heap, t, &Value::number(3.0))).err(),
+                    Some(LanaError::InvalidParameters)
+                );
+            }
+        }
+    }
+    #[test]
+    fn rms_norm_and_silu_mul_errors_match_and_stay_resident() {
+        assert!(metal::metal_available());
+        let heap = crate::heap::Heap::new(16 * 1024 * 1024);
+        let make = |shape: &[usize], dtype: TensorDtype, metal: bool| {
+            let mut t = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+            for i in 0..tensor_element_count(&t) {
+                tensor_set_real(&mut t, i, (i % 7) as f64 - 3.0);
+            }
+            if metal {
+                t.device = TensorDevice::Metal;
+                t.device_grants = vec![test_grant()];
+                promote_device(&heap, &mut t).unwrap();
+            }
+            t
+        };
+        let eps = Value::number(1e-6);
+        for metal in [false, true] {
+            let x = make(&[3, 8], TensorDtype::F32, metal);
+            let w16 = make(&[8], TensorDtype::F16, metal);
+            let y = settled(tensor_rms_norm(&heap, &x, &w16, &eps)).unwrap();
+            assert_eq!(y.shape, vec![3, 8]);
+            let s = settled(tensor_silu_mul(&heap, &x, &x)).unwrap();
+            if metal {
+                for t in [&y, &s] {
+                    assert!(matches!(&*t.data, crate::value::TensorStorage::Device(_)));
+                }
+            }
+            let bad = |r: Result<Tensor, LanaError>| settled(r).unwrap_err();
+            let x64 = make(&[3, 8], TensorDtype::F64, metal);
+            assert_eq!(
+                bad(tensor_rms_norm(&heap, &x64, &w16, &eps)),
+                LanaError::Type
+            );
+            assert_eq!(bad(tensor_rms_norm(&heap, &x, &x64, &eps)), LanaError::Type);
+            assert_eq!(
+                bad(tensor_rms_norm(
+                    &heap,
+                    &x,
+                    &w16,
+                    &Value::string(Arc::from("1"))
+                )),
+                LanaError::Type
+            );
+            let w7 = make(&[7], TensorDtype::F16, metal);
+            assert_eq!(
+                bad(tensor_rms_norm(&heap, &x, &w7, &eps)),
+                LanaError::InvalidParameters
+            );
+            for e in [-1.0, f64::NAN, f64::INFINITY] {
+                assert_eq!(
+                    bad(tensor_rms_norm(&heap, &x, &w16, &Value::number(e))),
+                    LanaError::InvalidParameters
+                );
+            }
+            let other = make(&[8], TensorDtype::F16, !metal);
+            assert_eq!(
+                bad(tensor_rms_norm(&heap, &x, &other, &eps)),
+                LanaError::InvalidParameters
+            );
+            let x24 = make(&[24], TensorDtype::F32, metal);
+            assert_eq!(
+                bad(tensor_silu_mul(&heap, &x, &x24)),
+                LanaError::InvalidParameters
+            );
+            assert_eq!(bad(tensor_silu_mul(&heap, &x, &x64)), LanaError::Type);
+            let xo = make(&[3, 8], TensorDtype::F32, !metal);
+            assert_eq!(
+                bad(tensor_silu_mul(&heap, &x, &xo)),
+                LanaError::InvalidParameters
+            );
+        }
+        // Metal and the host agree within f32 rounding on the same inputs.
+        let (xc, wc) = (
+            make(&[2, 300], TensorDtype::F32, false),
+            make(&[300], TensorDtype::F16, false),
+        );
+        let (xg, wg) = (
+            make(&[2, 300], TensorDtype::F32, true),
+            make(&[300], TensorDtype::F16, true),
+        );
+        let c = tensor_rms_norm(&heap, &xc, &wc, &eps).unwrap();
+        let g = settled(tensor_rms_norm(&heap, &xg, &wg, &eps)).unwrap();
+        for i in 0..600 {
+            let (a, b) = (tensor_get_real(&c, i), tensor_get_real(&g, i));
+            assert!((a - b).abs() <= 1e-5 * a.abs().max(1.0), "{i}: {a} vs {b}");
+        }
+    }
+    #[test]
+    fn full_batches_are_committed_without_waiting() {
+        assert!(metal::metal_available());
+        ::metal::objc::rc::autoreleasepool(|| {
+            let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+            let t = queued_input(&heap, test_grant());
+            metal::flush();
+            metal::probe::COMPLETIONS.with(|v| v.set(0));
+            // 64 status slots per batch: 257 dispatches fill four batches and open a fifth.
+            // Full batches run on the device while later ones are encoded; nothing waits yet.
+            let results: Vec<Tensor> = (0..257)
+                .map(|_| tensor_elementwise_scalar(&heap, &t, 1.0, 0, false).unwrap())
+                .collect();
+            assert_eq!(metal::probe::COMPLETIONS.with(|v| v.get()), 0);
+            // Reading the last result completes all five batches, oldest first.
+            assert_eq!(tensor_get_real(&results[256], 1), 3.);
+            assert_eq!(metal::probe::COMPLETIONS.with(|v| v.get()), 5);
+            assert_eq!(tensor_get_real(&results[0], 0), 2.);
+            assert_eq!(metal::probe::COMPLETIONS.with(|v| v.get()), 5);
+            assert_eq!(metal::take_read_failure(), None);
+        });
+    }
+    #[test]
+    fn queued_failure_reaches_every_dependent_read() {
+        assert!(metal::metal_available());
+        ::metal::objc::rc::autoreleasepool(|| {
+            let heap = crate::heap::Heap::new(1024 * 1024);
+            let t = queued_input(&heap, test_grant());
+            metal::flush();
+            let ready = |t: &Tensor| t.device_buffer.as_ref().unwrap().ready();
+            let before = tensor_elementwise_scalar(&heap, &t, 2.0, 2, false).unwrap();
+            // A zero divisor fails on the device; the operation itself returns a result.
+            let failed = tensor_elementwise_scalar(&heap, &t, 0.0, 3, false).unwrap();
+            let after = tensor_elementwise_scalar(&heap, &t, 1.0, 0, false).unwrap();
+            // Earlier work in the batch is unaffected.
+            assert_eq!(ready(&before), Ok(()));
+            assert_eq!(tensor_get_real(&before, 0), 2.);
+            assert_eq!(ready(&failed), Err(LanaError::InvalidParameters));
+            // Later work in the same batch is unreadable too.
+            assert_eq!(ready(&after), Err(LanaError::InvalidParameters));
+            // A later batch that reads the failed result inherits its failure.
+            let dependent = tensor_elementwise_scalar(&heap, &failed, 1.0, 0, false).unwrap();
+            assert_eq!(ready(&dependent), Err(LanaError::InvalidParameters));
+            // Independent work in that later batch succeeds.
+            let independent = tensor_elementwise_scalar(&heap, &t, 1.0, 0, false).unwrap();
+            assert_eq!(ready(&independent), Ok(()));
+            assert_eq!(tensor_get_real(&independent, 1), 3.);
+            // A byte read of the failed result is reported after the reading instruction.
+            let _ = tensor_get_real(&failed, 0);
+            assert_eq!(
+                metal::take_read_failure(),
+                Some(LanaError::InvalidParameters)
+            );
+            assert_eq!(metal::settle(), None);
+        });
+    }
     #[test]
     fn resident_driver_creation_failure_is_recoverable() {
         assert!(metal::metal_available());
@@ -6459,9 +6838,35 @@ mod resident_tests {
                 promote_device(&heap, &mut input).unwrap();
                 let owner = Arc::downgrade(input.device_buffer.as_ref().unwrap());
                 let baseline = heap.live_bytes();
-                // Creation order on every path: 1 queue, 2 command buffer, 3 encoder.
-                for fail_at in 1..=3 {
+                // D046: the first dispatch on a thread creates its queue; a failed creation is
+                // retried, so the thread recovers.
+                let queue_check = std::thread::spawn(|| {
+                    ::metal::objc::rc::autoreleasepool(|| {
+                        let heap = crate::heap::Heap::new(1024 * 1024);
+                        let mut input =
+                            tensor_new_dtype(&heap, 2, &[1, 1], TensorDtype::F32).unwrap();
+                        tensor_set_real(&mut input, 0, 2.);
+                        input.device = TensorDevice::Metal;
+                        input.device_grants = vec![test_grant()];
+                        promote_device(&heap, &mut input).unwrap();
+                        metal::probe::FAIL_CREATION.with(|v| v.set(1));
+                        let failed = tensor_unary_math(&heap, &input, 3).map(|_| ());
+                        assert_eq!(failed, Err(LanaError::UnsupportedOperation));
+                        assert_eq!(metal::probe::COMPLETIONS.with(|v| v.get()), 0);
+                        let ok = tensor_unary_math(&heap, &input, 3).unwrap();
+                        let ValueKind::Tensor(ok) = ok.kind else {
+                            panic!("tensor expected")
+                        };
+                        assert_eq!(tensor_get_real(&ok, 0), 2.);
+                    })
+                });
+                queue_check.join().unwrap();
+                // This thread's queue exists after one dispatch; each batch then creates
+                // 1 command buffer, 2 encoder.
+                drop(tensor_unary_math(&heap, &input, 3).unwrap());
+                for fail_at in 1..=2 {
                     for op in 0..2 {
+                        metal::flush();
                         let completions = metal::probe::COMPLETIONS.with(|v| v.get());
                         metal::probe::FAIL_CREATION.with(|v| v.set(fail_at));
                         let result = match op {
@@ -6504,9 +6909,11 @@ mod resident_tests {
                     for op in 0..2 {
                         let completions = metal::probe::COMPLETIONS.with(|v| v.get());
                         metal::probe::FAIL_COMPLETION.with(|v| v.set(true));
+                        // D046: the failed command buffer is reported at the first read.
                         let result = match op {
-                            0 => tensor_matmul(&heap, &input, &input, TensorDtype::F32).map(|_| ()),
-                            _ => tensor_unary_math(&heap, &input, 3).map(|_| ()),
+                            0 => settled(tensor_matmul(&heap, &input, &input, TensorDtype::F32))
+                                .map(|_| ()),
+                            _ => settled(tensor_unary_math(&heap, &input, 3)).map(|_| ()),
                         };
                         assert_eq!(result, Err(LanaError::UnsupportedOperation));
                         assert_eq!(metal::probe::COMPLETIONS.with(|v| v.get()), completions + 1);

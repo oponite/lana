@@ -659,6 +659,10 @@ impl Vm<'_> {
                 let ValueKind::Tensor(source) = &arguments[0].kind else {
                     return LanaError::Type;
                 };
+                // D046: the explicit read reports a failed queued dispatch itself.
+                if let Some(Err(error)) = source.device_buffer.as_ref().map(|b| b.ready()) {
+                    return error;
+                }
                 match self.tensor_copy_contiguous(source) {
                     Ok(mut tensor) => {
                         let tensor_mut = Arc::get_mut(&mut tensor).expect("new tensor is unique");
@@ -982,6 +986,30 @@ impl Vm<'_> {
                     return LanaError::Type;
                 };
                 match tensor::tensor_attention(&self.heap.clone(), q, k, v, positions) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_RMS_NORM | LANA_HOST_SILU_MUL => {
+                let rms = host_id == LANA_HOST_RMS_NORM;
+                if argc != if rms { 3 } else { 2 } {
+                    return LanaError::Type;
+                }
+                let (ValueKind::Tensor(a), ValueKind::Tensor(b)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                let heap = self.heap.clone();
+                let result = if rms {
+                    tensor::tensor_rms_norm(&heap, a, b, &arguments[2])
+                } else {
+                    tensor::tensor_silu_mul(&heap, a, b)
+                };
+                match result {
                     Ok(t) => {
                         *out = Value::tensor(Arc::new(t));
                         LanaError::Ok

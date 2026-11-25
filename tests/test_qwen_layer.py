@@ -262,11 +262,14 @@ if METAL:
     stats = run(program("metal", trace=False), "--stats")
     device_totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", stats.stderr).group(1))["device"]
     weight_bytes = sum(a.nbytes for a in weights.values())
-    # Reads: the KV range check reads back one max and one min for each of the two appended tensors
-    # (4 per call, 1 + DECODE calls); each position three times (the q and k rope tables and
+    # Reads: the KV range check reads back each token's largest square for each of the two
+    # appended tensors (2 per token, D046); each position three times (the q and k rope tables and
     # attention's validation, D045); and the printed outputs (every row x H). Nothing else.
     printed = (PREFILL + DECODE) * H
-    assert device_totals["reads"] == 4 * (1 + DECODE) + 3 * (PREFILL + DECODE) + printed, device_totals
+    assert device_totals["reads"] == 2 * (PREFILL + DECODE) + 3 * (PREFILL + DECODE) + printed, device_totals
+    # Waits: a direct qwen_layer call (no trace["ranges"]) checks the KV range after attention,
+    # then the print waits for the MoE half: two per call, 1 + DECODE calls.
+    assert device_totals["waits"] == 2 * (1 + DECODE), device_totals
     # Uploads beyond the weights: inputs, positions, rope tables and scalar operands only.
     extra = device_totals["upload_bytes"] - weight_bytes
     assert 0 <= extra < 0.01 * weight_bytes, (device_totals, weight_bytes)

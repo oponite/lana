@@ -1374,6 +1374,138 @@ an outside implementation (installing torch was ruled out); a deeper layer may
 trip the KV f16 range check or the SiLU overflow below about -88, which fails
 cleanly and comes back as a decision.
 
+### 11. One submission per token and fewer, faster kernels (planned 2026-11-25)
+
+Goal: resident decode of the pinned model at 80 tokens/s or more on the M4 Pro
+(MLX-LM on the same Mac: 90.3 tokens/s, from Accelana's README). Baseline: 5.8 s
+per decode token, 2,832 dispatches per token at about 2 ms each, a wait after
+every dispatch. User decisions: capabilities are checked when an operation is
+requested, and device data errors are reported at the next host read.
+
+1. Done 2026-11-25 (approved): SPEC, VM.md, BYTECODE and D046 text.
+2. Done 2026-11-25: batch structure in `metal.rs`, behavior unchanged. One
+   command queue per thread, created on first use and retried after a failed
+   creation (it used to be created on every dispatch). An open batch holds one
+   command buffer, one compute encoder and a 4,096-slot status buffer; each
+   dispatch binds its own slot by offset, so no kernel changed. `compute` still
+   flushes after every dispatch (a `shortcut:` comment marks it); unit 3 moves
+   the flush to host reads and adds charges held until completion and the
+   fixed flush size. Test change: `resident_driver_creation_failure_is_recoverable`
+   now checks queue failure and retry on a fresh thread, then command-buffer and
+   encoder failure. Checks: 350 VM tests (parallel and `--test-threads=1`),
+   Clippy with warnings denied, fmt, `git diff --check`, macOS suite 177/177.
+3. Done 2026-11-25: dispatches queue. Each batch is a `Fence` (`metal.rs`)
+   shared by the buffers it produces; a buffer lists the (fence, slot) pairs it
+   depends on, its own first, so a failure reaches later batches that read it.
+   Reading bytes waits (`ResidentBuffer::bytes`) and records the failure; the VM
+   (`execute_settled`) fails the reading instruction. `to_cpu` and reductions to
+   a number return the error directly. Instructions with an outside effect
+   (`object_effects::outside_effect`: print, I/O, tasks, external calls,
+   persistent stores; not map, index or array writes) first submit the open
+   batch and report a failure no read has reported (SPEC sentence added,
+   approved 2026-11-25). Queued work holds its inputs' and output's charges until
+   its batch completes; batches submit at 4,096 dispatches. Found and fixed:
+   `t.data.len()` read the bytes and so waited, which flushed every dispatch;
+   `TensorStorage::len` now reads the length only. Found and fixed: a failure
+   already reported by `to_cpu` stayed pending and failed the next run; an
+   explicit read now clears it, and `Vm::run` starts settled. Test changes:
+   tensor-level error tests read through `settled` (the first-read error);
+   heap-baseline tests flush first; the chain counters are now 7 allocations
+   (one shared status buffer) and one completion. New tests:
+   `queued_work_completes_after_revocation`,
+   `queued_failure_reaches_every_dependent_read`,
+   `full_batch_submits_before_the_next_dispatch`. Cost: queued KV-cache appends
+   hold the old caches until the batch completes, up to about twice the cache
+   in flight. Checks: 353 VM tests (parallel and serial), Clippy, fmt,
+   `git diff --check`, macOS suite 177/177, and `tests/test_qwen_model.py real`
+   (QWEN_MODEL_PASS): same tokens, logits within 8.56e-05 of f64 on Lana's
+   routing, OOM below the weights; the traced run took 14.4 s against 44.9 s
+   in batch 10, with the same 14,316 dispatches. The trace and the harness's
+   `kv_check` still read mid-token; decode speed is measured in unit 7.
+4. Done 2026-11-25: the harness reads device values once per token. Each KV
+   append records its rows' largest square per token as a device tensor
+   (|v| > 65504 exactly when v * v > 4290774016, exact in f32); `kv_settle`
+   checks them after the token's id read, before the token is used. A direct
+   `qwen_layer` call without `trace["ranges"]` checks immediately. `assert` no
+   longer counts as an outside effect (its failure carries only its message).
+   `--stats` gained `waits` (SPEC, approved with this batch): times the CPU
+   waited for unfinished device work. New `tests/qwen/bench_decode.py`
+   (unit 7's timing mode, not in cases.json).
+5. Done 2026-11-25: `rms_norm` (host ID 229) and `silu_mul` (230): host and
+   Metal, compiler wiring, verifier, fuzz list, object effects, bootstrap
+   regenerated (fixed point after one generation). Non-finite values give IEEE
+   results (SPEC). `tests/test_metal_rmsnorm_silu.py` checks both built-ins on
+   Metal and CPU against numpy f64 within the frozen batch 3 bounds (Metal
+   rms_norm 2.88e-03, silu_mul 0.383 of the bound); Rust test
+   `rms_norm_and_silu_mul_errors_match_and_stay_resident`.
+6. Done 2026-11-25, profile-guided. Per-kernel GPU time was measured by
+   submitting each dispatch alone (a temporary patch, not committed):
+   - `topk` was 48% of GPU time: the 151,936-wide logits row ran on one
+     thread. Now one 256-thread group per row, and one 32-lane SIMD group with
+     shuffles for rows up to 4,096 wide (the router). New test
+     `resident_topk_wide_rows_match_host` (70,000 and 1,000 wide, ties across
+     threads, k 1/8/37, NaN past 256); tie-break mutations caught.
+   - `gptq_matmul`: `resident_gptq4` (m a multiple of 4): 16 outputs per
+     256-thread group, 4 per thread from one uint4 load, 64 partial sums added
+     in order; nibbles decode to q - 8 exactly by float bit tricks. Other m:
+     `resident_gptq`, 32 outputs per group, 8 partial sums. Summation order
+     depends only on n.
+   - `matmul_f16t` (router, lm_head): one SIMD group per output, half4 loads,
+     `simd_sum`.
+   - Reductions with k <= 32 (the MoE combine) take one thread per output
+     (`resident_reduce_narrow`).
+   - Overlap: batches of 64 are committed without waiting, so the GPU runs
+     while the CPU encodes (chunk sizes 256/128/64/32/16 gave 18.6/16.8/16.2/
+     16.0/15.9 ms per token). Dispatches use a concurrent encoder with a
+     memory barrier only before a dispatch that reads a buffer written since
+     the last barrier; removing the barriers fails 2 VM tests and the layer
+     test and generates token 0 throughout. Reading a result finishes its
+     newest batch first, so one read is one wait.
+7. Done 2026-11-25, the gate. Decode of the pinned model, all weights
+   resident, M4 Pro 48 GiB, 5-token prompt, 32 decode tokens
+   (`tests/qwen/bench_decode.py`), three runs: 14.2, 13.9, 14.0 ms per token
+   (about 71 tokens/s), 1,494 dispatches and exactly 1 wait per token.
+   Progression in ms per token: 5,800 (batch 10), 115.8 (unit 4), 70.1
+   (parallel topk), 41.4 (matmul kernels), 31.2 (fusions), 23.7 (overlapped
+   commits), 21.2 to 15.4 (gptq layout, chunk size, nibble decode), 14.0
+   (overlapping dispatches). The 80 tokens/s target (A3) is not met; MLX-LM
+   measured 90.3 on the same Mac (Accelana README). Remaining GPU time is
+   about 13.4 ms per token, mostly `gptq_matmul` and the f16 lm_head (622 MB
+   per token, a 2.3 ms bandwidth floor). `tests/test_qwen_model.py real`:
+   QWEN_MODEL_PASS, same tokens, logits within 7.76e-05 of f64 on Lana's
+   routing and 0 routing flips of 384 end to end (batch 10: 18), OOM below the
+   weights. Checks: 355 VM tests (parallel and serial), Clippy on lana-vm,
+   lana-bytecode (lana-cli fails only on a pre-existing lana-runtime lint in an
+   untouched file), fmt, `git diff --check`, macOS suite 177/177; Linux x86_64
+   (Docker, emulated) 321 VM tests and the warnings-denied check. Not run:
+   ASan/TSan (C build gates) and long contexts (16 to 38 positions tested).
+
+## Decisions after batch 10
+
+These are approved planning decisions, not implemented behavior. Each moves to
+`docs/maintainers/DECISIONS.md` as a numbered entry when it is implemented.
+
+### Weight format: safetensors, not ONNX (decided 2026-11-25)
+
+**Choice:** Lana's weight format for Accelana is safetensors with a
+Lana-defined layout (each expert stored as one contiguous block). The model
+program stays in Lana source.
+
+**Explored:** ONNX as the weight and model format. Both formats can read one
+tensor by byte offset (ONNX through external data, safetensors through its
+header), so partial loading does not separate them. ONNX also carries the
+model as a graph; its 4-bit and MoE operators (`MatMulNBits`, `MoE`) are ONNX
+Runtime extensions, not core ONNX, as understood on 2026-11-25 (not re-checked
+against the current standard).
+
+**Reason:** with safetensors, the program, the weights and the MoE behavior are
+all written in Lana and owned by this project, instead of being defined by an
+external graph format and its runtime's operator set.
+
+**Tradeoff:** other runtimes cannot load Lana-format models directly. ONNX
+export for interoperability (for example Qualcomm AI Hub) remains possible
+later. Revisit if released models must run outside Lana.
+
 ## Model requirements already gathered
 
 Target: original `Qwen/Qwen3-30B-A3B`, retrieved revision

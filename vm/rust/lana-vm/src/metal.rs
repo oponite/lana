@@ -26,27 +26,31 @@ pub mod totals {
     pub static UPLOADS: AtomicU64 = AtomicU64::new(0);
     pub static UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
     pub static READS: AtomicU64 = AtomicU64::new(0);
+    /// D046: times the CPU waited for queued device work that had not finished.
+    pub static WAITS: AtomicU64 = AtomicU64::new(0);
 
     pub(crate) fn add(counter: &AtomicU64, n: u64) {
         counter.fetch_add(n, Ordering::Relaxed);
     }
 
-    /// `[dispatches, uploads, upload_bytes, reads]`.
-    pub fn snapshot() -> [u64; 4] {
-        [&DISPATCHES, &UPLOADS, &UPLOAD_BYTES, &READS].map(|c| c.load(Ordering::Relaxed))
+    /// `[dispatches, uploads, upload_bytes, reads, waits]`.
+    pub fn snapshot() -> [u64; 5] {
+        [&DISPATCHES, &UPLOADS, &UPLOAD_BYTES, &READS, &WAITS].map(|c| c.load(Ordering::Relaxed))
     }
 }
 
 #[cfg(target_os = "macos")]
 mod imp {
     use std::os::raw::c_void;
-    use std::sync::OnceLock;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use lana_bytecode::LanaError;
 
     use metal::foreign_types::{ForeignType, ForeignTypeRef};
     use metal::objc::{msg_send, sel, sel_impl};
     use metal::*;
 
-    use super::Op;
+    use super::{Keep, Op};
 
     // The binding's non-null return type aborts on allocation failure.
     #[allow(unexpected_cfgs)]
@@ -123,8 +127,11 @@ mod imp {
         if creation_fails() {
             return None;
         }
-        let raw: *mut MTLComputeCommandEncoder =
-            unsafe { msg_send![command, computeCommandEncoder] };
+        // D046: dispatches may overlap; `enqueue` places a barrier before any dispatch that reads
+        // a buffer written since the last barrier.
+        let raw: *mut MTLComputeCommandEncoder = unsafe {
+            msg_send![command, computeCommandEncoderWithDispatchType: MTLDispatchType::Concurrent]
+        };
         (!raw.is_null()).then(|| unsafe { ComputeCommandEncoderRef::from_ptr(raw) })
     }
 
@@ -147,9 +154,11 @@ mod imp {
     pub struct ResidentBuffer {
         buffer: Buffer,
         len: usize,
-        /// Nonzero when the kernel reported a rejection: an odd code is `InvalidParameters`
-        /// (non-finite result, zero divisor, non-integer id), an even one is `Key` (id out of range).
-        pub(crate) status: u32,
+        /// D046: the queued dispatches whose failure makes this buffer unreadable, as the
+        /// latest slot of each batch involved. Empty for uploads.
+        checks: Vec<(Arc<Fence>, usize)>,
+        /// The outcome of `checks`, final once every batch involved has completed.
+        ready: OnceLock<Result<(), LanaError>>,
     }
 
     impl std::fmt::Debug for ResidentBuffer {
@@ -182,24 +191,33 @@ mod imp {
             Some(Self {
                 buffer,
                 len: bytes.len(),
-                status: 0,
+                checks: Vec::new(),
+                ready: OnceLock::new(),
             })
+        }
+        pub(crate) fn len(&self) -> usize {
+            self.len
         }
         pub(crate) fn bytes(&self) -> &[u8] {
             if self.len == 0 {
                 return &[];
             }
-            // No writer can access a resident buffer after it is published.
+            // D046: wait for the device work; a failed dispatch is reported after this instruction.
+            if let Err(error) = self.ready() {
+                super::defer(error);
+            }
+            // No writer can access a resident buffer after its work completes.
             unsafe { std::slice::from_raw_parts(self.buffer.contents() as *const u8, self.len) }
         }
-        /// One dispatch. The command buffer and encoder are autoreleased objects, so each dispatch
-        /// drains its own pool; without one, a long run (the CLI has no outer pool) grew by about
-        /// 70 KB per dispatch until Metal object creation failed.
-        pub(crate) fn compute(a: &Self, op: Op<'_>) -> Option<Self> {
-            metal::objc::rc::autoreleasepool(|| Self::compute_in_pool(a, op))
+        /// Queues one dispatch (D046). `keep` holds the memory charges of the inputs and output
+        /// until the device completes it. Each call drains its own autorelease pool; without one,
+        /// a long run (the CLI has no outer pool) grew by about 70 KB per dispatch until Metal
+        /// object creation failed. The batch's command buffer and encoder are retained.
+        pub(crate) fn compute(a: &Self, op: Op<'_>, keep: Vec<Keep>) -> Option<Self> {
+            metal::objc::rc::autoreleasepool(|| Self::compute_in_pool(a, op, keep))
         }
 
-        fn compute_in_pool(a: &Self, op: Op<'_>) -> Option<Self> {
+        fn compute_in_pool(a: &Self, op: Op<'_>, keep: Vec<Keep>) -> Option<Self> {
             let (device, _) = pipeline()?;
             let count = match op {
                 Op::Matmul(_, m, _, n) => m.checked_mul(n)?,
@@ -234,6 +252,8 @@ mod imp {
                     tokens.checked_mul(k.max(1))?.checked_mul(m)?
                 }
                 Op::Topk(rows, _, k, _) => rows.checked_mul(k)?,
+                Op::RmsNorm(_, rows, n, _, _) => rows.checked_mul(n)?,
+                Op::SiluMul(_, n) => n,
             };
             // Gather counts 16-bit words; every other output is f32.
             let unit = if matches!(op, Op::Gather(..) | Op::CastF32F16(_) | Op::Concat(..)) {
@@ -245,11 +265,20 @@ mod imp {
             let output = unsafe { checked_buffer(device, bytes.max(4) as u64, std::ptr::null()) }?;
             #[cfg(test)]
             super::probe::ALLOCATIONS.with(|v| v.set(v.get() + 1));
+            // A result depends on every queued dispatch its inputs depend on (D046). A batch's
+            // later slot covers its earlier ones, so one entry per batch is enough.
+            let mut checks: Vec<(Arc<Fence>, usize)> = Vec::new();
+            for input in op_inputs(a, &op) {
+                for (fence, slot) in &input.checks {
+                    merge_check(&mut checks, fence, *slot);
+                }
+            }
             if count == 0 {
                 return Some(Self {
                     buffer: output,
                     len: bytes,
-                    status: 0,
+                    checks,
+                    ready: OnceLock::new(),
                 });
             }
             if count > u32::MAX as usize {
@@ -283,7 +312,12 @@ mod imp {
                     {
                         return None;
                     }
-                    ("resident_reduce", None)
+                    // Short rows take one thread per output (the MoE combine has k = 8).
+                    if k <= 32 && code != 4 {
+                        ("resident_reduce_narrow", None)
+                    } else {
+                        ("resident_reduce", None)
+                    }
                 }
                 Op::Binary(b, p) => {
                     // The kernel indexes raw buffers; prove every view stays inside its buffer.
@@ -411,7 +445,11 @@ mod imp {
                     {
                         return None;
                     }
-                    ("resident_gptq", Some(qweight))
+                    if m % 4 == 0 {
+                        ("resident_gptq4", Some(qweight))
+                    } else {
+                        ("resident_gptq", Some(qweight))
+                    }
                 }
                 Op::Topk(rows, width, k, _) => {
                     // The kernel indexes rows with u32; positions stay exact in f32.
@@ -422,156 +460,531 @@ mod imp {
                     {
                         return None;
                     }
-                    ("resident_topk", None)
+                    if width <= 4096 {
+                        ("resident_topk_simd", None)
+                    } else {
+                        ("resident_topk", None)
+                    }
+                }
+                Op::RmsNorm(w, rows, n, _, half) => {
+                    if n == 0
+                        || n > u32::MAX as usize
+                        || rows > u32::MAX as usize
+                        || a.len != count.checked_mul(4)?
+                        || w.len != n.checked_mul(if half { 2 } else { 4 })?
+                    {
+                        return None;
+                    }
+                    ("resident_rms_norm", Some(w))
+                }
+                Op::SiluMul(u, n) => {
+                    if a.len != n.checked_mul(4)? || u.len != a.len {
+                        return None;
+                    }
+                    ("resident_silu_mul", Some(u))
                 }
             };
             let pipeline = kernel(device, name)?;
-            let queue = checked_queue(device)?;
-            let status = unsafe { checked_buffer(device, 4, [0u32].as_ptr() as *const c_void) }?;
-            #[cfg(test)]
-            super::probe::ALLOCATIONS.with(|v| v.set(v.get() + 1));
-            let command = checked_command(&queue)?;
-            let encoder = checked_encoder(command)?;
-            encoder.set_compute_pipeline_state(&pipeline);
-            encoder.set_buffer(0, Some(&a.buffer), 0);
-            let linear = MTLSize::new(count.div_ceil(256) as u64, 1, 1);
-            let count = count as u32;
-            match op {
-                Op::Matmul(_, m, k, n) => {
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&output), 0);
-                    for (index, value) in [m as u32, k as u32, n as u32].iter().enumerate() {
-                        encoder.set_bytes(
-                            (index + 3) as u64,
-                            4,
-                            value as *const u32 as *const c_void,
-                        );
+            let reads: Vec<&BufferRef> = op_inputs(a, &op).iter().map(|b| &*b.buffer).collect();
+            let (fence, slot) = enqueue(
+                device,
+                keep,
+                &reads,
+                &output,
+                |encoder, status, status_offset| {
+                    encoder.set_compute_pipeline_state(&pipeline);
+                    encoder.set_buffer(0, Some(&a.buffer), 0);
+                    let linear = MTLSize::new(count.div_ceil(256) as u64, 1, 1);
+                    let count = count as u32;
+                    match op {
+                        Op::Matmul(_, m, k, n) => {
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            for (index, value) in [m as u32, k as u32, n as u32].iter().enumerate()
+                            {
+                                encoder.set_bytes(
+                                    (index + 3) as u64,
+                                    4,
+                                    value as *const u32 as *const c_void,
+                                );
+                            }
+                            encoder.dispatch_thread_groups(
+                                MTLSize::new(m.div_ceil(16) as u64, n.div_ceil(16) as u64, 1),
+                                MTLSize::new(16, 16, 1),
+                            );
+                        }
+                        Op::Unary(code, _) => {
+                            encoder.set_buffer(1, Some(&output), 0);
+                            encoder.set_buffer(3, Some(status), status_offset);
+                            encoder.set_bytes(2, 4, &count as *const u32 as *const c_void);
+                            encoder.set_bytes(4, 4, &code as *const u32 as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
+                        Op::Reduce(code, rows, k, inner) => {
+                            let params = [code, k as u32, inner as u32];
+                            encoder.set_buffer(1, Some(&output), 0);
+                            encoder.set_bytes(2, 12, params.as_ptr() as *const c_void);
+                            encoder.set_buffer(3, Some(status), status_offset);
+                            if k <= 32 && code != 4 {
+                                let rows = rows as u32;
+                                encoder.set_bytes(4, 4, &rows as *const u32 as *const c_void);
+                                encoder.dispatch_thread_groups(
+                                    MTLSize::new((rows as u64).div_ceil(256), 1, 1),
+                                    MTLSize::new(256, 1, 1),
+                                );
+                            } else {
+                                // The kernel's group reduction assumes exactly 256 threads per row.
+                                encoder.dispatch_thread_groups(
+                                    MTLSize::new(rows as u64, 1, 1),
+                                    MTLSize::new(256, 1, 1),
+                                );
+                            }
+                        }
+                        Op::Binary(_, p) => {
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            encoder.set_bytes(3, (p.len() * 4) as u64, p.as_ptr() as *const c_void);
+                            encoder.set_buffer(4, Some(status), status_offset);
+                            encoder.set_bytes(5, 4, &count as *const u32 as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
+                        Op::Gather(_, rows, words) => {
+                            let params = [rows as u32, words as u32];
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            encoder.set_bytes(3, 8, params.as_ptr() as *const c_void);
+                            encoder.set_buffer(4, Some(status), status_offset);
+                            encoder.set_bytes(5, 4, &count as *const u32 as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
+                        Op::CastF16(_) | Op::CastF32F16(_) => {
+                            encoder.set_buffer(1, Some(&output), 0);
+                            encoder.set_bytes(2, 4, &count as *const u32 as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
+                        Op::Attention(_, v, positions, _, p) => {
+                            let params = p.map(|value| value as u32);
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&v.buffer), 0);
+                            encoder.set_buffer(3, Some(&positions.buffer), 0);
+                            encoder.set_buffer(4, Some(&output), 0);
+                            encoder.set_bytes(5, 20, params.as_ptr() as *const c_void);
+                            // The kernel's group reduction assumes exactly 256 threads per (query, head).
+                            encoder.dispatch_thread_groups(
+                                MTLSize::new((p[0] * p[1]) as u64, 1, 1),
+                                MTLSize::new(256, 1, 1),
+                            );
+                        }
+                        Op::Rope(_, tokens, heads, pairs) => {
+                            let params = [tokens as u32, heads as u32, pairs as u32];
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
+                        Op::Concat(_, outer, a_words, b_words) => {
+                            let params = [outer as u32, a_words as u32, b_words as u32];
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
+                            encoder.set_bytes(4, 4, &count as *const u32 as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
+                        Op::MatmulF16T(_, tokens, k, n) => {
+                            let params = [tokens as u32, k as u32, n as u32];
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
+                            // One SIMD group per output, eight per 256-thread group.
+                            encoder.dispatch_thread_groups(
+                                MTLSize::new((tokens * n).div_ceil(8) as u64, 1, 1),
+                                MTLSize::new(256, 1, 1),
+                            );
+                        }
+                        Op::Gptq(_, scales, slots, p) => {
+                            let params = p.map(|v| v as u32);
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&scales.buffer), 0);
+                            encoder.set_buffer(3, Some(&output), 0);
+                            encoder.set_bytes(4, 24, params.as_ptr() as *const c_void);
+                            // The dense form never reads slots; bind the input so the slot is valid.
+                            encoder.set_buffer(5, Some(&slots.unwrap_or(a).buffer), 0);
+                            encoder.set_buffer(6, Some(status), status_offset);
+                            // One 256-thread group per 16 outputs of a row (64 partial sums, 4
+                            // outputs per thread) when m is a multiple of 4, otherwise per 32 (8).
+                            let rows = p[0] * p[3].max(1);
+                            let per_group = if p[2] % 4 == 0 { 16 } else { 32 };
+                            encoder.dispatch_thread_groups(
+                                MTLSize::new((rows * p[2].div_ceil(per_group)) as u64, 1, 1),
+                                MTLSize::new(256, 1, 1),
+                            );
+                        }
+                        Op::Topk(rows, width, k, indices) => {
+                            let params = [rows as u32, width as u32, k as u32, u32::from(indices)];
+                            encoder.set_buffer(1, Some(&output), 0);
+                            encoder.set_bytes(2, 16, params.as_ptr() as *const c_void);
+                            encoder.set_buffer(3, Some(status), status_offset);
+                            // One 32-lane SIMD group per row up to 4,096 wide; otherwise the group
+                            // reduction assumes exactly 256 threads per row.
+                            encoder.dispatch_thread_groups(
+                                MTLSize::new(rows as u64, 1, 1),
+                                MTLSize::new(if width <= 4096 { 32 } else { 256 }, 1, 1),
+                            );
+                        }
+                        Op::RmsNorm(_, rows, n, eps, half) => {
+                            let params = [n as u32, eps, u32::from(half)];
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
+                            // The kernel's group reduction assumes exactly 256 threads per row.
+                            encoder.dispatch_thread_groups(
+                                MTLSize::new(rows as u64, 1, 1),
+                                MTLSize::new(256, 1, 1),
+                            );
+                        }
+                        Op::SiluMul(..) => {
+                            encoder.set_buffer(1, Some(&b?.buffer), 0);
+                            encoder.set_buffer(2, Some(&output), 0);
+                            encoder.set_bytes(3, 4, &count as *const u32 as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
                     }
-                    encoder.dispatch_thread_groups(
-                        MTLSize::new(m.div_ceil(16) as u64, n.div_ceil(16) as u64, 1),
-                        MTLSize::new(16, 16, 1),
-                    );
-                }
-                Op::Unary(code, _) => {
-                    encoder.set_buffer(1, Some(&output), 0);
-                    encoder.set_buffer(3, Some(&status), 0);
-                    encoder.set_bytes(2, 4, &count as *const u32 as *const c_void);
-                    encoder.set_bytes(4, 4, &code as *const u32 as *const c_void);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::Reduce(code, rows, k, inner) => {
-                    // shortcut: one 256-thread group per output even when k is small (the MoE combine has k = 8); add a narrow path if it shows in decode time (batch 8).
-                    let params = [code, k as u32, inner as u32];
-                    encoder.set_buffer(1, Some(&output), 0);
-                    encoder.set_bytes(2, 12, params.as_ptr() as *const c_void);
-                    encoder.set_buffer(3, Some(&status), 0);
-                    // The kernel's group reduction assumes exactly 256 threads per row.
-                    encoder.dispatch_thread_groups(
-                        MTLSize::new(rows as u64, 1, 1),
-                        MTLSize::new(256, 1, 1),
-                    );
-                }
-                Op::Binary(_, p) => {
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&output), 0);
-                    encoder.set_bytes(3, (p.len() * 4) as u64, p.as_ptr() as *const c_void);
-                    encoder.set_buffer(4, Some(&status), 0);
-                    encoder.set_bytes(5, 4, &count as *const u32 as *const c_void);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::Gather(_, rows, words) => {
-                    let params = [rows as u32, words as u32];
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&output), 0);
-                    encoder.set_bytes(3, 8, params.as_ptr() as *const c_void);
-                    encoder.set_buffer(4, Some(&status), 0);
-                    encoder.set_bytes(5, 4, &count as *const u32 as *const c_void);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::CastF16(_) | Op::CastF32F16(_) => {
-                    encoder.set_buffer(1, Some(&output), 0);
-                    encoder.set_bytes(2, 4, &count as *const u32 as *const c_void);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::Attention(_, v, positions, _, p) => {
-                    let params = p.map(|value| value as u32);
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&v.buffer), 0);
-                    encoder.set_buffer(3, Some(&positions.buffer), 0);
-                    encoder.set_buffer(4, Some(&output), 0);
-                    encoder.set_bytes(5, 20, params.as_ptr() as *const c_void);
-                    // The kernel's group reduction assumes exactly 256 threads per (query, head).
-                    encoder.dispatch_thread_groups(
-                        MTLSize::new((p[0] * p[1]) as u64, 1, 1),
-                        MTLSize::new(256, 1, 1),
-                    );
-                }
-                Op::Rope(_, tokens, heads, pairs) => {
-                    let params = [tokens as u32, heads as u32, pairs as u32];
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&output), 0);
-                    encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::Concat(_, outer, a_words, b_words) => {
-                    let params = [outer as u32, a_words as u32, b_words as u32];
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&output), 0);
-                    encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
-                    encoder.set_bytes(4, 4, &count as *const u32 as *const c_void);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::MatmulF16T(_, tokens, k, n) => {
-                    // shortcut: one thread per output with a scalar loop; tile it if logits speed matters (batch 8).
-                    let params = [tokens as u32, k as u32, n as u32];
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&output), 0);
-                    encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::Gptq(_, scales, slots, p) => {
-                    // shortcut: one thread per output with a scalar loop; tile it if decode speed matters (batch 8).
-                    let params = p.map(|v| v as u32);
-                    encoder.set_buffer(1, Some(&b?.buffer), 0);
-                    encoder.set_buffer(2, Some(&scales.buffer), 0);
-                    encoder.set_buffer(3, Some(&output), 0);
-                    encoder.set_bytes(4, 24, params.as_ptr() as *const c_void);
-                    // The dense form never reads slots; bind the input so the slot is valid.
-                    encoder.set_buffer(5, Some(&slots.unwrap_or(a).buffer), 0);
-                    encoder.set_buffer(6, Some(&status), 0);
-                    encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
-                }
-                Op::Topk(rows, width, k, indices) => {
-                    // shortcut: one thread per row with k scans; parallelize the row if wide rows matter.
-                    let params = [rows as u32, width as u32, k as u32, u32::from(indices)];
-                    encoder.set_buffer(1, Some(&output), 0);
-                    encoder.set_bytes(2, 16, params.as_ptr() as *const c_void);
-                    encoder.set_buffer(3, Some(&status), 0);
-                    encoder.dispatch_thread_groups(
-                        MTLSize::new(rows.div_ceil(256) as u64, 1, 1),
-                        MTLSize::new(256, 1, 1),
-                    );
-                }
-            }
-            encoder.end_encoding();
+                    Some(())
+                },
+            )?;
+            // The dispatch is queued; a failure here only drops its result.
             #[cfg(test)]
             if super::probe::FAIL.with(|flag| flag.replace(false)) {
                 return None;
             }
-
             #[cfg(test)]
             super::probe::DISPATCHES.with(|count| count.set(count.get() + 1));
-            command.commit();
-            if !completed(command) {
-                return None;
-            }
-            super::totals::add(&super::totals::DISPATCHES, 1);
+            merge_check(&mut checks, &fence, slot);
             Some(Self {
                 buffer: output,
                 len: bytes,
-                status: unsafe { *(status.contents() as *const u32) },
+                checks,
+                ready: OnceLock::new(),
             })
         }
+
+        /// D046: waits for the device work that writes this buffer. The error is the one of the
+        /// earliest failed dispatch in request order that this buffer depends on.
+        pub(crate) fn ready(&self) -> Result<(), LanaError> {
+            let outcome = *self.ready.get_or_init(|| {
+                // Completing the newest batch completes the ones before it in the same wait.
+                if let Some((fence, _)) = self.checks.iter().max_by_key(|(fence, _)| fence.seq) {
+                    fence.finish();
+                }
+                // The earliest batch first, so its failure is the one reported.
+                self.checks
+                    .iter()
+                    .try_for_each(|(fence, slot)| fence.result(*slot))
+            });
+            if outcome.is_err() {
+                // The caller reports it, so it is no longer unreported.
+                super::reported();
+            }
+            outcome
+        }
+    }
+
+    /// D046: queued device work. One command buffer and one compute encoder hold every queued
+    /// dispatch, and each dispatch owns one 4-byte slot of the batch's status buffer. The
+    /// encoder's default serial dispatch type runs dispatches in request order, so each one sees
+    /// the outputs of the ones before it.
+    struct Batch {
+        command: CommandBuffer,
+        encoder: ComputeCommandEncoder,
+        status: Buffer,
+        ops: usize,
+        /// Committed to the device: no more dispatches; it runs while the CPU encodes the next.
+        committed: bool,
+        /// Buffers written by dispatches since the last barrier, by address.
+        written: Vec<usize>,
+        /// Memory charges of queued inputs and outputs, released when the batch completes.
+        keep: Vec<Keep>,
+    }
+
+    impl Batch {
+        fn commit(&mut self) {
+            if !self.committed {
+                self.encoder.end_encoding();
+                self.command.commit();
+                self.committed = true;
+            }
+        }
+    }
+
+    impl Drop for Batch {
+        fn drop(&mut self) {
+            // An encoder must end before release; a batch dropped unsubmitted never runs.
+            if self.command.status() == MTLCommandBufferStatus::NotEnqueued {
+                self.encoder.end_encoding();
+            }
+        }
+    }
+
+    /// One batch: open while dispatches are queued, then the status of each dispatch, or
+    /// `Err` when the command buffer failed. The lock is held while encoding and while
+    /// submitting, so a reader on another thread waits for the result.
+    pub(crate) struct Fence {
+        /// Creation order on its thread; the queue runs batches in this order.
+        seq: u64,
+        open: Mutex<Option<Batch>>,
+        done: OnceLock<Result<Vec<u32>, ()>>,
+    }
+
+    impl Fence {
+        /// Completes this batch and, first, every earlier batch this thread committed, so their
+        /// memory charges are released in order.
+        fn finish(&self) -> &Result<Vec<u32>, ()> {
+            if let Some(done) = self.done.get() {
+                return done;
+            }
+            // D046: one wait per blocking read; the batches before it complete in the same wait.
+            let finished = self
+                .open
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|batch| {
+                    batch.committed
+                        && matches!(
+                            batch.command.status(),
+                            MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+                        )
+                });
+            if !finished {
+                super::totals::add(&super::totals::WAITS, 1);
+            }
+            loop {
+                let earlier = COMMITTED.with(|c| {
+                    let mut c = c.borrow_mut();
+                    match c.front() {
+                        Some(front) if front.seq < self.seq => c.pop_front(),
+                        _ => None,
+                    }
+                });
+                match earlier {
+                    Some(fence) => {
+                        fence.complete();
+                    }
+                    None => break,
+                }
+            }
+            self.complete()
+        }
+
+        fn complete(&self) -> &Result<Vec<u32>, ()> {
+            if let Some(done) = self.done.get() {
+                return done;
+            }
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(batch) = open.take() {
+                let result = submit(batch);
+                if let Some(error) = first_error(&result, usize::MAX) {
+                    super::note_failure(error);
+                }
+                let _ = self.done.set(result);
+            }
+            drop(open);
+            self.done.get().unwrap_or(&Err(()))
+        }
+
+        /// `Ok` when dispatches `0..=slot` all succeeded; waits for the batch first.
+        fn result(&self, slot: usize) -> Result<(), LanaError> {
+            match first_error(self.finish(), slot) {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        }
+
+        /// Whether the batch already completed with dispatches `0..=slot` successful.
+        fn passed(&self, slot: usize) -> bool {
+            self.done
+                .get()
+                .is_some_and(|done| first_error(done, slot).is_none())
+        }
+    }
+
+    /// The error of the earliest failed dispatch in `0..=slot`: an odd status is
+    /// `InvalidParameters` (non-finite result, zero divisor, non-integer id), an even nonzero one
+    /// `Key` (id out of range), and a failed command buffer `UnsupportedOperation`.
+    fn first_error(done: &Result<Vec<u32>, ()>, slot: usize) -> Option<LanaError> {
+        let Ok(statuses) = done else {
+            return Some(LanaError::UnsupportedOperation);
+        };
+        let code = statuses
+            .iter()
+            .take(slot.saturating_add(1))
+            .find(|c| **c != 0)?;
+        Some(if code & 1 == 0 {
+            LanaError::Key
+        } else {
+            LanaError::InvalidParameters
+        })
+    }
+
+    fn submit(mut batch: Batch) -> Result<Vec<u32>, ()> {
+        batch.commit();
+        if !completed(&batch.command) {
+            return Err(());
+        }
+        super::totals::add(&super::totals::DISPATCHES, batch.ops as u64);
+        let words =
+            unsafe { std::slice::from_raw_parts(batch.status.contents() as *const u32, batch.ops) };
+        Ok(words.to_vec())
+    }
+
+    /// Status slots per batch. A full batch is committed without waiting, so the device runs it
+    /// while the CPU encodes the next.
+    const BATCH_OPS: usize = 64;
+
+    static FENCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    thread_local! {
+        // One queue per thread, created on first use; a failed creation is retried next time.
+        static QUEUE: std::cell::RefCell<Option<CommandQueue>> = const { std::cell::RefCell::new(None) };
+        static OPEN: std::cell::RefCell<Option<Arc<Fence>>> = const { std::cell::RefCell::new(None) };
+        /// Batches this thread committed and nobody has completed yet, oldest first.
+        static COMMITTED: std::cell::RefCell<std::collections::VecDeque<Arc<Fence>>> =
+            const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    }
+
+    fn open_batch(device: &DeviceRef) -> Option<Batch> {
+        let zeros = [0u32; BATCH_OPS];
+        let status = unsafe {
+            checked_buffer(
+                device,
+                (BATCH_OPS * 4) as u64,
+                zeros.as_ptr() as *const c_void,
+            )
+        }?;
+        #[cfg(test)]
+        super::probe::ALLOCATIONS.with(|v| v.set(v.get() + 1));
+        let queue = QUEUE.with(|q| {
+            let mut q = q.borrow_mut();
+            if q.is_none() {
+                *q = Some(checked_queue(device)?);
+            }
+            q.clone()
+        })?;
+        let command = checked_command(&queue)?.to_owned();
+        let encoder = checked_encoder(&command)?.to_owned();
+        Some(Batch {
+            command,
+            encoder,
+            status,
+            ops: 0,
+            committed: false,
+            written: Vec::new(),
+            keep: Vec::new(),
+        })
+    }
+
+    /// Encodes one dispatch into this thread's open batch, opening one when none is open or the
+    /// open one was submitted or is full. `None` when a Metal object cannot be created or
+    /// `encode` rejects; nothing is then queued.
+    // The binding's msg_send! expands a cfg the crate does not declare.
+    #[allow(unexpected_cfgs)]
+    fn enqueue(
+        device: &DeviceRef,
+        keep: Vec<Keep>,
+        reads: &[&BufferRef],
+        writes: &BufferRef,
+        encode: impl FnOnce(&ComputeCommandEncoderRef, &BufferRef, u64) -> Option<()>,
+    ) -> Option<(Arc<Fence>, usize)> {
+        let mut current = OPEN.with(|open| open.borrow().clone());
+        if let Some(fence) = &current {
+            let mut open = fence.open.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(batch) = open.as_mut().filter(|batch| batch.ops == BATCH_OPS) {
+                batch.commit();
+                drop(open);
+                COMMITTED.with(|c| c.borrow_mut().push_back(fence.clone()));
+                current = None;
+            }
+        }
+        let fence = match current {
+            Some(fence) if fence.done.get().is_none() => fence,
+            _ => {
+                let fence = Arc::new(Fence {
+                    seq: FENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                    open: Mutex::new(Some(open_batch(device)?)),
+                    done: OnceLock::new(),
+                });
+                OPEN.with(|open| *open.borrow_mut() = Some(fence.clone()));
+                fence
+            }
+        };
+        let mut open = fence.open.lock().unwrap_or_else(|e| e.into_inner());
+        // Another thread submitted this batch since it was looked up: start a new one.
+        let Some(batch) = open.as_mut().filter(|batch| !batch.committed) else {
+            drop(open);
+            OPEN.with(|open| *open.borrow_mut() = None);
+            return enqueue(device, keep, reads, writes, encode);
+        };
+        let slot = batch.ops;
+        // Results are fresh buffers and inputs never change, so the only hazard is reading a
+        // buffer an earlier dispatch in this batch wrote; status slots are distinct per dispatch.
+        if reads
+            .iter()
+            .any(|r| batch.written.contains(&(r.as_ptr() as usize)))
+        {
+            let scope: u64 = 1; // MTLBarrierScopeBuffers
+            let _: () = unsafe { msg_send![&*batch.encoder, memoryBarrierWithScope: scope] };
+            batch.written.clear();
+        }
+        encode(&batch.encoder, &batch.status, (slot * 4) as u64)?;
+        batch.written.push(writes.as_ptr() as usize);
+        batch.ops += 1;
+        batch.keep.extend(keep);
+        drop(open);
+        Some((fence, slot))
+    }
+
+    /// Submits this thread's open batch and waits for it and every batch committed before it.
+    pub(crate) fn flush() {
+        if let Some(fence) = OPEN.with(|open| open.borrow_mut().take()) {
+            fence.finish();
+        }
+        while let Some(fence) = COMMITTED.with(|c| c.borrow_mut().pop_front()) {
+            fence.complete();
+        }
+    }
+
+    /// Adds a dependency on dispatches `0..=slot` of `fence`, keeping one entry per batch (the
+    /// later slot covers the earlier) and dropping batches that already completed successfully.
+    fn merge_check(checks: &mut Vec<(Arc<Fence>, usize)>, fence: &Arc<Fence>, slot: usize) {
+        if fence.passed(slot) {
+            return;
+        }
+        match checks.iter_mut().find(|(f, _)| Arc::ptr_eq(f, fence)) {
+            Some(entry) => entry.1 = entry.1.max(slot),
+            None => checks.push((fence.clone(), slot)),
+        }
+    }
+
+    /// The inputs a dispatch reads.
+    fn op_inputs<'a>(a: &'a ResidentBuffer, op: &Op<'a>) -> Vec<&'a ResidentBuffer> {
+        let mut inputs = vec![a];
+        match *op {
+            Op::Matmul(b, ..)
+            | Op::Binary(b, _)
+            | Op::Gather(b, ..)
+            | Op::Rope(b, ..)
+            | Op::Concat(b, ..)
+            | Op::MatmulF16T(b, ..)
+            | Op::RmsNorm(b, ..)
+            | Op::SiluMul(b, _) => inputs.push(b),
+            Op::Attention(k, v, positions, ..) => inputs.extend([k, v, positions]),
+            Op::Gptq(qweight, scales, slots, _) => {
+                inputs.extend([qweight, scales]);
+                inputs.extend(slots);
+            }
+            Op::Unary(..) | Op::Reduce(..) | Op::CastF16(_) | Op::CastF32F16(_) | Op::Topk(..) => {}
+        }
+        inputs
     }
 
     const SHADER: &str = include_str!("../../../metal/matmul.metal");
@@ -637,18 +1050,22 @@ mod imp {
 #[cfg(not(target_os = "macos"))]
 mod imp {
     #[derive(Debug)]
-    pub struct ResidentBuffer {
-        pub(crate) status: u32,
-    }
+    pub struct ResidentBuffer {}
     impl ResidentBuffer {
         pub fn new(_: &[u8]) -> Option<Self> {
             None
         }
+        pub(crate) fn len(&self) -> usize {
+            unreachable!("Metal unavailable")
+        }
         pub(crate) fn bytes(&self) -> &[u8] {
             unreachable!("Metal unavailable")
         }
-        pub(crate) fn compute(_: &Self, _: super::Op<'_>) -> Option<Self> {
+        pub(crate) fn compute(_: &Self, _: super::Op<'_>, _: Vec<super::Keep>) -> Option<Self> {
             None
+        }
+        pub(crate) fn ready(&self) -> Result<(), lana_bytecode::LanaError> {
+            Ok(())
         }
     }
     pub fn available() -> bool {
@@ -658,9 +1075,65 @@ mod imp {
     pub fn limits() -> Option<[u64; 3]> {
         None
     }
+
+    pub(crate) fn flush() {}
 }
 
+#[cfg(test)]
+pub(crate) use imp::flush;
 pub use imp::ResidentBuffer;
+
+/// A memory charge held by queued device work until it completes (D046).
+pub(crate) type Keep = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+
+thread_local! {
+    /// D046: the first failure read on this thread, reported after the reading instruction.
+    static READ_FAILURE: std::cell::Cell<Option<lana_bytecode::LanaError>> = const { std::cell::Cell::new(None) };
+    /// The first failure in a batch completed on this thread and not yet reported; reported
+    /// before an instruction with an outside effect.
+    static UNREPORTED: std::cell::Cell<Option<lana_bytecode::LanaError>> = const { std::cell::Cell::new(None) };
+}
+
+// Without Metal no batch fails.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn defer(error: lana_bytecode::LanaError) {
+    READ_FAILURE.with(|cell| {
+        if cell.get().is_none() {
+            cell.set(Some(error));
+        }
+    });
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn note_failure(error: lana_bytecode::LanaError) {
+    UNREPORTED.with(|cell| {
+        if cell.get().is_none() {
+            cell.set(Some(error));
+        }
+    });
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn reported() {
+    UNREPORTED.with(|cell| cell.set(None));
+}
+
+/// D046: the failure a device read on this thread observed during the last instruction.
+pub fn take_read_failure() -> Option<lana_bytecode::LanaError> {
+    let error = READ_FAILURE.with(|cell| cell.take());
+    if error.is_some() {
+        UNREPORTED.with(|cell| cell.set(None));
+    }
+    error
+}
+
+/// D046: before an instruction with an outside effect, submits this thread's queued device work
+/// and returns the first failure not yet reported, so no failed result is acted on unseen.
+pub fn settle() -> Option<lana_bytecode::LanaError> {
+    imp::flush();
+    READ_FAILURE.with(|cell| cell.take());
+    UNREPORTED.with(|cell| cell.take())
+}
 
 /// A resident kernel; the buffer named here is the second operand.
 // Without Metal the stub never reads the fields.
@@ -708,6 +1181,10 @@ pub(crate) enum Op<'a> {
     /// D043 topk over the last axis of f32 `[rows, width]`: `(rows, width, k, indices)` writes
     /// the selected values, or their positions as f32 when `indices` is true.
     Topk(usize, usize, usize, bool),
+    /// D046 rms_norm of f32 `[rows, n]`: `(weight, rows, n, eps f32 bits, f16 weight)`.
+    RmsNorm(&'a ResidentBuffer, usize, usize, u32, bool),
+    /// D046 silu_mul: `(u, n)` with `g` the first operand.
+    SiluMul(&'a ResidentBuffer, usize),
 }
 
 pub fn metal_available() -> bool {

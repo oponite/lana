@@ -1465,11 +1465,28 @@ transfer, and a Metal result retains the capabilities of all its Metal
 operands. Every operation that runs on Metal or produces a Metal tensor,
 including views and placing a host-computed result on Metal, first checks the
 capabilities its operands retain; if any is revoked, the operation returns
-`LANA_ERR_CAPABILITY` without a partial result. Revoking `gpu` therefore stops
-further GPU work at the next operation, not only new transfers. Operations that
+`LANA_ERR_CAPABILITY` without a partial result. The check happens when the
+operation is requested. Revoking `gpu` therefore stops every GPU operation
+requested after the revocation, not only new transfers; operations requested
+before it were already authorized and complete. Operations that
 only read Metal values into host values, such as `to_cpu`, printing, element
 reads, and whole-tensor reductions to a number, remain allowed after
-revocation, so values already computed can be recovered. `to_device` is the
+revocation, so values already computed can be recovered.
+
+A Metal operation may return its result before the device has computed it.
+The device work then completes no later than the next operation that reads a
+Metal value into a host value. If a requested Metal operation fails on its
+data, for example with a slot outside its range or a NaN given to `topk`, that
+error is reported by the next read of a Metal value into a host value instead
+of by the operation itself. The reported error is the one of the earliest
+failing operation in request order, and the error code is the same as the CPU
+operation would return. Every read of a result of that failing operation, or of
+any later operation computed together with it, returns that error; no value
+computed from a failed operation ever reaches the host. Before printing, file
+or network I/O, starting or joining a task, or another effect outside the
+program's memory, the device work requested so far completes, and a failure in
+it that no read has reported yet is reported there instead. Type, shape, device,
+capability, and memory checks still fail at the operation itself. `to_device` is the
 only way onto the GPU: the former `gpu_matmul` built-in is retired, the
 compiler no longer accepts it, and existing bytecode that calls it fails with
 `LANA_ERR_CAPABILITY`.
@@ -1480,7 +1497,8 @@ With `--stats`, `lana run` also reports totals for the whole run under
 elements of device-computed tensors read by the CPU, through `to_cpu`,
 printing, element reads, reductions to a number, or a CPU computation on device
 data. Device tensors, including those placed by `to_device`, hold no CPU
-copy, so every CPU read of one counts. The totals are reported only on request and never change
+copy, so every CPU read of one counts. `waits` counts the times the CPU waited
+for requested device work that had not finished. The totals are reported only on request and never change
 results or failures.
 
 A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
@@ -1520,6 +1538,27 @@ identical results for identical inputs; on Metal, an input that differs by
 rounding, such as a matmul result, can change which entries are selected. A
 wrong dtype returns `LANA_ERR_TYPE`. A NaN, a scalar `x`, or an invalid `k`
 returns `LANA_ERR_INVALID_PARAMETERS`.
+
+`rms_norm(x, weight, eps)` normalizes along the last axis. `x` is f32 with at
+least one dimension and a nonzero last-axis size `n`, `weight` is f16 or f32
+`[n]` on `x`'s device, and `eps` is a finite number that is zero or greater.
+Each row is `x / sqrt(s / n + eps) * weight`, where `s` is the sum of the
+squares of the row in f32 and an f16 weight converts exactly to f32. The
+result is f32 with `x`'s shape and device. Non-finite values give IEEE results.
+Metal results may differ from the CPU by f32 rounding, as for sums. A wrong
+dtype returns `LANA_ERR_TYPE`; any other invalid input returns
+`LANA_ERR_INVALID_PARAMETERS`.
+
+`silu_mul(g, u)` returns `g / (1 + exp(-g)) * u` element by element. `g` and
+`u` are f32 tensors with the same shape and device; there is no broadcasting.
+The result is f32 with that shape. Non-finite values give IEEE results. Metal
+results may differ from the CPU by rounding, as for `exp`. A wrong dtype returns `LANA_ERR_TYPE`; a shape or
+device mismatch returns `LANA_ERR_INVALID_PARAMETERS`.
+
+On one device, each row of the result of `gptq_matmul`, `rms_norm`, and
+`attention` depends only on that row's inputs, not on how many rows the call
+holds. Processing tokens together or one at a time therefore gives identical
+results on the same device.
 
 `read_tensor(path, dtype, shape, offset)` reads a tensor from raw bytes.
 `dtype` is `"f32"`, `"f16"`, or `"u32"`; `shape` is an array of nonnegative

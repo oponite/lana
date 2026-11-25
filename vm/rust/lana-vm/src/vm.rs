@@ -710,6 +710,8 @@ pub const LANA_HOST_ROPE: u32 = 225;
 pub const LANA_HOST_ATTENTION: u32 = 226;
 pub const LANA_HOST_TOPK: u32 = 227;
 pub const LANA_HOST_READ_TENSOR: u32 = 228;
+pub const LANA_HOST_RMS_NORM: u32 = 229;
+pub const LANA_HOST_SILU_MUL: u32 = 230;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -1939,6 +1941,8 @@ impl<'a> Vm<'a> {
     /// `wait_task` executes queued tasks inline (its helper mechanism), keeping
     /// `FORK`/`WAIT` correct single-threaded.
     pub fn run(&mut self) -> LanaError {
+        // D046: a run starts with no queued device work or unreported failure from an earlier one.
+        let _ = crate::metal::settle();
         if let Err(info) = lana_bytecode::verifier::verify(&self.chunk) {
             return self.fail(
                 info.code,
@@ -2037,7 +2041,7 @@ impl<'a> Vm<'a> {
             }
             self.ip += 1;
             self.opcode_counts[instruction.opcode as usize] += 1;
-            let error = self.execute(&instruction);
+            let error = self.execute_settled(&instruction);
             if error != LanaError::Ok {
                 // The C11 VM passes `lana_error_name(error)` as the message
                 // when an opcode fails without a more specific one. `HOST_CALL
@@ -2957,7 +2961,7 @@ impl<'a> Vm<'a> {
             let instruction = self.chunk.code[self.ip];
             self.ip += 1;
             self.opcode_counts[instruction.opcode as usize] += 1;
-            let error = self.execute(&instruction);
+            let error = self.execute_settled(&instruction);
             if error != LanaError::Ok {
                 self.frames.truncate(saved_frame_count);
                 self.ip = saved_ip;
@@ -6403,6 +6407,21 @@ impl<'a> Vm<'a> {
     }
 
     /// Dispatch one instruction, mirroring the `switch` in `lana_vm_run`.
+    /// D046: queued device work settles before an instruction with an outside effect, and a
+    /// device read of a failed dispatch fails the instruction that read it.
+    fn execute_settled(&mut self, ins: &Instruction) -> LanaError {
+        if object_effects::outside_effect(ins) {
+            if let Some(error) = crate::metal::settle() {
+                return error;
+            }
+        }
+        let error = self.execute(ins);
+        match crate::metal::take_read_failure() {
+            Some(failure) if error == LanaError::Ok => failure,
+            _ => error,
+        }
+    }
+
     fn execute(&mut self, ins: &Instruction) -> LanaError {
         // Scratch capacity is charged to the heap; retain tracing headroom.
         let allocated = self.allocated_bytes();
@@ -15030,7 +15049,9 @@ impl<'a> Vm<'a> {
             | LANA_HOST_ROPE
             | LANA_HOST_ATTENTION
             | LANA_HOST_TOPK
-            | LANA_HOST_READ_TENSOR => self.host_tensor(host_id, arguments, out),
+            | LANA_HOST_READ_TENSOR
+            | LANA_HOST_RMS_NORM
+            | LANA_HOST_SILU_MUL => self.host_tensor(host_id, arguments, out),
             LANA_HOST_DENSITY_OPERATOR => {
                 if argc != 1 {
                     return LanaError::Type;
@@ -25953,13 +25974,16 @@ mod tests {
             &probe::READS,
             &probe::UPLOAD_BYTES,
             &probe::ALLOCATIONS,
+            &probe::COMPLETIONS,
         ] {
             counter.with(|v| v.set(0));
         }
         assert_eq!(run_chunk(&source), (LanaError::Ok, "[[11], [0]]".into()));
         assert_eq!(probe::DISPATCHES.with(|v| v.get()), 3);
         assert_eq!(probe::UPLOAD_BYTES.with(|v| v.get()), 56);
-        assert_eq!(probe::ALLOCATIONS.with(|v| v.get()), 9);
+        // D046: three inputs, three outputs and one shared status buffer; one wait, at to_cpu.
+        assert_eq!(probe::ALLOCATIONS.with(|v| v.get()), 7);
+        assert_eq!(probe::COMPLETIONS.with(|v| v.get()), 1);
         // Only the explicit to_cpu readback of the two output elements.
         assert_eq!(probe::READS.with(|v| v.get()), 2);
         // A command-buffer completion failure reaches the VM, and the next run recovers.

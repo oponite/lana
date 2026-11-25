@@ -168,6 +168,29 @@ kernel void resident_reduce(const device float* x [[buffer(0)]], device float* y
     if (t == 0) { y[row] = ldexp(op == 1 ? sum / float(k) : sum, e); }
 }
 
+// resident_reduce for short rows (k <= 32, not softmax): one thread per output, the same two
+// passes in index order. The path depends only on k, so a row's result never depends on the
+// row count (D046).
+kernel void resident_reduce_narrow(const device float* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], constant uint& rows [[buffer(4)]], uint row [[thread_position_in_grid]]) {
+    if (row >= rows) { return; }
+    uint op = p[0], k = p[1], inner = p[2];
+    const device float* r = x + ((ulong)(row / inner) * k) * inner + row % inner;
+    float acc = op == 2 ? -INFINITY : op == 3 ? INFINITY : 0.0f;
+    for (uint j = 0; j < k; j++) {
+        float v = r[(ulong)j * inner];
+        if (!isfinite(v)) { atomic_store_explicit(status, 1u, memory_order_relaxed); }
+        acc = op == 2 ? fmax(acc, v) : op == 3 ? fmin(acc, v) : fmax(acc, fabs(v));
+    }
+    if (op >= 2) {
+        y[row] = acc;
+        return;
+    }
+    int e = acc > 0.0f ? ilogb(acc) : 0;
+    float sum = 0.0f;
+    for (uint j = 0; j < k; j++) { sum += ldexp(r[(ulong)j * inner], -e); }
+    y[row] = ldexp(op == 1 ? sum / float(k) : sum, e);
+}
+
 // Copies 16-bit words, so F16 and F32 rows stay bit-exact. p is [table rows, words per row]; ids are f32.
 kernel void resident_gather(const device ushort* table [[buffer(0)]], const device float* ids [[buffer(1)]], device ushort* y [[buffer(2)]], constant uint* p [[buffer(3)]], device atomic_uint* status [[buffer(4)]], constant uint& n [[buffer(5)]], uint i [[thread_position_in_grid]]) {
     if (i >= n) { return; }
@@ -188,26 +211,48 @@ kernel void resident_gather(const device ushort* table [[buffer(0)]], const devi
 }
 
 // Router and lm_head: f32 x [tokens, k] times the transpose of a row-major f16 weight [n, k].
-// p = [tokens, k, n]; one thread per output, summed in index order.
-kernel void resident_matmul_f16t(const device float* x [[buffer(0)]], const device half* w [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+// p = [tokens, k, n]. One SIMD group per output: lane l sums its share of the output's contiguous
+// weight row (4-element blocks when k is a multiple of 4), then simd_sum adds the 32 lanes. Each output's summation order depends
+// only on k, never on the row count (D046).
+kernel void resident_matmul_f16t(const device float* x [[buffer(0)]], const device half* w [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint part [[simdgroup_index_in_threadgroup]]) {
     uint k = p[1], n = p[2];
+    uint i = group * 8u + part;
     if (i >= p[0] * n) { return; }
     const device float* row = x + (i / n) * k;
     const device half* column = w + (i % n) * k;
     float acc = 0.0f;
-    for (uint j = 0; j < k; ++j) {
-        acc += row[j] * float(column[j]);
+    if (k % 4u == 0u) {
+        // Lane l sums 4-element blocks b = l, l + 32, ..., each in index order.
+        const device float4* row4 = (const device float4*)row;
+        const device half4* column4 = (const device half4*)column;
+        for (uint b = lane; b < k / 4u; b += 32u) {
+            float4 a = row4[b], c = float4(column4[b]);
+            acc += a.x * c.x;
+            acc += a.y * c.y;
+            acc += a.z * c.z;
+            acc += a.w * c.w;
+        }
+    } else {
+        for (uint j = lane; j < k; j += 32u) {
+            acc += row[j] * float(column[j]);
+        }
     }
-    y[i] = acc;
+    acc = simd_sum(acc);
+    if (lane == 0) { y[i] = acc; }
 }
 
-// D039 GPTQ 4-bit matmul, decoded while summing: one thread per output, summed in index order.
+// D039 GPTQ 4-bit matmul, decoded while summing. One 256-thread group computes 32 adjacent outputs
+// of one row: lane l of SIMD group g sums words r = g, g + 8, ... of output o = tile * 32 + l (so a
+// SIMD group reads 32 adjacent words), then the 8 partial sums are added in order g = 0..7. Each
+// output's summation order depends only on n, never on the row count (D046).
 // p = [tokens, n, m, k, experts, per_slot]; y[t, o] = sum_i x[t, i] * scale[i / 128, o] * (q[i, o] - 8).
 // k = 0 is the dense form. Otherwise output row t * k + j uses stacked expert slots[t * k + j],
 // and with per_slot = 1 (D043) it reads input row t * k + j of x [tokens, k, n] instead of row t.
-kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint* qweight [[buffer(1)]], const device half* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], uint i [[thread_position_in_grid]]) {
+kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint* qweight [[buffer(1)]], const device half* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint part [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float partial[8][32];
     uint n = p[1], m = p[2], k = p[3];
-    uint row_index = i / m, o = i % m;
+    uint tiles = (m + 31u) / 32u;
+    uint row_index = group / tiles, o = (group % tiles) * 32u + lane;
     if (row_index >= p[0] * max(k, 1u)) { return; }
     uint token = row_index, expert = 0;
     if (k != 0) {
@@ -216,9 +261,10 @@ kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint
         uint bits = as_type<uint>(slot);
         // The host's checks, as in resident_gather: a non-integer slot (a subnormal included) is
         // InvalidParameters, a slot outside [0, experts) is Key, and the first bad slot decides.
+        // Every thread of the group sees the same slot, so the whole group returns together.
         bool fraction = !isfinite(slot) || floor(slot) != slot || ((bits & 0x7f800000u) == 0u && (bits & 0x7fffffu) != 0u);
         if (fraction || slot < 0.0f || slot >= float(p[4])) {
-            if (o == 0) { atomic_fetch_max_explicit(status, ((0x40000000u - row_index) << 1) | (fraction ? 1u : 0u), memory_order_relaxed); }
+            if (o == 0 && part == 0) { atomic_fetch_max_explicit(status, ((0x40000000u - row_index) << 1) | (fraction ? 1u : 0u), memory_order_relaxed); }
             return;
         }
         expert = uint(slot);
@@ -227,14 +273,71 @@ kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint
     }
     const device float* row = x + (p[5] != 0u ? row_index : token) * n;
     float acc = 0.0f;
-    for (uint r = 0; r < n / 8; ++r) {
-        uint word = qweight[r * m + o];
-        float scale = float(scales[(r / 16) * m + o]);
-        for (uint j = 0; j < 8; ++j) {
-            acc += row[8 * r + j] * (scale * float(int((word >> (4 * j)) & 15u) - 8));
+    if (o < m) {
+        for (uint r = part; r < n / 8; r += 8u) {
+            uint word = qweight[r * m + o];
+            float scale = float(scales[(r / 16) * m + o]);
+            for (uint j = 0; j < 8; ++j) {
+                acc += row[8 * r + j] * (scale * float(int((word >> (4 * j)) & 15u) - 8));
+            }
         }
     }
-    y[i] = acc;
+    partial[part][lane] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (part == 0 && o < m) {
+        float total = partial[0][lane];
+        for (uint g = 1; g < 8; ++g) { total += partial[g][lane]; }
+        y[row_index * m + o] = total;
+    }
+}
+
+// resident_gptq for m a multiple of 4. A 256-thread group computes 16 adjacent outputs of one row:
+// thread (part, lane) with part = t / 4 and lane = t % 4 computes outputs o..o+3 (o = tile * 16 +
+// 4 lane) over word rows r = part, part + 64, ..., j in order, from one uint4 load per word row;
+// then the 64 partial sums are added in order part = 0..63. Each output's summation order depends
+// only on n, never on the row count (D046). Small groups keep narrow projections parallel.
+kernel void resident_gptq4(const device float* x [[buffer(0)]], const device uint4* qweight [[buffer(1)]], const device half4* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float4 partial[64][4];
+    uint part = t / 4u, lane = t % 4u;
+    uint n = p[1], m = p[2], k = p[3];
+    uint m4 = m / 4u;
+    uint tiles = (m4 + 3u) / 4u;
+    uint row_index = group / tiles, o4 = (group % tiles) * 4u + lane;
+    if (row_index >= p[0] * max(k, 1u)) { return; }
+    uint token = row_index;
+    if (k != 0) {
+        token = row_index / k;
+        float slot = slots[row_index];
+        uint bits = as_type<uint>(slot);
+        bool fraction = !isfinite(slot) || floor(slot) != slot || ((bits & 0x7f800000u) == 0u && (bits & 0x7fffffu) != 0u);
+        if (fraction || slot < 0.0f || slot >= float(p[4])) {
+            if (o4 == 0 && part == 0) { atomic_fetch_max_explicit(status, ((0x40000000u - row_index) << 1) | (fraction ? 1u : 0u), memory_order_relaxed); }
+            return;
+        }
+        uint expert = uint(slot);
+        qweight += expert * (n / 8) * m4;
+        scales += expert * (n / 128) * m4;
+    }
+    const device float* row = x + (p[5] != 0u ? row_index : token) * n;
+    float4 acc = 0.0f;
+    if (o4 < m4) {
+        for (uint r = part; r < n / 8; r += 64u) {
+            uint4 word = qweight[r * m4 + o4];
+            float4 scale = float4(scales[(r / 16) * m4 + o4]);
+            for (uint j = 0; j < 8; ++j) {
+                // q - 8, exactly: the nibble in the low mantissa bits of 2^23, minus 2^23 + 8.
+                float4 q = as_type<float4>(((word >> (4 * j)) & 15u) | 0x4B000000u) - 8388616.0f;
+                acc += row[8 * r + j] * (scale * q);
+            }
+        }
+    }
+    partial[part][lane] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (part == 0 && o4 < m4) {
+        float4 total = partial[0][lane];
+        for (uint g = 1; g < 64; ++g) { total += partial[g][lane]; }
+        ((device float4*)(y + row_index * m))[o4] = total;
+    }
 }
 
 // F32 to F16 with round-to-nearest-even; overflow becomes infinity, as on the host.
@@ -264,37 +367,118 @@ kernel void resident_rope(const device float* x [[buffer(0)]], const device floa
     y[second] = b * cs.x + a * cs.y;
 }
 
-// D043 topk over the last axis of f32 [rows, width], one thread per row. Values compare as
-// order-preserving integer keys of their bits, so subnormals are never flushed, and -0 keys as +0.
-// p = [rows, width, k, write_indices]. A NaN anywhere in the row sets status 1.
+// D043 topk over the last axis of f32 [rows, width], one 256-thread group per row. Values compare
+// as order-preserving integer keys of their bits, so subnormals are never flushed, and -0 keys as
+// +0. p = [rows, width, k, write_indices]. A NaN anywhere in the row sets status 1.
 static uint topk_key(uint bits) {
     if (bits == 0x80000000u) { bits = 0u; }
     return (bits & 0x80000000u) != 0u ? ~bits : bits | 0x80000000u;
 }
 
-kernel void resident_topk(const device uint* x [[buffer(0)]], device uint* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], uint r [[thread_position_in_grid]]) {
+kernel void resident_topk(const device uint* x [[buffer(0)]], device uint* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], uint r [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup uint keys[256];
+    threadgroup uint index[256];
+    threadgroup bool nan;
     uint width = p[1], k = p[2];
-    if (r >= p[0]) { return; }
     const device uint* row = x + r * width;
-    for (uint i = 0; i < width; i++) {
-        if ((row[i] & 0x7fffffffu) > 0x7f800000u) { atomic_store_explicit(status, 1u, memory_order_relaxed); return; }
+    if (t == 0u) { nan = false; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint i = t; i < width; i += 256u) {
+        if ((row[i] & 0x7fffffffu) > 0x7f800000u) { nan = true; }
     }
-    // Rank j takes the first entry, scanning upward, with the largest key ordered after rank j - 1:
-    // a smaller key, or an equal key at a higher position.
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (nan) {
+        if (t == 0u) { atomic_store_explicit(status, 1u, memory_order_relaxed); }
+        return;
+    }
+    // Rank j takes the largest key ordered after rank j - 1 (a smaller key, or an equal key at a
+    // higher position), and among equal keys the lowest position: each thread finds its best over
+    // a strided share of the row, then the group reduces the candidates.
     uint last = 0u, last_key = 0u;
     for (uint j = 0; j < k; j++) {
         uint best = width, best_key = 0u;
-        for (uint i = 0; i < width; i++) {
+        for (uint i = t; i < width; i += 256u) {
             uint key = topk_key(row[i]);
             bool after = j == 0u || key < last_key || (key == last_key && i > last);
             if (after && (best == width || key > best_key)) { best = i; best_key = key; }
         }
-        y[r * k + j] = p[3] != 0u ? as_type<uint>(float(best)) : row[best];
+        keys[t] = best_key;
+        index[t] = best;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint stride = 128u; stride > 0u; stride >>= 1) {
+            if (t < stride) {
+                uint other = index[t + stride], other_key = keys[t + stride];
+                bool better = other != width && (index[t] == width || other_key > keys[t] || (other_key == keys[t] && other < index[t]));
+                if (better) { keys[t] = other_key; index[t] = other; }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        last = index[0];
+        last_key = keys[0];
+        if (t == 0u) { y[r * k + j] = p[3] != 0u ? as_type<uint>(float(last)) : row[last]; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+
+// resident_topk for rows up to 4,096 wide (the MoE router): one 32-lane SIMD group per row,
+// reduced with shuffles instead of group barriers. (key, position) is a total order, so every lane
+// ends with the same pick and the result equals the 256-thread kernel's.
+kernel void resident_topk_simd(const device uint* x [[buffer(0)]], device uint* y [[buffer(1)]], constant uint* p [[buffer(2)]], device atomic_uint* status [[buffer(3)]], uint r [[threadgroup_position_in_grid]], uint t [[thread_index_in_simdgroup]]) {
+    uint width = p[1], k = p[2];
+    const device uint* row = x + r * width;
+    bool nan = false;
+    for (uint i = t; i < width; i += 32u) { nan = nan || (row[i] & 0x7fffffffu) > 0x7f800000u; }
+    if (simd_any(nan)) {
+        if (t == 0u) { atomic_store_explicit(status, 1u, memory_order_relaxed); }
+        return;
+    }
+    uint last = 0u, last_key = 0u;
+    for (uint j = 0; j < k; j++) {
+        uint best = width, best_key = 0u;
+        for (uint i = t; i < width; i += 32u) {
+            uint key = topk_key(row[i]);
+            bool after = j == 0u || key < last_key || (key == last_key && i > last);
+            if (after && (best == width || key > best_key)) { best = i; best_key = key; }
+        }
+        for (uint mask = 16u; mask > 0u; mask >>= 1) {
+            uint other = simd_shuffle_xor(best, mask), other_key = simd_shuffle_xor(best_key, mask);
+            bool better = other != width && (best == width || other_key > best_key || (other_key == best_key && other < best));
+            if (better) { best = other; best_key = other_key; }
+        }
         last = best;
         last_key = best_key;
+        if (t == 0u) { y[r * k + j] = p[3] != 0u ? as_type<uint>(float(last)) : row[last]; }
     }
 }
 
 kernel void resident_cast_f16_f32(const device half* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint& n [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     if (i < n) { y[i] = float(x[i]); }
+}
+
+// D046 rms_norm along the last axis of f32 [rows, n], one 256-thread group per row. Thread t sums
+// the squares of elements t, t + 256, ... in order, then the group adds the 256 partial sums in a
+// fixed tree, so a row's result never depends on the row count. p = [n, eps bits, f16 weight].
+kernel void resident_rms_norm(const device float* x [[buffer(0)]], const device uchar* w [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint r [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float partial[256];
+    uint n = p[0];
+    float eps = as_type<float>(p[1]);
+    const device float* row = x + r * n;
+    float s = 0.0f;
+    for (uint i = t; i < n; i += 256u) { s += row[i] * row[i]; }
+    partial[t] = s;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint stride = 128u; stride > 0u; stride >>= 1) {
+        if (t < stride) { partial[t] += partial[t + stride]; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    float d = sqrt(partial[0] / float(n) + eps);
+    for (uint i = t; i < n; i += 256u) {
+        float wi = p[2] != 0u ? float(((const device half*)w)[i]) : ((const device float*)w)[i];
+        y[r * n + i] = row[i] / d * wi;
+    }
+}
+
+// D046 silu_mul: g / (1 + exp(-g)) * u element by element.
+kernel void resident_silu_mul(const device float* g [[buffer(0)]], const device float* u [[buffer(1)]], device float* y [[buffer(2)]], constant uint& n [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    if (i < n) { y[i] = g[i] / (1.0f + exp(-g[i])) * u[i]; }
 }

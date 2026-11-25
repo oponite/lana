@@ -20,6 +20,30 @@ pub(super) fn instruction_effect(ins: &Instruction) -> Result<u32, LanaError> {
     })
 }
 
+/// D046: whether an instruction acts outside the VM's memory (printing, I/O, tasks, external
+/// calls, persistent stores), so queued device work must settle first. In-memory updates such as
+/// map and index writes do not count, nor does `assert`, whose failure carries only its message.
+pub(super) fn outside_effect(ins: &Instruction) -> bool {
+    let name = lana_bytecode::assembler::HOST_CALL_NAMES
+        .get(ins.b as usize)
+        .copied();
+    if ins.opcode == OpCode::HostCall && name == Some("assert") {
+        return false;
+    }
+    let Ok(effect) = instruction_effect(ins) else {
+        return false;
+    };
+    if effect & (4 | 16 | 32) != 0 {
+        return true;
+    }
+    effect & 8 != 0
+        && ins.opcode == OpCode::HostCall
+        && !matches!(
+            name,
+            Some("map_set") | Some("index_set") | Some("array_push")
+        )
+}
+
 fn host_effect(id: u32) -> u32 {
     match lana_bytecode::assembler::HOST_CALL_NAMES
         .get(id as usize)
@@ -150,6 +174,8 @@ fn host_effect(id: u32) -> u32 {
         | Some("rope")
         | Some("attention")
         | Some("topk")
+        | Some("rms_norm")
+        | Some("silu_mul")
         | Some("rules_learn")
         | Some("rules_predict")
         | Some("trees_fit")

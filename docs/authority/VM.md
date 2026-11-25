@@ -21,7 +21,14 @@ and precision in provenance. It never weakens validation, cancellation checks,
 or the global memory and instruction budgets. All device work passes through one
 internal entry point that checks retained capabilities before any upload or
 dispatch; the entry point is backend-neutral so a later backend implements the
-same checks.
+same checks. Device work is queued and submitted in fixed-size batches; a full
+batch is submitted without waiting, so the device runs it while the next is
+encoded, and the VM waits only when a host read needs a device value or an
+instruction has an outside effect. Dispatches in a batch may overlap except
+where one reads a result an earlier one wrote. Queued work keeps the memory of its inputs and outputs charged against
+the memory limit until the device completes it, even when the program has
+dropped those tensors. Each queued operation records its own status, and the
+first failure in request order is reported at the read, as `SPEC.md` states.
 
 Reverse-mode differentiation reuses the derivation DAG and shared immutable
 operation metadata. Training history, optimizer state, inference state,

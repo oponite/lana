@@ -604,7 +604,7 @@ pub enum TensorDevice {
     Metal,
 }
 
-// Metal results are published only after synchronous command completion.
+// Reading a device result's bytes waits for the queued work that writes it (D046).
 #[derive(Debug)]
 pub(crate) enum TensorStorage {
     Host(crate::heap::Buffer<u8>),
@@ -613,6 +613,15 @@ pub(crate) enum TensorStorage {
 impl PartialEq for TensorStorage {
     fn eq(&self, other: &Self) -> bool {
         self[..] == other[..]
+    }
+}
+impl TensorStorage {
+    /// The byte length, without waiting for queued device work (D046); reading the bytes waits.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Host(bytes) => bytes.len(),
+            Self::Device(buffer) => buffer.len(),
+        }
     }
 }
 impl std::ops::Deref for TensorStorage {

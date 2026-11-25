@@ -211,8 +211,15 @@ Metal from a converted 15.6 GB copy in `~/.cache/lana-gpu/stacked`
 every stage of every layer within bound; logits within 8.6e-5 of f64 on Lana's routing; cached equals
 whole bit for bit. macOS 177/177 suite and 350 VM tests; Linux 321 VM tests.
 
-**Resume here:** the ten-batch Metal plan is complete. Remaining limits are listed at the end of
-batch 10 in LANA_GPU_BACKEND.md; choosing what comes next is the user's call.
+Batch 11 is done (2026-11-25, uncommitted): queued device work with one wait per
+decode token, `rms_norm` and `silu_mul` built-ins (host IDs 229, 230, D046), and
+faster kernels. Decode is about 14 ms per token (71 tokens/s) with all weights
+resident; the 80 tokens/s target is not met. Record: LANA_GPU_BACKEND.md batch 11.
+
+**Resume here:** the Accelana roadmap (items 3 to 7 after batch 11): expert
+streaming, one Lana weight format (safetensors, decided), long context, the
+Accelana engine interface, gpt-oss. Remaining speed levers: merging gate and up
+(needs the weight format), a 4-bit lm_head, and fewer small dispatches.
 The batch 6 to 10 slice records are in `LANA_GPU_BACKEND.md` under each batch.
 New device code must go through `promote_device`/`device_dispatch` and
 `inherit_device` so revocation keeps working.

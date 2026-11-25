@@ -37,11 +37,12 @@ fn qwen_show(trace) {
 
 // Token ids (an array of numbers) at consecutive positions from `start`, through every layer.
 // `ks` and `vs` hold each layer's KV cache and are updated in place. With `show`, prints every
-// layer's trace.
-fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show) {
+// layer's trace. Each layer's KV range checks go into `ranges` for kv_settle.
+fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show, ranges) {
     let x = cast(gather(m["embed"], qwen_place(tensor(ids, dtype: "f32"), dev, token), 0), "f32");
     let positions = qwen_place(tensor(qwen_span(start, start + array_length(ids)), dtype: "f32"), dev, token);
     let trace = map_new();
+    trace["ranges"] = ranges;
     let l = 0;
     while (l < array_length(layers)) {
         let r = qwen_layer(x, positions, ks[l], vs[l], layers[l], c, trace);
@@ -55,7 +56,7 @@ fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show) {
 }
 
 fn qwen_logits(h, m) {
-    return matmul(rms_norm(h, m["norm"]), transpose(m["lm_head"]));
+    return matmul(rms_norm(h, m["norm"], 0.000001), transpose(m["lm_head"]));
 }
 
 fn qwen_member(values, x) {
@@ -80,7 +81,8 @@ fn qwen_generate(prompt, max_new, stops, layers, m, c, dev, token) {
         l = l + 1;
     }
     let n = array_length(prompt);
-    let h = qwen_stack(prompt, 0, ks, vs, layers, m, c, dev, token, false);
+    let ranges = [];
+    let h = qwen_stack(prompt, 0, ks, vs, layers, m, c, dev, token, false, ranges);
     let last = gather(h, qwen_place(tensor([n - 1], dtype: "f32"), dev, token), 0);
     let out = [];
     let rows = [];
@@ -88,12 +90,15 @@ fn qwen_generate(prompt, max_new, stops, layers, m, c, dev, token) {
     while (running) {
         let logits = qwen_logits(last, m);
         array_push(rows, logits);
+        // The token's one device read; the range checks then read completed work.
         let id = topk(logits, 1)[1][0, 0];
+        kv_settle(ranges);
+        ranges = [];
         array_push(out, id);
         if (array_length(out) == max_new) { running = false; }
         if (qwen_member(stops, id)) { running = false; }
         if (running) {
-            last = qwen_stack([id], n + array_length(out) - 1, ks, vs, layers, m, c, dev, token, false);
+            last = qwen_stack([id], n + array_length(out) - 1, ks, vs, layers, m, c, dev, token, false, ranges);
         }
     }
     return [out, rows];
@@ -109,7 +114,10 @@ fn qwen_whole(ids, from, layers, m, c, dev, token, show) {
         array_push(vs, qwen_empty(c, dev, token));
         l = l + 1;
     }
-    let h = qwen_stack(ids, 0, ks, vs, layers, m, c, dev, token, show);
+    let ranges = [];
+    let h = qwen_stack(ids, 0, ks, vs, layers, m, c, dev, token, show, ranges);
     let picked = qwen_place(tensor(qwen_span(from, array_length(ids)), dtype: "f32"), dev, token);
-    return qwen_logits(gather(h, picked, 0), m);
+    let logits = qwen_logits(gather(h, picked, 0), m);
+    kv_settle(ranges);
+    return logits;
 }
