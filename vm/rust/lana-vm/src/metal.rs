@@ -434,11 +434,15 @@ mod imp {
                     {
                         return None;
                     }
-                    let name = match (op.scratch_bytes() > 0, half) {
-                        (true, true) => "resident_attention_split_f16",
-                        (true, false) => "resident_attention_split_f32",
-                        (false, true) => "resident_attention_f16",
-                        (false, false) => "resident_attention_f32",
+                    // Unsplit calls take all query heads of a KV head in one group when they fit.
+                    let grouped = heads / kv_heads <= 8;
+                    let name = match (op.scratch_bytes() > 0, grouped, half) {
+                        (true, _, true) => "resident_attention_split_f16",
+                        (true, _, false) => "resident_attention_split_f32",
+                        (false, true, true) => "resident_attention_heads_f16",
+                        (false, true, false) => "resident_attention_heads_f32",
+                        (false, false, true) => "resident_attention_f16",
+                        (false, false, false) => "resident_attention_f32",
                     };
                     (name, Some(k))
                 }
@@ -677,15 +681,18 @@ mod imp {
                                     encoder.use_resource(&bv.buffer, MTLResourceUsage::Read);
                                 }
                             }
-                            // The kernel's group reduction assumes exactly 256 threads per group:
-                            // one group per (query, head), or per (query, head, slice) when split.
-                            let slices = if partial.is_some() {
-                                p[4].div_ceil(256)
+                            // The kernel's group reduction assumes exactly 256 threads per group: one
+                            // group per (query, head, slice) when split, per (query, KV head) for
+                            // grouped heads, otherwise per (query, head).
+                            let groups = if partial.is_some() {
+                                p[0] * p[1] * p[4].div_ceil(256)
+                            } else if p[1] / p[2] <= 8 {
+                                p[0] * p[2]
                             } else {
-                                1
+                                p[0] * p[1]
                             };
                             encoder.dispatch_thread_groups(
-                                MTLSize::new((p[0] * p[1] * slices) as u64, 1, 1),
+                                MTLSize::new(groups as u64, 1, 1),
                                 MTLSize::new(256, 1, 1),
                             );
                             if let Some(partial) = partial {

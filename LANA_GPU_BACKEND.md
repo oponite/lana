@@ -1706,6 +1706,20 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
     | 4,000 tokens | 50.2 s (80 tokens/s) | 29 ms (46) |
     | 8,000 tokens | 186 s (43 tokens/s) | 39 ms (80) |
 
+11. Grouped query heads (VM only): unsplit attention runs one group per
+    (token, KV head) for all of its query heads (at most 8), reading each
+    key and value row once; every head's arithmetic and order are
+    unchanged, so rows equal the other kernels' bit for bit (both Rust
+    tests pass with it on the prompt path; a final-divide mutation was
+    caught; the 1,000-token hash is unchanged). Prompts: 8,000 tokens 167 s
+    (186), 4,000 tokens 51.5 s (50.2), 1,000 tokens 7.0 s (6.5, possibly
+    noise). Attention alone for one 512-token chunk over 48 layers: 0.6 s
+    at 512 keys, 7.4 s at 4,096, 14.9 s at 8,000, so attention is about
+    120 s of the 8,000-token prompt, at roughly 0.2 TFLOPS (estimate).
+    Parked: attention on the simdgroup matrix units; decode would have to
+    use the same matrix arithmetic (a padded query tile) to stay bit for
+    bit equal to prompts.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

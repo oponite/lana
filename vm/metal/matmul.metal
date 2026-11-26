@@ -153,6 +153,93 @@ static void attention_group(const device float* q, const device KV* k, const dev
     if (t < d) { y[(ulong)group * d + t] = A / Z; }
 }
 
+// group_reduce over g lanes of 256 values at once (scratch holds g * 256), each lane combined in the same order.
+static void group_reduce_heads(threadgroup float* scratch, uint t, uint g, thread float* v, uint how) {
+    for (uint h = 0; h < g; ++h) { scratch[h * 256 + t] = v[h]; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint s = 128; s > 0; s >>= 1) {
+        if (t < s) {
+            for (uint h = 0; h < g; ++h) {
+                float a = scratch[h * 256 + t], b = scratch[h * 256 + t + s];
+                scratch[h * 256 + t] = how == 0 ? a + b : fmax(a, b);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (uint h = 0; h < g; ++h) { v[h] = scratch[h * 256]; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+}
+
+// One group per (token, KV head) for all g = heads / kv_heads <= 8 query heads that share it: each key and value
+// row is read once for the g heads. Every head's arithmetic is attention_slice's and attention_fold's, in the same
+// order, so its row equals the other kernels' bit for bit.
+template <typename KV>
+static void attention_heads(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* y, constant uint* p, constant AttentionSlice* table, uint group, uint t, threadgroup float* queries, threadgroup float* scratch, threadgroup float* weights) {
+    uint heads = p[1], kv_heads = p[2], d = p[3], g = heads / kv_heads;
+    uint token = group / kv_heads, kv = group % kv_heads;
+    uint last = uint(positions[token]);
+    const device float* first = q + ((ulong)token * heads + kv * g) * d;
+    for (uint i = t; i < g * d; i += 256) { queries[i] = first[i]; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float scale = 1.0f / precise::sqrt(float(d));
+    float M[8], Z[8], A[8];
+    for (uint h = 0; h < g; ++h) { M[h] = -INFINITY; Z[h] = 0.0f; A[h] = 0.0f; }
+    for (uint start = 0; start <= last; start += 256) {
+        const device KV* ks;
+        const device KV* vs;
+        attention_rows<KV>(k, v, p, table, start, ks, vs);
+        uint j = start + t;
+        bool valid = j <= last;
+        float s[8];
+        for (uint h = 0; h < g; ++h) { s[h] = -INFINITY; }
+        if (valid) {
+            const device KV* key = ks + ((ulong)t * kv_heads + kv) * d;
+            float dot[8];
+            for (uint h = 0; h < g; ++h) { dot[h] = 0.0f; }
+            for (uint e = 0; e < d; ++e) {
+                float x = float(key[e]);
+                for (uint h = 0; h < g; ++h) { dot[h] = fma(queries[h * d + e], x, dot[h]); }
+            }
+            for (uint h = 0; h < g; ++h) { s[h] = dot[h] * scale; }
+        }
+        float m[8], z[8], a[8];
+        for (uint h = 0; h < g; ++h) { m[h] = s[h]; }
+        group_reduce_heads(scratch, t, g, m, 2);
+        for (uint h = 0; h < g; ++h) {
+            z[h] = valid ? precise::exp(s[h] - m[h]) : 0.0f;
+            weights[h * 256 + t] = z[h];
+        }
+        group_reduce_heads(scratch, t, g, z, 0);
+        for (uint h = 0; h < g; ++h) { a[h] = 0.0f; }
+        if (t < d) {
+            uint count = min(256u, last + 1 - start);
+            for (uint i = 0; i < count; ++i) {
+                float x = float(vs[((ulong)i * kv_heads + kv) * d + t]);
+                for (uint h = 0; h < g; ++h) { a[h] = fma(weights[h * 256 + i], x, a[h]); }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint h = 0; h < g; ++h) { attention_fold(M[h], Z[h], A[h], m[h], z[h], a[h]); }
+    }
+    if (t < d) {
+        for (uint h = 0; h < g; ++h) { y[((ulong)token * heads + kv * g + h) * d + t] = A[h] / Z[h]; }
+    }
+}
+
+kernel void resident_attention_heads_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], constant AttentionSlice* table [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float queries[8 * 256];
+    threadgroup float scratch[8 * 256];
+    threadgroup float weights[8 * 256];
+    attention_heads<float>(q, k, v, positions, y, p, table, group, t, queries, scratch, weights);
+}
+
+kernel void resident_attention_heads_f16(const device float* q [[buffer(0)]], const device half* k [[buffer(1)]], const device half* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], constant AttentionSlice* table [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float queries[8 * 256];
+    threadgroup float scratch[8 * 256];
+    threadgroup float weights[8 * 256];
+    attention_heads<half>(q, k, v, positions, y, p, table, group, t, queries, scratch, weights);
+}
+
 // Split form, step 1: one group per (row, slice) writes the slice's [m, z, a[0..d]] to partial.
 template <typename KV>
 static void attention_split(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* partial, constant uint* p, constant AttentionSlice* table, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
