@@ -3080,7 +3080,8 @@ impl<'a> Vm<'a> {
     /// Record a differentiable primitive onto `result`'s derivation, mirroring
     /// `ad_record` in `6aacbde2f67f:vm/c/vm.c`. `ad_op` is 0=add 1=sub 2=mul 3=div 4=matmul
     /// 5=sum 6=mean 10=reshape 11=transpose 12=exp 13=log 14=sqrt 15=relu
-    /// 16=softmax 17=logsumexp 18=gather 19=cholesky_solve.
+    /// 16=softmax 17=logsumexp 18=gather 19=cholesky_solve 20=index (`b` holds
+    /// the selected source positions, shaped like the result).
     fn ad_record(
         &mut self,
         ad_op: i32,
@@ -3098,14 +3099,21 @@ impl<'a> Vm<'a> {
                 retained.push(derivation.clone());
             }
         }
-        let a_tensor = match value_tensor(a) {
-            Some(t) => t.clone(),
-            None => return LanaError::Type,
+        // A number operand is recorded as a 0-d tensor that adopts the other
+        // operand's dtype (docs/authority/SPEC.md: a scalar adopts the tensor
+        // dtype), so the elementwise reverse rules apply unchanged.
+        let peer_dtype = |v: Option<&Value>| match v.and_then(value_tensor) {
+            Some(t) => t.dtype,
+            None => TensorDtype::F64,
+        };
+        let a_tensor = match self.ad_operand(a, peer_dtype(b)) {
+            Ok(t) => t,
+            Err(error) => return error,
         };
         let b_tensor = match b {
-            Some(bv) => match value_tensor(bv) {
-                Some(t) => Some(t.clone()),
-                None => return LanaError::Type,
+            Some(bv) => match self.ad_operand(bv, peer_dtype(Some(a))) {
+                Ok(t) => Some(t),
+                Err(error) => return error,
             },
             None => None,
         };
@@ -3143,11 +3151,80 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// Reverse-mode backward pass, mirroring `ad_backward` in `6aacbde2f67f:vm/c/vm.c`.
-    /// `seed` is the cotangent of `node`'s output, a contiguous base tensor.
-    /// Accumulates into each node's `ad_grad` and recurses into the input
-    /// derivations in left-then-right order.
-    fn ad_backward(&mut self, node: &Arc<Derivation>, seed: &Tensor) -> LanaError {
+    fn ad_operand(&self, value: &Value, dtype: TensorDtype) -> Result<Arc<Tensor>, LanaError> {
+        if let Some(t) = value_tensor(value) {
+            return Ok(t.clone());
+        }
+        let ValueKind::Number(n) = value.kind else {
+            return Err(LanaError::Type);
+        };
+        let mut t = tensor::tensor_new_dtype(&self.heap, 0, &[], dtype)?;
+        tensor_set_real(&mut t, 0, n);
+        Ok(Arc::new(t))
+    }
+
+    /// Reverse-mode backward pass. `seed` is the cotangent of `root`'s output.
+    /// Every autodiff node reachable from `root` is visited exactly once, in
+    /// reverse topological order (consumers before inputs), after all of its
+    /// consumers have accumulated into its `ad_grad`. Cost is linear in the
+    /// recorded graph and needs no native recursion. Inputs are explored left
+    /// then right, so the summation order is deterministic.
+    fn ad_backward(&mut self, root: &Arc<Derivation>, seed: &Tensor) -> LanaError {
+        let error = self.ad_accumulate(root, seed);
+        if error != LanaError::Ok {
+            return error;
+        }
+        let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut postorder: Vec<Arc<Derivation>> = Vec::new();
+        let mut stack: Vec<(Arc<Derivation>, bool)> = vec![(root.clone(), false)];
+        while let Some((node, expanded)) = stack.pop() {
+            if expanded {
+                postorder.push(node);
+                continue;
+            }
+            if !visited.insert(Arc::as_ptr(&node) as usize) {
+                continue;
+            }
+            stack.push((node.clone(), true));
+            if node.ad_op < 0 {
+                continue;
+            }
+            // Pushed right first so the left input is explored first.
+            if let Some(b) = &node.ad_b_deriv {
+                if !visited.contains(&(Arc::as_ptr(b) as usize)) {
+                    stack.push((b.clone(), false));
+                }
+            }
+            if let Some(a) = &node.ad_a_deriv {
+                if !visited.contains(&(Arc::as_ptr(a) as usize)) {
+                    stack.push((a.clone(), false));
+                }
+            }
+        }
+        for node in postorder.iter().rev() {
+            if node.ad_op < 0 {
+                continue;
+            }
+            let cotangent = {
+                let guard = node.ad_grad.lock().unwrap();
+                match guard.as_ref() {
+                    Some(t) => match t.try_clone(&self.heap) {
+                        Ok(t) => t,
+                        Err(error) => return error,
+                    },
+                    None => continue,
+                }
+            };
+            let error = self.ad_propagate(node, &cotangent);
+            if error != LanaError::Ok {
+                return error;
+            }
+        }
+        LanaError::Ok
+    }
+
+    /// Add `seed` into `node`'s accumulated cotangent, allocating it on first use.
+    fn ad_accumulate(&mut self, node: &Arc<Derivation>, seed: &Tensor) -> LanaError {
         let count = tensor::tensor_element_count(seed);
         {
             let mut guard = node.ad_grad.lock().unwrap();
@@ -3167,9 +3244,12 @@ impl<'a> Vm<'a> {
                 tensor_set_imag(grad, e, curi);
             }
         }
-        if node.ad_op < 0 {
-            return LanaError::Ok;
-        }
+        LanaError::Ok
+    }
+
+    /// Apply `node`'s reverse-mode rule to its total output cotangent `seed`,
+    /// accumulating the contributions into its input derivations.
+    fn ad_propagate(&mut self, node: &Arc<Derivation>, seed: &Tensor) -> LanaError {
         match node.ad_op {
             0..=3 => {
                 let a = node.ad_a.as_ref().unwrap();
@@ -3249,13 +3329,13 @@ impl<'a> Vm<'a> {
                     (ga_u, gb_u)
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga_u);
+                    let error = self.ad_accumulate(a_deriv, &ga_u);
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_backward(b_deriv, &gb_u);
+                    let error = self.ad_accumulate(b_deriv, &gb_u);
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3356,13 +3436,13 @@ impl<'a> Vm<'a> {
                     }
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error = self.ad_accumulate(a_deriv, &ga);
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_backward(b_deriv, &gb);
+                    let error = self.ad_accumulate(b_deriv, &gb);
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3385,7 +3465,7 @@ impl<'a> Vm<'a> {
                     }
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error = self.ad_accumulate(a_deriv, &ga);
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3435,7 +3515,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, linear, tensor_get_real(seed, source_index));
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga);
                 }
                 LanaError::Ok
             }
@@ -3478,7 +3558,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, i, tensor_get_real(seed, seed_index) * derivative);
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga);
                 }
                 LanaError::Ok
             }
@@ -3544,7 +3624,7 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga);
                 }
                 LanaError::Ok
             }
@@ -3594,7 +3674,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, source_linear, value);
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga);
                 }
                 LanaError::Ok
             }
@@ -3643,13 +3723,40 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error = self.ad_accumulate(a_deriv, &ga);
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    return self.ad_backward(b_deriv, &db);
+                    return self.ad_accumulate(b_deriv, &db);
+                }
+                LanaError::Ok
+            }
+            20 => {
+                // index/slice: scatter-add the cotangent into the source shape.
+                let source = node.ad_a.as_ref().unwrap();
+                let selected = node.ad_b.as_ref().unwrap();
+                let complex = source.is_complex || seed.is_complex;
+                let mut g = {
+                    let alloc = self.heap.clone();
+                    match tensor::tensor_new(&alloc, source.ndim, &source.shape, complex) {
+                        Ok(t) => t,
+                        Err(error) => return error,
+                    }
+                };
+                let positions = tensor::tensor_element_count(selected);
+                for e in 0..positions {
+                    let pos = tensor_get_real(selected, tensor::logical_index(selected, e)) as usize;
+                    let re = tensor_get_real(&g, pos) + tensor_get_real(seed, seed.offset + e);
+                    tensor_set_real(&mut g, pos, re);
+                    if complex {
+                        let im = tensor_get_imag(&g, pos) + tensor_get_imag(seed, seed.offset + e);
+                        tensor_set_imag(&mut g, pos, im);
+                    }
+                }
+                if let Some(a_deriv) = &node.ad_a_deriv {
+                    return self.ad_accumulate(a_deriv, &g);
                 }
                 LanaError::Ok
             }
@@ -3755,13 +3862,13 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error = self.ad_accumulate(a_deriv, &ga);
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_backward(b_deriv, &gb);
+                    let error = self.ad_accumulate(b_deriv, &gb);
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3802,7 +3909,7 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &gs);
+                    let error = self.ad_accumulate(a_deriv, &gs);
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3854,7 +3961,7 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &gs);
+                    let error = self.ad_accumulate(a_deriv, &gs);
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -6944,9 +7051,14 @@ impl<'a> Vm<'a> {
                 if error != LanaError::Ok {
                     return error;
                 }
+                let numeric = |v: &Value| matches!(v.kind, ValueKind::Tensor(_) | ValueKind::Number(_));
+                let both_tensors = matches!(left.kind, ValueKind::Tensor(_))
+                    && matches!(right.kind, ValueKind::Tensor(_));
                 if self.ad_recording
-                    && matches!(left.kind, ValueKind::Tensor(_))
-                    && matches!(right.kind, ValueKind::Tensor(_))
+                    && (both_tensors
+                        || (numeric(&left)
+                            && numeric(&right)
+                            && (carries_autodiff(&left) || carries_autodiff(&right))))
                 {
                     let error = self.ad_record(ins.imm as i32, &left, Some(&right), -1, &mut out);
                     if error != LanaError::Ok {
@@ -6979,6 +7091,19 @@ impl<'a> Vm<'a> {
                 let error = self.lift_unary(&source, ins.imm, &mut out);
                 if error != LanaError::Ok {
                     return error;
+                }
+                if self.ad_recording
+                    && ins.imm == 0
+                    && matches!(source.kind, ValueKind::Number(_))
+                    && carries_autodiff(&source)
+                {
+                    // -x is recorded as x * (-1).
+                    let error = self.ad_record(2, &source, Some(&Value::number(-1.0)), -1, &mut out);
+                    if error != LanaError::Ok {
+                        return error;
+                    }
+                    self.current_frame_mut().registers[ins.b as usize] = out;
+                    return LanaError::Ok;
                 }
                 self.current_frame_mut().registers[ins.b as usize] = out;
                 if source.derivation.is_some() {
@@ -8647,6 +8772,35 @@ impl<'a> Vm<'a> {
                 } else {
                     self.execute_host_call(host_id, &arguments, &mut out)
                 };
+                // docs/authority/SPEC.md: an operation without a reverse-mode
+                // rule on the differentiated path fails instead of yielding a
+                // silent zero gradient. Piecewise-constant and metadata results
+                // legitimately leave the tape.
+                if error == LanaError::Ok
+                    && self.ad_recording
+                    && matches!(out.kind, ValueKind::Number(_) | ValueKind::Tensor(_))
+                    && !carries_autodiff(&out)
+                    && !matches!(
+                        host_id,
+                        LANA_HOST_TENSOR_DTYPE
+                            | LANA_HOST_TENSOR_SHAPE
+                            | LANA_HOST_TENSOR_NDIM
+                            | LANA_HOST_TENSOR_DEVICE
+                            | LANA_HOST_ARRAY_LENGTH
+                            | LANA_HOST_FLOOR
+                            | LANA_HOST_TENSOR_ARGMAX
+                            | LANA_HOST_TENSOR_COMPARE
+                    )
+                    && arguments.iter().any(contains_autodiff)
+                {
+                    let name = lana_bytecode::assembler::HOST_CALL_NAMES
+                        .get(host_id as usize)
+                        .copied()
+                        .unwrap_or("host call");
+                    self.pending_error_message =
+                        Some(format!("{name} has no reverse-mode rule on the differentiated path"));
+                    return LanaError::UnsupportedOperation;
+                }
                 if error == LanaError::Assertion
                     && host_id == LANA_HOST_ASSERT
                     && argc == 2
@@ -15190,6 +15344,11 @@ impl<'a> Vm<'a> {
                 }
             }
             LANA_HOST_MEASURE_WITH => {
+                // docs/authority/SPEC.md: on a STATE tensor this is the
+                // supported differentiable measurement path.
+                if argc == 2 && matches!(arguments[0].kind, ValueKind::Tensor(_)) {
+                    return self.execute_host_call(LANA_HOST_MEASURE, arguments, out);
+                }
                 if argc != 2
                     || !matches!(arguments[0].kind, ValueKind::NQubitState(_))
                     || !matches!(arguments[1].kind, ValueKind::Povm(_))
@@ -15558,6 +15717,13 @@ impl<'a> Vm<'a> {
                     return match tensor::tensor_index(&alloc, tensor, &arguments[1]) {
                         Ok(value) => {
                             *out = value;
+                            if self.ad_recording && carries_autodiff(&arguments[0]) {
+                                let selected = match tensor::tensor_selected_positions(&alloc, tensor, &arguments[1]) {
+                                    Ok(t) => t,
+                                    Err(error) => return error,
+                                };
+                                return self.ad_record(20, &arguments[0], Some(&Value::tensor(Arc::new(selected))), -1, out);
+                            }
                             LanaError::Ok
                         }
                         Err(error) => error,
@@ -22131,6 +22297,24 @@ fn linalg_to_state(rho: &Tensor) -> Result<Value, LanaError> {
 /// The underlying tensor of a tensor-like value (tensor, POVM, channel,
 /// N-qubit state, or observable), mirroring the C11 `Value.as.tensor` union
 /// field shared by those value types.
+/// Whether `value` is on an autodiff tape: produced by a recorded operation
+/// or the differentiation input itself. Provenance-only derivations are not.
+fn carries_autodiff(value: &Value) -> bool {
+    value.derivation.as_ref().is_some_and(|d| d.ad_op >= 0 || d.ad_a.is_some())
+}
+
+/// `carries_autodiff` for a value or anything inside an array, such as the
+/// nested literal passed to `tensor(...)`.
+fn contains_autodiff(value: &Value) -> bool {
+    if carries_autodiff(value) {
+        return true;
+    }
+    match &value.kind {
+        ValueKind::Array(array) => array.lock().unwrap().items.iter().any(contains_autodiff),
+        _ => false,
+    }
+}
+
 fn value_tensor(value: &Value) -> Option<&Arc<Tensor>> {
     match &value.kind {
         ValueKind::Tensor(t) => Some(t),
