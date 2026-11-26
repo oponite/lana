@@ -1645,6 +1645,15 @@ with `0 <= positions[t] < S`. A wrong dtype returns `LANA_ERR_TYPE`; any other
 invalid input returns `LANA_ERR_INVALID_PARAMETERS`. Non-finite inputs produce
 IEEE results, as in `matmul`.
 
+`k` and `v` may instead be arrays of n ≥ 1 tensors, `k[i]` and `v[i]` both
+`[S_i, Hkv, D]`, all f16 or all f32. The result is identical to that of
+`attention` with `k` and `v` each joined along the first axis with `concat`, on
+the same device. Positions index the joined keys, so
+`0 <= positions[t] < S_1 + ... + S_n`. A non-tensor element returns
+`LANA_ERR_TYPE`. Arrays of different lengths, an empty array, or elements whose
+shapes differ other than in the first axis return
+`LANA_ERR_INVALID_PARAMETERS`.
+
 For `rope` and `attention`, Metal results may differ from the CPU by f32
 rounding.
 

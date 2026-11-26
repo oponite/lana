@@ -264,7 +264,7 @@ mod imp {
                 }
                 Op::Gather(ids, _, words) => (ids.len / 4).checked_mul(words)?,
                 Op::CastF16(n) | Op::CastF32F16(n) => n,
-                Op::Attention(_, _, _, _, [tokens, heads, _, d, _]) => {
+                Op::Attention(_, _, _, _, [tokens, heads, _, d, _], _) => {
                     tokens.checked_mul(heads)?.checked_mul(d)?
                 }
                 Op::Rope(_, tokens, heads, pairs) => tokens
@@ -389,20 +389,47 @@ mod imp {
                     }
                     ("resident_cast_f32_f16", None)
                 }
-                Op::Attention(k, v, positions, half, [tokens, heads, kv_heads, d, keys]) => {
+                Op::Attention(
+                    k,
+                    v,
+                    positions,
+                    half,
+                    [tokens, heads, kv_heads, d, keys],
+                    blocks,
+                ) => {
                     // The kernel holds one output dimension per thread and indexes groups with u32.
-                    let kv_bytes = keys
-                        .checked_mul(kv_heads)?
-                        .checked_mul(d)?
-                        .checked_mul(if half { 2 } else { 4 })?;
+                    let row_bytes =
+                        kv_heads
+                            .checked_mul(d)?
+                            .checked_mul(if half { 2 } else { 4 })?;
+                    // D049: blocks hold the keys in order; each slice of 256 keys lies in one
+                    // block, so every block but the last holds a multiple of 256 rows.
+                    let rows_ok = if blocks.is_empty() {
+                        k.len == keys.checked_mul(row_bytes)? && v.len == k.len
+                    } else {
+                        let mut total = 0usize;
+                        let mut ok = true;
+                        for (i, (bk, bv)) in blocks.iter().enumerate() {
+                            let rows = bk.len / row_bytes.max(1);
+                            ok &= bk.len == bv.len
+                                && bk.len == rows * row_bytes
+                                && (i + 1 == blocks.len() || rows % 256 == 0);
+                            total = total.checked_add(rows)?;
+                        }
+                        ok && total == keys
+                            && std::ptr::eq(k, blocks[0].0)
+                            && std::ptr::eq(v, blocks[0].1)
+                    };
                     if d > 256
                         || kv_heads == 0
                         || heads % kv_heads != 0
-                        || tokens.checked_mul(heads)? > u32::MAX as usize
+                        || tokens
+                            .checked_mul(heads)?
+                            .checked_mul(keys.div_ceil(256).max(1))?
+                            > u32::MAX as usize
                         || keys.checked_mul(kv_heads)?.checked_mul(d)? > u32::MAX as usize
                         || a.len != count.checked_mul(4)?
-                        || k.len != kv_bytes
-                        || v.len != kv_bytes
+                        || !rows_ok
                         || positions.len != tokens.checked_mul(4)?
                     {
                         return None;
@@ -615,14 +642,41 @@ mod imp {
                             encoder.set_bytes(2, 4, &count as *const u32 as *const c_void);
                             encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
                         }
-                        Op::Attention(_, v, positions, _, p) => {
-                            let params = p.map(|value| value as u32);
+                        Op::Attention(_, v, positions, half, p, blocks) => {
+                            let flag = usize::from(!blocks.is_empty());
+                            let params =
+                                [p[0], p[1], p[2], p[3], p[4], flag].map(|value| value as u32);
                             let partial = split.as_ref();
                             encoder.set_buffer(1, Some(&b?.buffer), 0);
                             encoder.set_buffer(2, Some(&v.buffer), 0);
                             encoder.set_buffer(3, Some(&positions.buffer), 0);
                             encoder.set_buffer(4, Some(partial.unwrap_or(&output)), 0);
-                            encoder.set_bytes(5, 20, params.as_ptr() as *const c_void);
+                            encoder.set_bytes(5, 24, params.as_ptr() as *const c_void);
+                            if blocks.is_empty() {
+                                encoder.set_buffer(6, Some(&positions.buffer), 0);
+                            } else {
+                                // D049: each slice's first key and value row; the kernel reaches
+                                // the blocks only through this table.
+                                let row_bytes = (p[2] * p[3] * if half { 2 } else { 4 }) as u64;
+                                let mut table: Vec<u64> = Vec::new();
+                                for (bk, bv) in blocks {
+                                    let rows = bk.len as u64 / row_bytes;
+                                    for start in (0..rows).step_by(256) {
+                                        table.push(bk.buffer.gpu_address() + start * row_bytes);
+                                        table.push(bv.buffer.gpu_address() + start * row_bytes);
+                                    }
+                                }
+                                let table = device.new_buffer_with_data(
+                                    table.as_ptr() as *const c_void,
+                                    (table.len().max(2) * 8) as u64,
+                                    MTLResourceOptions::StorageModeShared,
+                                );
+                                encoder.set_buffer(6, Some(&table), 0);
+                                for (bk, bv) in blocks {
+                                    encoder.use_resource(&bk.buffer, MTLResourceUsage::Read);
+                                    encoder.use_resource(&bv.buffer, MTLResourceUsage::Read);
+                                }
+                            }
                             // The kernel's group reduction assumes exactly 256 threads per group:
                             // one group per (query, head), or per (query, head, slice) when split.
                             let slices = if partial.is_some() {
@@ -642,7 +696,7 @@ mod imp {
                                 encoder.set_buffer(0, Some(partial), 0);
                                 encoder.set_buffer(1, Some(&positions.buffer), 0);
                                 encoder.set_buffer(2, Some(&output), 0);
-                                encoder.set_bytes(3, 20, params.as_ptr() as *const c_void);
+                                encoder.set_bytes(3, 24, params.as_ptr() as *const c_void);
                                 encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
                             }
                         }
@@ -1074,7 +1128,10 @@ mod imp {
             | Op::MatmulF16T(b, ..)
             | Op::RmsNorm(b, ..)
             | Op::SiluMul(b, _) => inputs.push(b),
-            Op::Attention(k, v, positions, ..) => inputs.extend([k, v, positions]),
+            Op::Attention(k, v, positions, .., blocks) => {
+                inputs.extend([k, v, positions]);
+                inputs.extend(blocks.iter().skip(1).flat_map(|&(bk, bv)| [bk, bv]));
+            }
             Op::Gptq(qweight, scales, slots, _, list) => {
                 inputs.extend([qweight, scales]);
                 inputs.extend(slots);
@@ -1258,13 +1315,16 @@ pub(crate) enum Op<'a> {
     CastF16(usize),
     /// F32 to F16 conversion of `n` elements, round-to-nearest-even.
     CastF32F16(usize),
-    /// D042 attention: `(k, v, positions, f16 k/v, [tokens, heads, kv_heads, d, keys])`, `d <= 256`.
+    /// D042 attention: `(k, v, positions, f16 k/v, [tokens, heads, kv_heads, d, keys], blocks)`,
+    /// `d <= 256`. A nonempty block list (D049) holds the keys and values in order, every block
+    /// but the last a multiple of 256 rows, and the first two fields are its first entry.
     Attention(
         &'a ResidentBuffer,
         &'a ResidentBuffer,
         &'a ResidentBuffer,
         bool,
         [usize; 5],
+        &'a [(&'a ResidentBuffer, &'a ResidentBuffer)],
     ),
     /// D042 rope: `(table, tokens, heads, pairs)` with a host-built f32 (cos, sin) table.
     Rope(&'a ResidentBuffer, usize, usize, usize),
@@ -1302,7 +1362,7 @@ impl Op<'_> {
     /// Device scratch the dispatch allocates besides its output, charged like the output. Only
     /// attention over more than one 256-key slice splits, with `[m, z, a[0..d]]` per (row, slice).
     pub(crate) fn scratch_bytes(&self) -> usize {
-        let Op::Attention(_, _, _, _, [tokens, heads, _, d, keys]) = *self else {
+        let Op::Attention(_, _, _, _, [tokens, heads, _, d, keys], _) = *self else {
             return 0;
         };
         let slices = keys.div_ceil(256);

@@ -152,6 +152,9 @@ accepts the array form of `gptq_matmul`; its encoding is unchanged.
 Host ID 232 also accepts the array form of `cache_get` (D048); its encoding is
 unchanged.
 
+Host ID 226 also accepts the array form of `attention` (D049); its encoding is
+unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

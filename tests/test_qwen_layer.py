@@ -111,7 +111,7 @@ def preamble(device):
         "    n = n + 1;\n"
         "}\n"
         f"let c = result_value(json_parse({json.dumps(json.dumps(CONFIG))}));\n"
-        f'let empty = {put(f"cast(reshape(tensor([], dtype: \"f32\"), [0, {KV}, {D}]), \"f16\")")};\n'
+        "let empty = [];\n"
         "fn rows(xs, start, end) {\n"
         "    let out = [];\n"
         "    let i = start;\n"
@@ -143,7 +143,7 @@ def program(device, trace=True):
             for name in TRACE:
                 value = f'trace_{label}["{name}"]'
                 if name in ("keys", "values"):
-                    value = f'cast({value}, "f32")'
+                    value = f'cast(kv_joined({value}), "f32")'
                 source += f"print(to_cpu({value}));\n"
         else:
             source += f"print(to_cpu(r_{label}[0]));\n"

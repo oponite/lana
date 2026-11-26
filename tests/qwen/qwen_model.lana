@@ -15,9 +15,9 @@ fn qwen_span(start, end) {
     return out;
 }
 
+// An empty KV cache: no blocks (kv_append).
 fn qwen_empty(c, dev, token) {
-    let rows = reshape(tensor([], dtype: "f32"), [0, c["kv_heads"], c["head_dim"]]);
-    return qwen_place(cast(rows, "f16"), dev, token);
+    return [];
 }
 
 // Prints one layer call's trace, in the order the reference reads it (the cache rows as f32).
@@ -28,8 +28,8 @@ fn qwen_show(trace) {
     let i = 0;
     while (i < array_length(names)) {
         let value = trace[names[i]];
-        if (names[i] == "keys") { value = cast(value, "f32"); }
-        if (names[i] == "values") { value = cast(value, "f32"); }
+        if (names[i] == "keys") { value = cast(kv_joined(value), "f32"); }
+        if (names[i] == "values") { value = cast(kv_joined(value), "f32"); }
         print(to_cpu(value));
         i = i + 1;
     }

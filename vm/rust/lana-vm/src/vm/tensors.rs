@@ -1016,6 +1016,47 @@ impl Vm<'_> {
                 if argc != 4 {
                     return LanaError::Type;
                 }
+                // D049: keys and values may be arrays of blocks.
+                if matches!(arguments[1].kind, ValueKind::Array(_))
+                    && matches!(arguments[2].kind, ValueKind::Array(_))
+                {
+                    let (ValueKind::Tensor(q), ValueKind::Tensor(positions)) =
+                        (&arguments[0].kind, &arguments[3].kind)
+                    else {
+                        return LanaError::Type;
+                    };
+                    let mut lists: [Vec<Arc<Tensor>>; 2] = [Vec::new(), Vec::new()];
+                    for (list, argument) in lists.iter_mut().zip(&arguments[1..3]) {
+                        let ValueKind::Array(array) = &argument.kind else {
+                            unreachable!("checked above")
+                        };
+                        // One array at a time: both arguments may be the same array.
+                        let Ok(array) = array.lock() else {
+                            return LanaError::Type;
+                        };
+                        for item in &array.items {
+                            let ValueKind::Tensor(t) = &item.kind else {
+                                return LanaError::Type;
+                            };
+                            list.push(t.clone());
+                        }
+                    }
+                    let ks: Vec<&Tensor> = lists[0].iter().map(|t| &**t).collect();
+                    let vs: Vec<&Tensor> = lists[1].iter().map(|t| &**t).collect();
+                    return match tensor::tensor_attention_blocks(
+                        &self.heap.clone(),
+                        q,
+                        &ks,
+                        &vs,
+                        positions,
+                    ) {
+                        Ok(t) => {
+                            *out = Value::tensor(Arc::new(t));
+                            LanaError::Ok
+                        }
+                        Err(error) => error,
+                    };
+                }
                 let (
                     ValueKind::Tensor(q),
                     ValueKind::Tensor(k),

@@ -1688,6 +1688,24 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
    Chain at 4,000 keys: attention 14.7 ms (72.9), KV concat 20.8 ms. The
    first decoded token is 70 to 90 ms slower than the rest (not examined).
 
+10. Blocked KV cache (D049): `attention` takes arrays of key and value
+    blocks, identical to the joined form. On Metal, blocks whose rows (all
+    but the last) are multiples of 256 are read in place through a table of
+    each 256-key slice's first key and value row; others are joined first.
+    The harness cache is an array of blocks: rows join the last block until
+    it reaches a multiple of 256, then a new block starts, so an append
+    copies one block, not the cache. Rust test: blocks equal the joined
+    form bit for bit (aligned and unaligned, split and one-group kernels,
+    CPU and Metal) plus the error cases; a table key/value swap mutation
+    was caught. The 1,000-token run's output hash is unchanged
+    (073b9b6d47ac23de). Resident:
+
+    | Context | Prompt | Decode (was) |
+    | --- | --- | --- |
+    | 1,000 tokens | 6.5 s (155 tokens/s) | 22 ms (23) |
+    | 4,000 tokens | 50.2 s (80 tokens/s) | 29 ms (46) |
+    | 8,000 tokens | 186 s (43 tokens/s) | 39 ms (80) |
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

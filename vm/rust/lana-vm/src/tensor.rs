@@ -702,6 +702,108 @@ pub fn tensor_read_file(
     Ok(t)
 }
 
+/// Each query's last visible key, validated as an integer in `[0, keys)`.
+fn attention_positions(
+    positions: &Tensor,
+    tokens: usize,
+    keys: usize,
+) -> Result<Vec<usize>, LanaError> {
+    let mut last = Vec::new();
+    last.try_reserve_exact(tokens).map_err(|_| LanaError::Oom)?;
+    for t in 0..tokens {
+        let position = tensor_get_real(positions, logical_index(positions, t));
+        if position.fract() != 0.0 || !(0.0..keys as f64).contains(&position) {
+            return Err(LanaError::InvalidParameters);
+        }
+        last.push(position as usize);
+    }
+    Ok(last)
+}
+
+/// D049: attention over keys and values given as blocks, identical to attention over the blocks
+/// joined along the first axis. On Metal, resident blocks whose rows (all but the last) are
+/// multiples of 256 are read in place through a table; otherwise the blocks are joined first.
+pub fn tensor_attention_blocks(
+    alloc: &crate::heap::Heap,
+    q: &Tensor,
+    ks: &[&Tensor],
+    vs: &[&Tensor],
+    positions: &Tensor,
+) -> Result<Tensor, LanaError> {
+    if ks.is_empty() || ks.len() != vs.len() {
+        return Err(LanaError::InvalidParameters);
+    }
+    let dtype = ks[0].dtype;
+    if ks.iter().chain(vs).any(|t| t.dtype != dtype) {
+        return Err(LanaError::Type);
+    }
+    if ks
+        .iter()
+        .chain(vs)
+        .any(|t| t.ndim != 3 || t.shape[1..] != ks[0].shape[1..])
+        || ks.iter().zip(vs).any(|(k, v)| k.shape != v.shape)
+    {
+        return Err(LanaError::InvalidParameters);
+    }
+    if ks.len() == 1 {
+        return tensor_attention(alloc, q, ks[0], vs[0], positions);
+    }
+    let in_place = q.device == TensorDevice::Metal
+        && q.dtype == TensorDtype::F32
+        && positions.dtype == TensorDtype::F32
+        && matches!(dtype, TensorDtype::F16 | TensorDtype::F32)
+        && q.ndim == 3
+        && positions.ndim == 1
+        && positions.shape[0] == q.shape[0]
+        && q.shape[2] == ks[0].shape[2]
+        && q.shape[2] <= 256
+        && ks[0].shape[1] != 0
+        && q.shape[1].is_multiple_of(ks[0].shape[1])
+        && ks[..ks.len() - 1].iter().all(|k| k.shape[0] % 256 == 0)
+        && ks
+            .iter()
+            .chain(vs)
+            .all(|t| t.device == q.device && resident_contiguous(t))
+        && [q, positions].into_iter().all(resident_contiguous);
+    if !in_place {
+        let axis = Value::number(0.0);
+        let join = |blocks: &[&Tensor]| -> Result<Tensor, LanaError> {
+            let mut joined = tensor_concat(alloc, blocks[0], blocks[1], &axis)?;
+            for block in &blocks[2..] {
+                joined = tensor_concat(alloc, &joined, block, &axis)?;
+            }
+            Ok(joined)
+        };
+        return tensor_attention(alloc, q, &join(ks)?, &join(vs)?, positions);
+    }
+    let keys = ks.iter().map(|k| k.shape[0]).sum();
+    let (tokens, heads, d) = (q.shape[0], q.shape[1], q.shape[2]);
+    attention_positions(positions, tokens, keys)?;
+    fn buffer(t: &Tensor) -> Result<&metal::ResidentBuffer, LanaError> {
+        t.device_buffer
+            .as_deref()
+            .ok_or(LanaError::UnsupportedOperation)
+    }
+    let mut blocks = Vec::new();
+    blocks
+        .try_reserve_exact(ks.len())
+        .map_err(|_| LanaError::Oom)?;
+    for (k, v) in ks.iter().zip(vs) {
+        blocks.push((buffer(k)?, buffer(v)?));
+    }
+    let op = metal::Op::Attention(
+        blocks[0].0,
+        blocks[0].1,
+        buffer(positions)?,
+        dtype == TensorDtype::F16,
+        [tokens, heads, ks[0].shape[1], d, keys],
+        &blocks,
+    );
+    let mut operands: Vec<&Tensor> = vec![q, positions];
+    operands.extend(ks.iter().chain(vs).copied());
+    device_dispatch(alloc, &operands, &q.shape, op)
+}
+
 /// D042: causal grouped-query attention. Query `t` sees keys `j <= positions[t]`; query
 /// head `h` uses key/value head `h / (Hq / Hkv)`. The host computes in f64 in two passes.
 pub fn tensor_attention(
@@ -732,15 +834,7 @@ pub fn tensor_attention(
     }
     let (tokens, heads, d) = (q.shape[0], q.shape[1], q.shape[2]);
     let (keys, kv_heads) = (k.shape[0], k.shape[1]);
-    let mut last = Vec::new();
-    last.try_reserve_exact(tokens).map_err(|_| LanaError::Oom)?;
-    for t in 0..tokens {
-        let position = tensor_get_real(positions, logical_index(positions, t));
-        if position.fract() != 0.0 || !(0.0..keys as f64).contains(&position) {
-            return Err(LanaError::InvalidParameters);
-        }
-        last.push(position as usize);
-    }
+    let last = attention_positions(positions, tokens, keys)?;
     if q.device == TensorDevice::Metal
         && d <= 256
         && [q, k, v, positions].into_iter().all(resident_contiguous)
@@ -756,6 +850,7 @@ pub fn tensor_attention(
             buffer(positions)?,
             k.dtype == TensorDtype::F16,
             [tokens, heads, kv_heads, d, keys],
+            &[],
         );
         return device_dispatch(alloc, &[q, k, v, positions], &q.shape, op);
     }
@@ -6311,6 +6406,90 @@ mod resident_tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn attention_blocks_equal_the_joined_form_bit_for_bit() {
+        // D049: blocks give the joined form's bits on each device: aligned blocks are read in place
+        // through the slice table, others are joined first. One query splits its slices across
+        // groups; 300 queries walk them in one group per row (partials over 16 MiB).
+        let heap = crate::heap::Heap::new(512 * 1024 * 1024);
+        let (keys, heads, kv_heads, d) = (1100, 32, 4, 128);
+        let value =
+            |i: usize, salt: usize| ((i * 7919 + salt * 104_729) % 1000) as f64 / 250.0 - 2.0;
+        let place = |mut t: Tensor, gpu: bool| {
+            if gpu {
+                t.device = TensorDevice::Metal;
+                t.device_grants = vec![test_grant()];
+                promote_device(&heap, &mut t).unwrap();
+            }
+            t
+        };
+        let make = |shape: &[usize], dtype: TensorDtype, salt: usize, start: usize, gpu: bool| {
+            let mut t = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+            for i in 0..tensor_element_count(&t) {
+                tensor_set_real(&mut t, i, value(start + i, salt));
+            }
+            place(t, gpu)
+        };
+        let row = kv_heads * d;
+        for gpu in [false, true] {
+            let k = make(&[keys, kv_heads, d], TensorDtype::F16, 2, 0, gpu);
+            let v = make(&[keys, kv_heads, d], TensorDtype::F16, 3, 0, gpu);
+            for sizes in [&[256, 512, 332][..], &[100, 1000][..], &[1024, 76][..]] {
+                let block = |salt: usize, at: usize, n: usize| {
+                    make(&[n, kv_heads, d], TensorDtype::F16, salt, at * row, gpu)
+                };
+                let mut at = 0;
+                let (mut kb, mut vb) = (Vec::new(), Vec::new());
+                for &n in sizes {
+                    kb.push(block(2, at, n));
+                    vb.push(block(3, at, n));
+                    at += n;
+                }
+                let kr: Vec<&Tensor> = kb.iter().collect();
+                let vr: Vec<&Tensor> = vb.iter().collect();
+                for tokens in [1, 300] {
+                    if !gpu && tokens > 1 {
+                        continue; // the f64 host path is slow; one query covers it
+                    }
+                    let q = make(&[tokens, heads, d], TensorDtype::F32, 1, 0, gpu);
+                    let mut p = tensor_new_dtype(&heap, 1, &[tokens], TensorDtype::F32).unwrap();
+                    for t in 0..tokens {
+                        tensor_set_real(&mut p, t, (keys - tokens + t) as f64);
+                    }
+                    let p = place(p, gpu);
+                    let joined = tensor_attention(&heap, &q, &k, &v, &p).unwrap();
+                    let blocks = tensor_attention_blocks(&heap, &q, &kr, &vr, &p).unwrap();
+                    for i in 0..tokens * heads * d {
+                        assert_eq!(
+                            tensor_get_real(&blocks, i).to_bits(),
+                            tensor_get_real(&joined, i).to_bits(),
+                            "gpu {gpu} blocks {sizes:?} tokens {tokens} element {i}"
+                        );
+                    }
+                }
+            }
+            // The error contract: mixed dtypes, a v block of another shape, other heads, empty.
+            let q = make(&[1, heads, d], TensorDtype::F32, 1, 0, gpu);
+            let p = place(tensor_new_dtype(&heap, 1, &[1], TensorDtype::F32).unwrap(), gpu);
+            let a = make(&[256, kv_heads, d], TensorDtype::F16, 2, 0, gpu);
+            let b = make(&[4, kv_heads, d], TensorDtype::F16, 2, 0, gpu);
+            let f = make(&[4, kv_heads, d], TensorDtype::F32, 2, 0, gpu);
+            let h = make(&[4, 2, d], TensorDtype::F16, 2, 0, gpu);
+            let cases: [(&[&Tensor], &[&Tensor], LanaError); 4] = [
+                (&[&a, &f], &[&a, &f], LanaError::Type),
+                (&[&a, &b], &[&a, &a], LanaError::InvalidParameters),
+                (&[&a, &h], &[&a, &h], LanaError::InvalidParameters),
+                (&[], &[], LanaError::InvalidParameters),
+            ];
+            for (ks, vs, error) in cases {
+                assert_eq!(
+                    tensor_attention_blocks(&heap, &q, ks, vs, &p).err(),
+                    Some(error)
+                );
             }
         }
     }

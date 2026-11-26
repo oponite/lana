@@ -10,11 +10,46 @@
 // kv_settle checks it after the token's one read (D046), before its token is used. |v| > 65504
 // exactly when v * v > 65504^2 = 4290774016, which f32 holds exactly. A non-finite row fails
 // the reduction itself.
+// The cache is an array of f16 [rows, kv_heads, head_dim] blocks for attention's block form (D049),
+// every block but the last a multiple of 256 rows. Rows join the last block until it reaches a
+// multiple of 256, then start a new one, so an append copies at most one block, never the whole
+// cache. It returns a new array; the given one is unchanged.
 fn kv_append(cache, rows, capacity, ranges) {
     let s = shape(rows);
-    assert(shape(cache)[0] + s[0] <= capacity, "limit");
+    assert(kv_rows(cache) + s[0] <= capacity, "limit");
     array_push(ranges, max(reshape(rows * rows, [s[0], s[1] * s[2]]), -1));
-    return concat(cache, cast(rows, "f16"), 0);
+    let half = cast(rows, "f16");
+    let out = [];
+    let last = array_length(cache) - 1;
+    let i = 0;
+    while (i < last) { array_push(out, cache[i]); i = i + 1; }
+    if (last < 0) {
+        array_push(out, half);
+    } else {
+        let n = shape(cache[last])[0];
+        if (floor(n / 256) * 256 == n) {
+            array_push(out, cache[last]);
+            array_push(out, half);
+        } else {
+            array_push(out, concat(cache[last], half, 0));
+        }
+    }
+    return out;
+}
+
+fn kv_rows(cache) {
+    let n = 0;
+    let i = 0;
+    while (i < array_length(cache)) { n = n + shape(cache[i])[0]; i = i + 1; }
+    return n;
+}
+
+// The cache's blocks joined into one tensor, for printing.
+fn kv_joined(cache) {
+    let joined = cache[0];
+    let i = 1;
+    while (i < array_length(cache)) { joined = concat(joined, cache[i], 0); i = i + 1; }
+    return joined;
 }
 
 fn kv_settle(ranges) {

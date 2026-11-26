@@ -81,8 +81,25 @@ static float group_reduce(threadgroup float* scratch, uint t, float v, uint how)
 // thread of a 256-thread group. Each slice gives its maximum score m, z = sum of exp(score - m) and a = the weighted
 // sum of v; slices are then combined in key order. A row's result depends only on keys j <= positions[t], never on
 // how many rows share the call or which kernel ran it: incremental decoding equals the whole sequence bit for bit.
-// p = [tokens, heads, kv_heads, d, keys] with d <= 256; positions were validated on the host. Explicit fma keeps
-// the split kernels and the one-group kernel rounding alike.
+// p = [tokens, heads, kv_heads, d, keys, blocks] with d <= 256; positions were validated on the host. Explicit fma
+// keeps the split kernels and the one-group kernel rounding alike. With blocks = 1 (D049) keys and values are
+// arrays of blocks, and table[slice] holds the addresses of the slice's first key and value row; only where the rows
+// are read changes, so results equal the joined form's exactly.
+struct AttentionSlice { const device uchar* k; const device uchar* v; };
+
+// Rows start.. of the keys and values, from the joined tensors or through the table.
+template <typename KV>
+static void attention_rows(const device KV* k, const device KV* v, constant uint* p, constant AttentionSlice* table, uint start, thread const device KV*& ks, thread const device KV*& vs) {
+    if (p[5] != 0u) {
+        ks = (const device KV*)table[start / 256].k;
+        vs = (const device KV*)table[start / 256].v;
+    } else {
+        ks = k + (ulong)start * p[2] * p[3];
+        vs = v + (ulong)start * p[2] * p[3];
+    }
+}
+
+// k and v point at the slice's first row.
 template <typename KV>
 static void attention_slice(const device float* query, const device KV* k, const device KV* v, uint kv_heads, uint kv, uint d, uint last, uint start, uint t, threadgroup float* scratch, threadgroup float* weights, thread float& m, thread float& z, thread float& a) {
     float scale = 1.0f / precise::sqrt(float(d));
@@ -90,7 +107,7 @@ static void attention_slice(const device float* query, const device KV* k, const
     bool valid = j <= last;
     float s = -INFINITY;
     if (valid) {
-        const device KV* key = k + ((ulong)j * kv_heads + kv) * d;
+        const device KV* key = k + ((ulong)t * kv_heads + kv) * d;
         float dot = 0.0f;
         for (uint e = 0; e < d; ++e) { dot = fma(query[e], float(key[e]), dot); }
         s = dot * scale;
@@ -103,7 +120,7 @@ static void attention_slice(const device float* query, const device KV* k, const
     a = 0.0f;
     if (t < d) {
         uint count = min(256u, last + 1 - start);
-        for (uint i = 0; i < count; ++i) { a = fma(weights[i], float(v[((ulong)(start + i) * kv_heads + kv) * d + t]), a); }
+        for (uint i = 0; i < count; ++i) { a = fma(weights[i], float(v[((ulong)i * kv_heads + kv) * d + t]), a); }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 }
@@ -119,7 +136,7 @@ static void attention_fold(thread float& M, thread float& Z, thread float& A, fl
 
 // One group per row walks every slice itself: used when the split partials would be large (prompts).
 template <typename KV>
-static void attention_group(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* y, constant uint* p, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
+static void attention_group(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* y, constant uint* p, constant AttentionSlice* table, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
     uint heads = p[1], kv_heads = p[2], d = p[3];
     uint token = group / heads, kv = (group % heads) / (heads / kv_heads);
     uint last = uint(positions[token]);
@@ -127,7 +144,10 @@ static void attention_group(const device float* q, const device KV* k, const dev
     float M = -INFINITY, Z = 0.0f, A = 0.0f;
     for (uint start = 0; start <= last; start += 256) {
         float m, z, a;
-        attention_slice<KV>(query, k, v, kv_heads, kv, d, last, start, t, scratch, weights, m, z, a);
+        const device KV* ks;
+        const device KV* vs;
+        attention_rows<KV>(k, v, p, table, start, ks, vs);
+        attention_slice<KV>(query, ks, vs, kv_heads, kv, d, last, start, t, scratch, weights, m, z, a);
         attention_fold(M, Z, A, m, z, a);
     }
     if (t < d) { y[(ulong)group * d + t] = A / Z; }
@@ -135,7 +155,7 @@ static void attention_group(const device float* q, const device KV* k, const dev
 
 // Split form, step 1: one group per (row, slice) writes the slice's [m, z, a[0..d]] to partial.
 template <typename KV>
-static void attention_split(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* partial, constant uint* p, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
+static void attention_split(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* partial, constant uint* p, constant AttentionSlice* table, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
     uint heads = p[1], kv_heads = p[2], d = p[3], slices = (p[4] + 255) / 256;
     uint row = group / slices, slice = group % slices;
     uint token = row / heads, kv = (row % heads) / (heads / kv_heads);
@@ -143,34 +163,37 @@ static void attention_split(const device float* q, const device KV* k, const dev
     uint start = slice * 256;
     if (start > last) { return; }
     float m, z, a;
-    attention_slice<KV>(q + (ulong)row * d, k, v, kv_heads, kv, d, last, start, t, scratch, weights, m, z, a);
+    const device KV* ks;
+    const device KV* vs;
+    attention_rows<KV>(k, v, p, table, start, ks, vs);
+    attention_slice<KV>(q + (ulong)row * d, ks, vs, kv_heads, kv, d, last, start, t, scratch, weights, m, z, a);
     device float* out = partial + (ulong)group * (d + 2);
     if (t == 0) { out[0] = m; out[1] = z; }
     if (t < d) { out[2 + t] = a; }
 }
 
-kernel void resident_attention_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+kernel void resident_attention_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], constant AttentionSlice* table [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
     threadgroup float scratch[256];
     threadgroup float weights[256];
-    attention_group<float>(q, k, v, positions, y, p, group, t, scratch, weights);
+    attention_group<float>(q, k, v, positions, y, p, table, group, t, scratch, weights);
 }
 
-kernel void resident_attention_f16(const device float* q [[buffer(0)]], const device half* k [[buffer(1)]], const device half* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+kernel void resident_attention_f16(const device float* q [[buffer(0)]], const device half* k [[buffer(1)]], const device half* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], constant AttentionSlice* table [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
     threadgroup float scratch[256];
     threadgroup float weights[256];
-    attention_group<half>(q, k, v, positions, y, p, group, t, scratch, weights);
+    attention_group<half>(q, k, v, positions, y, p, table, group, t, scratch, weights);
 }
 
-kernel void resident_attention_split_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* partial [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+kernel void resident_attention_split_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* partial [[buffer(4)]], constant uint* p [[buffer(5)]], constant AttentionSlice* table [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
     threadgroup float scratch[256];
     threadgroup float weights[256];
-    attention_split<float>(q, k, v, positions, partial, p, group, t, scratch, weights);
+    attention_split<float>(q, k, v, positions, partial, p, table, group, t, scratch, weights);
 }
 
-kernel void resident_attention_split_f16(const device float* q [[buffer(0)]], const device half* k [[buffer(1)]], const device half* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* partial [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+kernel void resident_attention_split_f16(const device float* q [[buffer(0)]], const device half* k [[buffer(1)]], const device half* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* partial [[buffer(4)]], constant uint* p [[buffer(5)]], constant AttentionSlice* table [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
     threadgroup float scratch[256];
     threadgroup float weights[256];
-    attention_split<half>(q, k, v, positions, partial, p, group, t, scratch, weights);
+    attention_split<half>(q, k, v, positions, partial, p, table, group, t, scratch, weights);
 }
 
 // Split form, step 2: one thread per output element folds its row's slices in key order.
