@@ -1082,12 +1082,18 @@ fn device_dispatch(
     let mut result = tensor_new_dtype(alloc, shape.len(), shape, dtype)?;
     let charge = Arc::new(alloc.reserve(result.data.len().max(4))?);
     let status_charge = alloc.reserve(4)?;
-    // The output and its 4-byte status slot.
-    if !metal::fits(result.data.len().max(4) + 4) {
+    let scratch = op.scratch_bytes();
+    let scratch_charge = alloc.reserve(scratch)?;
+    // The output, its 4-byte status slot and any scratch.
+    if !metal::fits(result.data.len().max(4) + 4 + scratch) {
         return Err(LanaError::Oom);
     }
     // D046: queued work keeps its inputs' and output's charges until the device completes it.
-    let mut keep: Vec<metal::Keep> = vec![charge.clone(), Arc::new(status_charge)];
+    let mut keep: Vec<metal::Keep> = vec![
+        charge.clone(),
+        Arc::new(status_charge),
+        Arc::new(scratch_charge),
+    ];
     for operand in operands {
         if let Some(input) = &operand.device_charge {
             keep.push(input.clone());
@@ -6208,87 +6214,102 @@ mod resident_tests {
     fn attention_incremental_equals_whole_sequence_bit_for_bit() {
         // D042: a query's result depends only on keys up to its position, so one-token decoding
         // over a growing cache reproduces the whole-sequence rows exactly, on each device.
+        // The second case is Qwen's layout over five 256-key slices on Metal only: its whole
+        // sequence walks the slices in one group per row (partials over 16 MiB), while each
+        // one-token step splits them across groups and combines them in a second kernel.
         let heap = crate::heap::Heap::new(256 * 1024 * 1024);
-        let (steps, heads, kv_heads, d) = (300, 2, 1, 16);
-        let value =
-            |i: usize, salt: usize| ((i * 7919 + salt * 104_729) % 1000) as f64 / 250.0 - 2.0;
-        let make = |shape: &[usize], dtype: TensorDtype, salt: usize, gpu: bool| {
-            let mut t = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
-            for i in 0..tensor_element_count(&t) {
-                tensor_set_real(&mut t, i, value(i, salt));
-            }
-            if gpu {
-                t.device = TensorDevice::Metal;
-                t.device_grants = vec![test_grant()];
-                promote_device(&heap, &mut t).unwrap();
-            }
-            t
-        };
-        let positions = |values: &[usize], gpu: bool| {
-            let mut t = make(&[values.len()], TensorDtype::F32, 0, false);
-            for (i, &p) in values.iter().enumerate() {
-                tensor_set_real(&mut t, i, p as f64);
-            }
-            if gpu {
-                t.device = TensorDevice::Metal;
-                t.device_grants = vec![test_grant()];
-                promote_device(&heap, &mut t).unwrap();
-            }
-            t
-        };
-        for gpu in [false, true] {
-            let q = make(&[steps, heads, d], TensorDtype::F32, 1, gpu);
-            let k = make(&[steps, kv_heads, d], TensorDtype::F16, 2, gpu);
-            let v = make(&[steps, kv_heads, d], TensorDtype::F16, 3, gpu);
-            let all: Vec<usize> = (0..steps).collect();
-            metal::probe::READS.with(|r| r.set(0));
-            metal::probe::DISPATCHES.with(|r| r.set(0));
-            let whole = tensor_attention(&heap, &q, &k, &v, &positions(&all, gpu)).unwrap();
-            if gpu {
-                assert_eq!(metal::probe::DISPATCHES.with(|r| r.get()), 1);
-                // Validation reads each position once (D045: uploads keep no CPU copy).
-                assert_eq!(metal::probe::READS.with(|r| r.get()), steps);
-                assert!(matches!(
-                    &*whole.data,
-                    crate::value::TensorStorage::Device(_)
-                ));
-            }
-            for step in [0, 1, 255, 256, 299] {
-                // The same rows, as fresh contiguous tensors: one query, and the first step + 1 keys.
-                let row = |source: &Tensor,
-                           rows: std::ops::Range<usize>,
-                           width: usize,
-                           dtype: TensorDtype| {
-                    let mut t = tensor_new_dtype(&heap, 3, &[rows.len(), width, d], dtype).unwrap();
-                    let start = rows.start * width * d;
-                    for i in 0..tensor_element_count(&t) {
-                        tensor_set_real(&mut t, i, tensor_get_real(source, start + i));
+        for (steps, heads, kv_heads, d, picks, devices) in [
+            (
+                300,
+                2,
+                1,
+                16,
+                &[0, 1, 255, 256, 299][..],
+                &[false, true][..],
+            ),
+            (1100, 32, 4, 128, &[0, 255, 256, 700, 1099][..], &[true][..]),
+        ] {
+            let value =
+                |i: usize, salt: usize| ((i * 7919 + salt * 104_729) % 1000) as f64 / 250.0 - 2.0;
+            let make = |shape: &[usize], dtype: TensorDtype, salt: usize, gpu: bool| {
+                let mut t = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+                for i in 0..tensor_element_count(&t) {
+                    tensor_set_real(&mut t, i, value(i, salt));
+                }
+                if gpu {
+                    t.device = TensorDevice::Metal;
+                    t.device_grants = vec![test_grant()];
+                    promote_device(&heap, &mut t).unwrap();
+                }
+                t
+            };
+            let positions = |values: &[usize], gpu: bool| {
+                let mut t = make(&[values.len()], TensorDtype::F32, 0, false);
+                for (i, &p) in values.iter().enumerate() {
+                    tensor_set_real(&mut t, i, p as f64);
+                }
+                if gpu {
+                    t.device = TensorDevice::Metal;
+                    t.device_grants = vec![test_grant()];
+                    promote_device(&heap, &mut t).unwrap();
+                }
+                t
+            };
+            for &gpu in devices {
+                let q = make(&[steps, heads, d], TensorDtype::F32, 1, gpu);
+                let k = make(&[steps, kv_heads, d], TensorDtype::F16, 2, gpu);
+                let v = make(&[steps, kv_heads, d], TensorDtype::F16, 3, gpu);
+                let all: Vec<usize> = (0..steps).collect();
+                metal::probe::READS.with(|r| r.set(0));
+                metal::probe::DISPATCHES.with(|r| r.set(0));
+                let whole = tensor_attention(&heap, &q, &k, &v, &positions(&all, gpu)).unwrap();
+                if gpu {
+                    assert_eq!(metal::probe::DISPATCHES.with(|r| r.get()), 1);
+                    // Validation reads each position once (D045: uploads keep no CPU copy).
+                    assert_eq!(metal::probe::READS.with(|r| r.get()), steps);
+                    assert!(matches!(
+                        &*whole.data,
+                        crate::value::TensorStorage::Device(_)
+                    ));
+                }
+                for &step in picks {
+                    // The same rows, as fresh contiguous tensors: one query, and the first step + 1 keys.
+                    let row = |source: &Tensor,
+                               rows: std::ops::Range<usize>,
+                               width: usize,
+                               dtype: TensorDtype| {
+                        let mut t =
+                            tensor_new_dtype(&heap, 3, &[rows.len(), width, d], dtype).unwrap();
+                        let start = rows.start * width * d;
+                        for i in 0..tensor_element_count(&t) {
+                            tensor_set_real(&mut t, i, tensor_get_real(source, start + i));
+                        }
+                        if gpu {
+                            t.device = TensorDevice::Metal;
+                            t.device_grants = vec![test_grant()];
+                            promote_device(&heap, &mut t).unwrap();
+                        }
+                        t
+                    };
+                    let one = tensor_attention(
+                        &heap,
+                        &row(&q, step..step + 1, heads, TensorDtype::F32),
+                        &row(&k, 0..step + 1, kv_heads, TensorDtype::F16),
+                        &row(&v, 0..step + 1, kv_heads, TensorDtype::F16),
+                        &positions(&[step], gpu),
+                    )
+                    .unwrap();
+                    for i in 0..heads * d {
+                        let (a, b) = (
+                            tensor_get_real(&one, i),
+                            tensor_get_real(&whole, step * heads * d + i),
+                        );
+                        assert_eq!(
+                            a.to_bits(),
+                            b.to_bits(),
+                            "gpu {gpu} keys {steps} step {step} element {i}"
+                        );
                     }
-                    if gpu {
-                        t.device = TensorDevice::Metal;
-                        t.device_grants = vec![test_grant()];
-                        promote_device(&heap, &mut t).unwrap();
-                    }
-                    t
-                };
-                let one = tensor_attention(
-                    &heap,
-                    &row(&q, step..step + 1, heads, TensorDtype::F32),
-                    &row(&k, 0..step + 1, kv_heads, TensorDtype::F16),
-                    &row(&v, 0..step + 1, kv_heads, TensorDtype::F16),
-                    &positions(&[step], gpu),
-                )
-                .unwrap();
-                for i in 0..heads * d {
-                    let (a, b) = (
-                        tensor_get_real(&one, i),
-                        tensor_get_real(&whole, step * heads * d + i),
-                    );
-                    assert_eq!(
-                        a.to_bits(),
-                        b.to_bits(),
-                        "gpu {gpu} step {step} element {i}"
-                    );
                 }
             }
         }

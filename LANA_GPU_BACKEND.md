@@ -1667,6 +1667,27 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
    and head) is the cost; independent calls overlap on the GPU and
    undercount it about 3.6 times.
 
+9. Split attention (VM only, no contract change): a row's keys are taken in
+   fixed 256-key slices. When the partials ([m, z, a[0..d]] per row and
+   slice) fit in 16 MiB, one 256-thread group runs per (row, slice) and a
+   second kernel folds the slices in key order; otherwise (long prompts) one
+   group per row walks the slices. Both share the slice and fold code with
+   explicit fma, so decode equals the whole sequence bit for bit; the
+   scratch is charged like an output. Rust test: a Qwen-layout case with
+   1,100 keys (whole sequence one group per row, each step split); a
+   combine-only rounding mutation was caught. numpy bounds unchanged (worst
+   0.105); real model passes (logits 7.8e-05 of f64). The 1,000-token
+   prompt's 8 generated tokens are unchanged. Resident:
+
+   | Context | Prompt | Decode (was) |
+   | --- | --- | --- |
+   | 1,000 tokens | 6.3 s (158 tokens/s) | 23 ms (31) |
+   | 4,000 tokens | 54.5 s (73 tokens/s) | 46 ms (87) |
+   | 8,000 tokens | 212 s (38 tokens/s) | 80 ms (183) |
+
+   Chain at 4,000 keys: attention 14.7 ms (72.9), KV concat 20.8 ms. The
+   first decoded token is 70 to 90 ms slower than the rest (not examined).
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

@@ -77,44 +77,76 @@ static float group_reduce(threadgroup float* scratch, uint t, float v, uint how)
     return result;
 }
 
-// D042 causal grouped-query attention. One 256-thread group per (query t, head h). Keys are taken in chunks of
-// 256, one per thread, with an online softmax, so a query's result depends only on keys j <= positions[t] and never
-// on how many queries share the call: incremental decoding equals the whole sequence bit for bit.
-// p = [tokens, heads, kv_heads, d, keys] with d <= 256; positions were validated on the host.
+// D042 causal grouped-query attention. A (query t, head h) row takes its keys in fixed 256-key slices, one key per
+// thread of a 256-thread group. Each slice gives its maximum score m, z = sum of exp(score - m) and a = the weighted
+// sum of v; slices are then combined in key order. A row's result depends only on keys j <= positions[t], never on
+// how many rows share the call or which kernel ran it: incremental decoding equals the whole sequence bit for bit.
+// p = [tokens, heads, kv_heads, d, keys] with d <= 256; positions were validated on the host. Explicit fma keeps
+// the split kernels and the one-group kernel rounding alike.
+template <typename KV>
+static void attention_slice(const device float* query, const device KV* k, const device KV* v, uint kv_heads, uint kv, uint d, uint last, uint start, uint t, threadgroup float* scratch, threadgroup float* weights, thread float& m, thread float& z, thread float& a) {
+    float scale = 1.0f / precise::sqrt(float(d));
+    uint j = start + t;
+    bool valid = j <= last;
+    float s = -INFINITY;
+    if (valid) {
+        const device KV* key = k + ((ulong)j * kv_heads + kv) * d;
+        float dot = 0.0f;
+        for (uint e = 0; e < d; ++e) { dot = fma(query[e], float(key[e]), dot); }
+        s = dot * scale;
+    }
+    // Keys after the query's position are excluded: they add nothing to any sum.
+    m = group_reduce(scratch, t, s, 2);
+    float w = valid ? precise::exp(s - m) : 0.0f;
+    weights[t] = w;
+    z = group_reduce(scratch, t, w, 0);
+    a = 0.0f;
+    if (t < d) {
+        uint count = min(256u, last + 1 - start);
+        for (uint i = 0; i < count; ++i) { a = fma(weights[i], float(v[((ulong)(start + i) * kv_heads + kv) * d + t]), a); }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+}
+
+// Folds one slice (m, z, a) into the running (M, Z, A) of the slices before it.
+static void attention_fold(thread float& M, thread float& Z, thread float& A, float m, float z, float a) {
+    float next = fmax(M, m);
+    float r = precise::exp(M - next), q = precise::exp(m - next);
+    Z = fma(Z, r, z * q);
+    A = fma(A, r, a * q);
+    M = next;
+}
+
+// One group per row walks every slice itself: used when the split partials would be large (prompts).
 template <typename KV>
 static void attention_group(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* y, constant uint* p, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
     uint heads = p[1], kv_heads = p[2], d = p[3];
     uint token = group / heads, kv = (group % heads) / (heads / kv_heads);
     uint last = uint(positions[token]);
-    float scale = 1.0f / precise::sqrt(float(d));
     const device float* query = q + (ulong)group * d;
-    float m = -INFINITY, z = 0.0f, acc = 0.0f;
+    float M = -INFINITY, Z = 0.0f, A = 0.0f;
     for (uint start = 0; start <= last; start += 256) {
-        uint j = start + t;
-        bool valid = j <= last;
-        float s = -INFINITY;
-        if (valid) {
-            const device KV* key = k + ((ulong)j * kv_heads + kv) * d;
-            float dot = 0.0f;
-            for (uint e = 0; e < d; ++e) { dot += query[e] * float(key[e]); }
-            s = dot * scale;
-        }
-        // Keys after the query's position are excluded: they add nothing to any sum.
-        float next = fmax(m, group_reduce(scratch, t, s, 2));
-        float w = valid ? precise::exp(s - next) : 0.0f;
-        weights[t] = w;
-        float rescale = precise::exp(m - next);
-        z = z * rescale + group_reduce(scratch, t, w, 0);
-        if (t < d) {
-            float sum = 0.0f;
-            uint count = min(256u, last + 1 - start);
-            for (uint i = 0; i < count; ++i) { sum += weights[i] * float(v[((ulong)(start + i) * kv_heads + kv) * d + t]); }
-            acc = acc * rescale + sum;
-        }
-        m = next;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float m, z, a;
+        attention_slice<KV>(query, k, v, kv_heads, kv, d, last, start, t, scratch, weights, m, z, a);
+        attention_fold(M, Z, A, m, z, a);
     }
-    if (t < d) { y[(ulong)group * d + t] = acc / z; }
+    if (t < d) { y[(ulong)group * d + t] = A / Z; }
+}
+
+// Split form, step 1: one group per (row, slice) writes the slice's [m, z, a[0..d]] to partial.
+template <typename KV>
+static void attention_split(const device float* q, const device KV* k, const device KV* v, const device float* positions, device float* partial, constant uint* p, uint group, uint t, threadgroup float* scratch, threadgroup float* weights) {
+    uint heads = p[1], kv_heads = p[2], d = p[3], slices = (p[4] + 255) / 256;
+    uint row = group / slices, slice = group % slices;
+    uint token = row / heads, kv = (row % heads) / (heads / kv_heads);
+    uint last = uint(positions[token]);
+    uint start = slice * 256;
+    if (start > last) { return; }
+    float m, z, a;
+    attention_slice<KV>(q + (ulong)row * d, k, v, kv_heads, kv, d, last, start, t, scratch, weights, m, z, a);
+    device float* out = partial + (ulong)group * (d + 2);
+    if (t == 0) { out[0] = m; out[1] = z; }
+    if (t < d) { out[2 + t] = a; }
 }
 
 kernel void resident_attention_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
@@ -127,6 +159,32 @@ kernel void resident_attention_f16(const device float* q [[buffer(0)]], const de
     threadgroup float scratch[256];
     threadgroup float weights[256];
     attention_group<half>(q, k, v, positions, y, p, group, t, scratch, weights);
+}
+
+kernel void resident_attention_split_f32(const device float* q [[buffer(0)]], const device float* k [[buffer(1)]], const device float* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* partial [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float scratch[256];
+    threadgroup float weights[256];
+    attention_split<float>(q, k, v, positions, partial, p, group, t, scratch, weights);
+}
+
+kernel void resident_attention_split_f16(const device float* q [[buffer(0)]], const device half* k [[buffer(1)]], const device half* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* partial [[buffer(4)]], constant uint* p [[buffer(5)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+    threadgroup float scratch[256];
+    threadgroup float weights[256];
+    attention_split<half>(q, k, v, positions, partial, p, group, t, scratch, weights);
+}
+
+// Split form, step 2: one thread per output element folds its row's slices in key order.
+kernel void resident_attention_combine(const device float* partial [[buffer(0)]], const device float* positions [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    uint heads = p[1], d = p[3], slices = (p[4] + 255) / 256;
+    if (i >= p[0] * heads * d) { return; }
+    uint row = i / d, e = i % d;
+    uint last = uint(positions[row / heads]);
+    float M = -INFINITY, Z = 0.0f, A = 0.0f;
+    for (uint slice = 0; slice * 256 <= last; ++slice) {
+        const device float* in = partial + ((ulong)row * slices + slice) * (d + 2);
+        attention_fold(M, Z, A, in[0], in[1], in[2 + e]);
+    }
+    y[i] = A / Z;
 }
 
 // One 256-thread group per row of a contiguous [rows, k] input. op is the tensor_reduce code (0 sum, 1 mean, 2 max, 3 min) or 4 softmax.

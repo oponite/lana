@@ -243,6 +243,7 @@ mod imp {
             metal::objc::rc::autoreleasepool(|| Self::compute_in_pool(a, op, keep))
         }
 
+        #[allow(unexpected_cfgs)]
         fn compute_in_pool(a: &Self, op: Op<'_>, keep: Vec<Keep>) -> Option<Self> {
             let (device, _) = pipeline()?;
             let count = match op {
@@ -406,10 +407,11 @@ mod imp {
                     {
                         return None;
                     }
-                    let name = if half {
-                        "resident_attention_f16"
-                    } else {
-                        "resident_attention_f32"
+                    let name = match (op.scratch_bytes() > 0, half) {
+                        (true, true) => "resident_attention_split_f16",
+                        (true, false) => "resident_attention_split_f32",
+                        (false, true) => "resident_attention_f16",
+                        (false, false) => "resident_attention_f32",
                     };
                     (name, Some(k))
                 }
@@ -523,6 +525,19 @@ mod imp {
                 }
             };
             let pipeline = kernel(device, name)?;
+            // Split attention's partials: a scratch buffer the queued work keeps until it completes.
+            let mut keep = keep;
+            let scratch = op.scratch_bytes();
+            let (split, combine) = if scratch > 0 {
+                let partial = unsafe { checked_buffer(device, scratch as u64, std::ptr::null()) }?;
+                keep.push(Arc::new(partial.clone()));
+                (
+                    Some(partial),
+                    Some(kernel(device, "resident_attention_combine")?),
+                )
+            } else {
+                (None, None)
+            };
             let reads: Vec<&BufferRef> = op_inputs(a, &op).iter().map(|b| &*b.buffer).collect();
             let (fence, slot) = enqueue(
                 device,
@@ -602,16 +617,34 @@ mod imp {
                         }
                         Op::Attention(_, v, positions, _, p) => {
                             let params = p.map(|value| value as u32);
+                            let partial = split.as_ref();
                             encoder.set_buffer(1, Some(&b?.buffer), 0);
                             encoder.set_buffer(2, Some(&v.buffer), 0);
                             encoder.set_buffer(3, Some(&positions.buffer), 0);
-                            encoder.set_buffer(4, Some(&output), 0);
+                            encoder.set_buffer(4, Some(partial.unwrap_or(&output)), 0);
                             encoder.set_bytes(5, 20, params.as_ptr() as *const c_void);
-                            // The kernel's group reduction assumes exactly 256 threads per (query, head).
+                            // The kernel's group reduction assumes exactly 256 threads per group:
+                            // one group per (query, head), or per (query, head, slice) when split.
+                            let slices = if partial.is_some() {
+                                p[4].div_ceil(256)
+                            } else {
+                                1
+                            };
                             encoder.dispatch_thread_groups(
-                                MTLSize::new((p[0] * p[1]) as u64, 1, 1),
+                                MTLSize::new((p[0] * p[1] * slices) as u64, 1, 1),
                                 MTLSize::new(256, 1, 1),
                             );
+                            if let Some(partial) = partial {
+                                let scope: u64 = 1; // MTLBarrierScopeBuffers
+                                let _: () =
+                                    unsafe { msg_send![encoder, memoryBarrierWithScope: scope] };
+                                encoder.set_compute_pipeline_state(combine.as_ref()?);
+                                encoder.set_buffer(0, Some(partial), 0);
+                                encoder.set_buffer(1, Some(&positions.buffer), 0);
+                                encoder.set_buffer(2, Some(&output), 0);
+                                encoder.set_bytes(3, 20, params.as_ptr() as *const c_void);
+                                encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                            }
                         }
                         Op::Rope(_, tokens, heads, pairs) => {
                             let params = [tokens as u32, heads as u32, pairs as u32];
@@ -1259,6 +1292,30 @@ pub(crate) enum Op<'a> {
     RmsNorm(&'a ResidentBuffer, usize, usize, u32, bool),
     /// D046 silu_mul: `(u, n)` with `g` the first operand.
     SiluMul(&'a ResidentBuffer, usize),
+}
+
+/// Largest split-attention partial buffer: calls whose partials would exceed it (long prompts,
+/// which already have many rows to run in parallel) walk the slices in one group per row.
+const ATTENTION_SPLIT_BYTES: usize = 16 << 20;
+
+impl Op<'_> {
+    /// Device scratch the dispatch allocates besides its output, charged like the output. Only
+    /// attention over more than one 256-key slice splits, with `[m, z, a[0..d]]` per (row, slice).
+    pub(crate) fn scratch_bytes(&self) -> usize {
+        let Op::Attention(_, _, _, _, [tokens, heads, _, d, keys]) = *self else {
+            return 0;
+        };
+        let slices = keys.div_ceil(256);
+        let bytes = tokens
+            .checked_mul(heads)
+            .and_then(|rows| rows.checked_mul(slices))
+            .and_then(|groups| groups.checked_mul(d + 2))
+            .and_then(|floats| floats.checked_mul(4));
+        match bytes {
+            Some(bytes) if slices > 1 && bytes <= ATTENTION_SPLIT_BYTES => bytes,
+            _ => 0,
+        }
+    }
 }
 
 pub fn metal_available() -> bool {
