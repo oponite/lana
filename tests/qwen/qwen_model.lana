@@ -73,13 +73,11 @@ fn qwen_member(values, x) {
 // depend on the row count (D046), so the result is identical to the whole-prompt call.
 fn qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges) {
     let n = array_length(prompt);
-    if (map_has(layers[0], "stream") == false) {
-        let h = qwen_stack(prompt, 0, ks, vs, layers, m, c, dev, token, false, ranges);
-        return gather(h, qwen_place(tensor([n - 1], dtype: "f32"), dev, token), 0);
-    }
-    // Streamed: chunks of floor(cache experts / top_k) tokens, so one layer's picks for a chunk never
-    // exceed what the cache holds and a fetch never removes an expert the same call needs.
-    let size = floor(layers[0]["stream"][6] / c["top_k"]);
+    // Resident: chunks of 512 tokens, so one layer's activations ([T, top_k, hidden] f32) stay
+    // bounded. Streamed: chunks of floor(cache experts / top_k) tokens, so one layer's picks for a
+    // chunk never exceed what the cache holds and a fetch never removes an expert the same call needs.
+    let size = 512;
+    if (map_has(layers[0], "stream")) { size = floor(layers[0]["stream"][6] / c["top_k"]); }
     if (size < 1) { size = 1; }
     let last = qwen_place(tensor([0], dtype: "f32"), dev, token);
     let i = 0;

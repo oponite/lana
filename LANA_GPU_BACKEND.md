@@ -1650,6 +1650,23 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
    natural prompt: 64 experts 18.5 s (27.0 tokens/s, was 45.9 s); 32
    experts 50.3 s (9.9 tokens/s, chunks of 4).
 
+8. Chunked resident prefill (harness only): resident prompts go through in
+   chunks of 512 tokens, so one layer's [T, top_k, hidden] activations stay
+   bounded. A 4,000-token prompt refused with LANA_ERR_OOM before; now 4,000
+   and 8,000 tokens run. 1,000-token prompt plus 8 tokens: tokens and logits
+   rows identical to the unchunked run. Resident, measured per decoded token:
+
+   | Context | Prompt | Decode |
+   | --- | --- | --- |
+   | 1,000 tokens | 7.3 s (138 tokens/s) | 31 ms |
+   | 4,000 tokens | 60.6 s (66 tokens/s) | 87 ms (same at a 32 GiB limit) |
+   | 8,000 tokens | 233 s (34 tokens/s) | 183 ms |
+
+   A dependent chain of 48 layers at 4,000 keys: attention 72.9 ms, KV
+   concat 22.5 ms, both 77.9 ms per token. Attention (one thread per query
+   and head) is the cost; independent calls overlap on the GPU and
+   undercount it about 3.6 times.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to
