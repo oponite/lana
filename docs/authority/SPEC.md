@@ -1498,8 +1498,11 @@ elements of device-computed tensors read by the CPU, through `to_cpu`,
 printing, element reads, reductions to a number, or a CPU computation on device
 data. Device tensors, including those placed by `to_device`, hold no CPU
 copy, so every CPU read of one counts. `waits` counts the times the CPU waited
-for requested device work that had not finished. The totals are reported only on request and never change
-results or failures.
+for requested device work that had not finished. Under `cache`, totals over
+every tensor cache follow: `hits` and `misses` count `cache_get` calls that
+found or read their tensor, `bytes_loaded` counts the bytes misses read, and
+`evictions` counts entries a cache removed to make room. The totals are
+reported only on request and never change results or failures.
 
 A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
 value given to `tensor(values, dtype: "u32")` must be an integer from 0 to
@@ -1525,7 +1528,12 @@ slot returns `LANA_ERR_INVALID_PARAMETERS` and a slot outside `[0, E)` returns
 Non-finite scales or inputs produce IEEE results, as in `matmul`. Metal results
 may differ from the CPU by f32 rounding, as for matrix products. With `slots`,
 `x` may also be f32 `[T, k, n]`; row `[t, j]` then multiplies `x[t, j]` instead
-of `x[t]`.
+of `x[t]`. With `slots`, `qweight` and `scales` may instead be arrays of `E`
+tensors, u32 `[n/8, m]` and f16 `[n/128, m]`, with `E` at least 1; slots then
+index the arrays, and the result is identical to that of the stacked form
+holding the same experts on the same device. A non-tensor element returns
+`LANA_ERR_TYPE`; arrays of different lengths or elements of different shapes
+return `LANA_ERR_INVALID_PARAMETERS`.
 
 `topk(x, k)` selects the `k` largest values along the last axis of an f32
 tensor `x` with at least one dimension. `k` is an integer from 0 to the
@@ -1572,6 +1580,43 @@ returns `LANA_ERR_IO`. A missing or unreadable file returns `LANA_ERR_IO`. A
 file shorter than `offset` plus the byte count, an invalid shape, or an invalid
 offset returns `LANA_ERR_INVALID_PARAMETERS`. A non-string path, a non-string
 dtype, or another dtype returns `LANA_ERR_TYPE`.
+
+`tensor_cache(budget, device, token)` returns an empty tensor cache that holds
+at most `budget` bytes of tensors on `device`. `budget` is a positive integer,
+and `device` and `token` follow `to_device`: `"metal"` requires an authorized
+`gpu` capability, which the cache retains. Creating a cache allocates nothing.
+The cache is opaque: no equality, JSON serialization, or store persistence is
+defined. A program uses a cache only when it creates one; without one, tensors
+that do not fit are refused as before.
+
+`cache_get(cache, path, dtype, shape, offset)` returns the tensor
+`to_device(read_tensor(path, dtype, shape, offset), device, token)` would give,
+taken from the cache when it holds an entry with the same path string, dtype,
+shape, and offset (a hit), and otherwise read from the file into an entry (a
+miss). A hit returns the values read at the miss, even if the file has changed
+since. Every call makes its entry the most recently used. Before a miss reads,
+the cache removes least recently used entries until the new tensor fits within
+the budget; a removed entry's tensor stays valid for every value and queued
+operation that still holds it. A miss reads the file directly into the cache's
+device and checks the retained capabilities when it is requested, as other
+device operations do; a hit is allowed after revocation. A tensor larger than
+the budget returns `LANA_ERR_OOM`; this check and argument checks run before
+any entry is removed. Arguments fail as for `read_tensor`, and a non-cache
+first argument returns `LANA_ERR_TYPE`. If the read fails, the entries removed
+to make room stay removed, and the cache holds only tensors it read
+successfully.
+
+In the array form of `cache_get`, `offset` is an array of n ≥ 1 offsets, and
+`dtype` and `shape` are arrays of n dtypes and n shapes. It returns an array of
+n tensors: the same tensors, cache state, and totals as n single calls in
+order, where call i uses `dtype[i]`, `shape[i]`, and `offset[i]`. A region that
+appears twice is read once, and the second use is a hit. The misses of one
+call may be read concurrently. Every check of every region, including the
+budget and capability checks, runs before any entry is removed. If any read
+fails, the call fails, the entries removed to make room stay removed, and none
+of the call's misses are added. Arrays of different lengths, an empty array,
+or a non-array `dtype` or `shape` with an array `offset` return
+`LANA_ERR_INVALID_PARAMETERS`.
 
 `concat(a, b, axis)` joins two tensors along `axis`. Both must have the same
 dtype, device, and rank, and equal sizes on every other axis; a negative axis

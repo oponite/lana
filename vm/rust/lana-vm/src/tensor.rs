@@ -607,14 +607,14 @@ pub fn tensor_topk(
 
 /// D044: read a contiguous CPU tensor of `dtype` and `shape` from little-endian bytes at
 /// `offset`. The caller has checked the argument types.
-pub fn tensor_read_file(
+/// `read_tensor`'s shape and offset checks: the shape, the byte offset, and the byte count.
+/// The caller allows only f32, f16 and u32.
+pub(crate) fn tensor_read_region(
     alloc: &crate::heap::Heap,
-    path: &str,
     dtype: TensorDtype,
     shape: &Value,
     offset: &Value,
-) -> Result<Tensor, LanaError> {
-    use std::io::{Read, Seek, SeekFrom};
+) -> Result<(Vec<usize>, u64, usize), LanaError> {
     // Any malformed shape or offset is InvalidParameters (SPEC), unlike zeros' Type for a non-array.
     let shape = tensor_shape_from_array(alloc, shape).map_err(|e| match e {
         LanaError::Oom => LanaError::Oom,
@@ -624,13 +624,21 @@ pub fn tensor_read_file(
         return Err(LanaError::InvalidParameters);
     };
     let offset = tensor_dimension(offset)? as u64;
-    // The caller allows only f32, f16 and u32.
     let size = if dtype == TensorDtype::F16 { 2 } else { 4 };
     let bytes = shape
         .iter()
         .try_fold(size, |n: usize, &d| n.checked_mul(d))
         .ok_or(LanaError::InvalidParameters)?;
-    let mut file = std::fs::File::open(path).map_err(|_| LanaError::Io)?;
+    Ok((shape.to_vec(), offset, bytes))
+}
+
+/// Opens `path` and checks that it holds `bytes` bytes from `offset`.
+pub(crate) fn tensor_open_region(
+    path: &str,
+    offset: u64,
+    bytes: usize,
+) -> Result<std::fs::File, LanaError> {
+    let file = std::fs::File::open(path).map_err(|_| LanaError::Io)?;
     let length = file.metadata().map_err(|_| LanaError::Io)?.len();
     if offset
         .checked_add(bytes as u64)
@@ -638,6 +646,45 @@ pub fn tensor_read_file(
     {
         return Err(LanaError::InvalidParameters);
     }
+    Ok(file)
+}
+
+/// D047: a contiguous device tensor over `buffer`, charged by `charge`, with no CPU storage.
+pub(crate) fn tensor_on_device(
+    alloc: &crate::heap::Heap,
+    shape: &[usize],
+    dtype: TensorDtype,
+    buffer: Arc<metal::ResidentBuffer>,
+    charge: crate::heap::Reservation,
+    grants: Vec<Arc<crate::value::CapabilityToken>>,
+) -> Result<Tensor, LanaError> {
+    // An empty tensor of the right rank and dtype supplies the header; strides are row-major.
+    let mut t = tensor_new_dtype(alloc, shape.len(), &vec![0; shape.len()], dtype)?;
+    let mut stride = 1;
+    for (i, &d) in shape.iter().enumerate().rev() {
+        t.strides[i] = stride;
+        stride *= d;
+    }
+    t.shape.copy_from_slice(shape);
+    t.data = Arc::new(crate::value::TensorStorage::Device(buffer.clone()));
+    t.device_buffer = Some(buffer);
+    t.device_charge = Some(Arc::new(charge));
+    t.device = TensorDevice::Metal;
+    t.device_grants = grants;
+    Ok(t)
+}
+
+pub fn tensor_read_file(
+    alloc: &crate::heap::Heap,
+    path: &str,
+    dtype: TensorDtype,
+    shape: &Value,
+    offset: &Value,
+) -> Result<Tensor, LanaError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let (shape, offset, bytes) = tensor_read_region(alloc, dtype, shape, offset)?;
+    let mut file = tensor_open_region(path, offset, bytes)?;
+    let size = if dtype == TensorDtype::F16 { 2 } else { 4 };
     let mut t = tensor_new_dtype(alloc, shape.len(), &shape, dtype)?;
     let data = Arc::get_mut(&mut t.data).expect("fresh tensor");
     file.seek(SeekFrom::Start(offset))
@@ -1045,6 +1092,11 @@ fn device_dispatch(
         if let Some(input) = &operand.device_charge {
             keep.push(input.clone());
         }
+        // D047: a dispatch may reach an input only through a table of addresses, so it also
+        // keeps the input's buffer until the device completes it.
+        if let Some(input) = &operand.device_buffer {
+            keep.push(input.clone());
+        }
     }
     let buffer = Arc::new(
         metal::ResidentBuffer::compute(
@@ -1118,23 +1170,54 @@ pub fn tensor_gptq_matmul(
     scales: &Tensor,
     slots: Option<&Tensor>,
 ) -> Result<Tensor, LanaError> {
+    gptq_matmul(alloc, x, &[qweight], &[scales], slots, false)
+}
+
+/// D047: the slots form with each expert a separate `[n/8, m]` qweight and `[n/128, m]` scales
+/// tensor; the result equals the stacked form's.
+pub fn tensor_gptq_matmul_experts(
+    alloc: &crate::heap::Heap,
+    x: &Tensor,
+    qweights: &[&Tensor],
+    scales: &[&Tensor],
+    slots: &Tensor,
+) -> Result<Tensor, LanaError> {
+    gptq_matmul(alloc, x, qweights, scales, Some(slots), true)
+}
+
+/// `qweights` and `scales` hold one tensor each, unless `list` (D047) makes them one per expert.
+fn gptq_matmul(
+    alloc: &crate::heap::Heap,
+    x: &Tensor,
+    qweights: &[&Tensor],
+    scales_list: &[&Tensor],
+    slots: Option<&Tensor>,
+    list: bool,
+) -> Result<Tensor, LanaError> {
+    let (qweight, scales) = (qweights[0], scales_list[0]);
     if x.dtype != TensorDtype::F32
-        || qweight.dtype != TensorDtype::U32
-        || scales.dtype != TensorDtype::F16
+        || qweights.iter().any(|q| q.dtype != TensorDtype::U32)
+        || scales_list.iter().any(|s| s.dtype != TensorDtype::F16)
         || slots.is_some_and(|s| s.dtype != TensorDtype::F32)
     {
         return Err(LanaError::Type);
     }
-    let stacked = usize::from(slots.is_some());
+    let stacked = usize::from(slots.is_some() && !list);
     // D043: with slots, x may be [T, k, n], one input row per selected expert.
     let per_slot = x.ndim == 3;
-    if [qweight, scales]
-        .into_iter()
+    if qweights
+        .iter()
+        .chain(scales_list)
+        .copied()
         .chain(slots)
         .any(|t| t.device != x.device)
-        || !(x.ndim == 2 || (stacked == 1 && per_slot))
+        || !(x.ndim == 2 || (slots.is_some() && per_slot))
         || qweight.ndim != 2 + stacked
         || scales.ndim != 2 + stacked
+        || (list
+            && (qweights.len() != scales_list.len()
+                || qweights.iter().any(|q| q.shape != qweight.shape)
+                || scales_list.iter().any(|s| s.shape != scales.shape)))
         || slots.is_some_and(|s| {
             s.ndim != 2 || s.shape[0] != x.shape[0] || (per_slot && s.shape[1] != x.shape[1])
         })
@@ -1143,7 +1226,11 @@ pub fn tensor_gptq_matmul(
     }
     let (tokens, n) = (x.shape[0], x.shape[x.ndim - 1]);
     let m = qweight.shape[1 + stacked];
-    let experts = qweight.shape[0];
+    let experts = if list {
+        qweights.len()
+    } else {
+        qweight.shape[0]
+    };
     if qweight.shape[stacked].checked_mul(8) != Some(n)
         || scales.shape[stacked].checked_mul(128) != Some(n)
         || scales.shape[1 + stacked] != m
@@ -1157,8 +1244,11 @@ pub fn tensor_gptq_matmul(
     if x.device == TensorDevice::Metal
         && m > 0
         && k > 0
-        && [x, qweight, scales]
-            .into_iter()
+        && qweights
+            .iter()
+            .chain(scales_list)
+            .copied()
+            .chain([x])
             .chain(slots)
             .all(resident_contiguous)
     {
@@ -1175,18 +1265,23 @@ pub fn tensor_gptq_matmul(
             ),
             None => (vec![tokens, m], [tokens, n, m, 0, 1, 0]),
         };
+        let mut pairs = Vec::new();
+        if list {
+            for (q, s) in qweights.iter().zip(scales_list) {
+                pairs.push((buffer(q)?, buffer(s)?));
+            }
+        }
         let op = metal::Op::Gptq(
             buffer(qweight)?,
             buffer(scales)?,
             slots.map(buffer).transpose()?,
             p,
+            &pairs,
         );
-        return device_dispatch(
-            alloc,
-            &[[x, qweight, scales].as_slice(), slots.as_slice()].concat(),
-            &shape,
-            op,
-        );
+        let mut operands = vec![x];
+        operands.extend(qweights.iter().chain(scales_list).copied());
+        operands.extend(slots);
+        return device_dispatch(alloc, &operands, &shape, op);
     }
     let rows = tokens.checked_mul(k).ok_or(LanaError::Oom)?;
     let mut chosen = Vec::new();
@@ -1205,19 +1300,25 @@ pub fn tensor_gptq_matmul(
         }
         chosen.push(slot as usize);
     }
-    let shape = if stacked == 1 {
+    let shape = if slots.is_some() {
         vec![tokens, k, m]
     } else {
         vec![tokens, m]
     };
     let mut result = tensor_new_dtype(alloc, shape.len(), &shape, TensorDtype::F32)?;
-    inherit_device(
-        &mut result,
-        &[[x, qweight, scales].as_slice(), slots.as_slice()].concat(),
-    )?;
-    let (qs, ss) = (&qweight.strides, &scales.strides);
-    for (row, &expert) in chosen.iter().enumerate() {
+    let mut operands = vec![x];
+    operands.extend(qweights.iter().chain(scales_list).copied());
+    operands.extend(slots);
+    inherit_device(&mut result, &operands)?;
+    for (row, &chosen_expert) in chosen.iter().enumerate() {
         let token = row / k;
+        // A listed expert is its own tensor; a stacked one is an offset into the first.
+        let (qweight, scales, expert) = if list {
+            (qweights[chosen_expert], scales_list[chosen_expert], 0)
+        } else {
+            (qweight, scales, chosen_expert)
+        };
+        let (qs, ss) = (&qweight.strides, &scales.strides);
         for o in 0..m {
             // f64 sum of exact products: each decoded weight and each x * w fits in f64.
             let mut sum = 0.0f64;
@@ -5371,6 +5472,153 @@ mod resident_tests {
                 tensor_get_real(&cpu, i),
                 "output {i}"
             );
+        }
+    }
+
+    #[test]
+    fn gptq_expert_list_equals_stacked_form() {
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let make =
+            |shape: &[usize], dtype: TensorDtype, values: &dyn Fn(usize) -> f64, metal: bool| {
+                let mut t = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+                for i in 0..tensor_element_count(&t) {
+                    tensor_set_real(&mut t, i, values(i));
+                }
+                if metal {
+                    t.device = TensorDevice::Metal;
+                    t.device_grants = vec![test_grant()];
+                    promote_device(&heap, &mut t).unwrap();
+                }
+                t
+            };
+        let word = |i: usize| (i as u64 * 2_654_435_761 % (1 << 32)) as f64;
+        // Inexact inputs and scales, so equal results mean the same arithmetic, not exact sums.
+        let input = |i: usize| ((i * 37) % 101) as f64 * 0.013 - 0.6;
+        let scale = |i: usize| 0.001 + ((i * 13) % 29) as f64 * 0.0007;
+        // m = 8 takes resident_gptq4 and m = 5 resident_gptq; x [T, n] and the per-slot [T, k, n].
+        for (m, per_slot) in [(8, false), (5, false), (8, true)] {
+            let (tokens, n, experts, k) = (3, 256, 4, 2);
+            let (qn, sn) = (n / 8 * m, n / 128 * m);
+            for metal in [false, true] {
+                let x_shape = if per_slot {
+                    vec![tokens, k, n]
+                } else {
+                    vec![tokens, n]
+                };
+                let x = make(&x_shape, TensorDtype::F32, &input, metal);
+                let q = make(&[experts, n / 8, m], TensorDtype::U32, &word, metal);
+                let sc = make(&[experts, n / 128, m], TensorDtype::F16, &scale, metal);
+                let qs: Vec<Tensor> = (0..experts)
+                    .map(|e| make(&[n / 8, m], TensorDtype::U32, &|i| word(e * qn + i), metal))
+                    .collect();
+                let ss: Vec<Tensor> = (0..experts)
+                    .map(|e| {
+                        make(
+                            &[n / 128, m],
+                            TensorDtype::F16,
+                            &|i| scale(e * sn + i),
+                            metal,
+                        )
+                    })
+                    .collect();
+                let picks = [3.0, 0.0, 3.0, 3.0, -0.0, 1.0];
+                let slots = make(&[tokens, k], TensorDtype::F32, &|i| picks[i], metal);
+                let stacked =
+                    settled(tensor_gptq_matmul(&heap, &x, &q, &sc, Some(&slots))).unwrap();
+                let (qr, sr): (Vec<&Tensor>, Vec<&Tensor>) =
+                    (qs.iter().collect(), ss.iter().collect());
+                metal::probe::READS.with(|v| v.set(0));
+                metal::probe::DISPATCHES.with(|v| v.set(0));
+                let listed = tensor_gptq_matmul_experts(&heap, &x, &qr, &sr, &slots).unwrap();
+                if metal {
+                    // One kernel, no host reads: the list form stays on the device.
+                    assert!(matches!(
+                        &*listed.data,
+                        crate::value::TensorStorage::Device(_)
+                    ));
+                    assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 1);
+                    assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+                }
+                let listed = settled(Ok(listed)).unwrap();
+                assert_eq!(listed.shape, stacked.shape);
+                assert_eq!(listed.device, stacked.device);
+                for i in 0..tokens * k * m {
+                    assert_eq!(
+                        (tensor_get_real(&listed, i) as f32).to_bits(),
+                        (tensor_get_real(&stacked, i) as f32).to_bits(),
+                        "m {m} per_slot {per_slot} metal {metal} output {i}"
+                    );
+                }
+                // D047: queued work keeps listed experts the program has already dropped.
+                if metal {
+                    let queued = {
+                        // Fresh uploads, so this block holds the only references.
+                        let qs: Vec<Tensor> = (0..experts)
+                            .map(|e| {
+                                make(&[n / 8, m], TensorDtype::U32, &|i| word(e * qn + i), true)
+                            })
+                            .collect();
+                        let ss: Vec<Tensor> = (0..experts)
+                            .map(|e| {
+                                make(
+                                    &[n / 128, m],
+                                    TensorDtype::F16,
+                                    &|i| scale(e * sn + i),
+                                    true,
+                                )
+                            })
+                            .collect();
+                        let (qr, sr): (Vec<&Tensor>, Vec<&Tensor>) =
+                            (qs.iter().collect(), ss.iter().collect());
+                        tensor_gptq_matmul_experts(&heap, &x, &qr, &sr, &slots).unwrap()
+                    };
+                    // Fill fresh device memory of the same sizes before the work runs, so a
+                    // freed expert buffer would likely be reused and overwritten.
+                    let junk: Vec<Tensor> = (0..64)
+                        .flat_map(|_| {
+                            [
+                                make(&[n / 8, m], TensorDtype::U32, &|_| 0.0, true),
+                                make(&[n / 128, m], TensorDtype::F16, &|_| 0.0, true),
+                            ]
+                        })
+                        .collect();
+                    let queued = settled(Ok(queued)).unwrap();
+                    drop(junk);
+                    for i in 0..tokens * k * m {
+                        assert_eq!(
+                            (tensor_get_real(&queued, i) as f32).to_bits(),
+                            (tensor_get_real(&stacked, i) as f32).to_bits(),
+                            "dropped experts, m {m} per_slot {per_slot} output {i}"
+                        );
+                    }
+                }
+                // Errors match the stacked form's rules on both devices.
+                let bad = make(
+                    &[tokens, k],
+                    TensorDtype::F32,
+                    &|i| [0.0, 4.0, 0.5, 0.0, 0.0, 0.0][i],
+                    metal,
+                );
+                assert_eq!(
+                    settled(tensor_gptq_matmul_experts(&heap, &x, &qr, &sr, &bad)).err(),
+                    Some(LanaError::Key)
+                );
+                assert_eq!(
+                    settled(tensor_gptq_matmul_experts(&heap, &x, &qr, &sr[..3], &slots)).err(),
+                    Some(LanaError::InvalidParameters)
+                );
+                let odd = make(&[n / 8, m + 1], TensorDtype::U32, &word, metal);
+                let mixed = [qr[0], qr[1], &odd, qr[3]];
+                assert_eq!(
+                    settled(tensor_gptq_matmul_experts(&heap, &x, &mixed, &sr, &slots)).err(),
+                    Some(LanaError::InvalidParameters)
+                );
+                let wrong = [sr[0], sr[1], sr[2], &x];
+                assert_eq!(
+                    settled(tensor_gptq_matmul_experts(&heap, &x, &qr, &wrong, &slots)).err(),
+                    Some(LanaError::Type)
+                );
+            }
         }
     }
 

@@ -145,6 +145,13 @@ and LABC layouts remain unchanged.
 Host IDs 229 and 230 implement `rms_norm` and `silu_mul` (D046). They use
 `HOST_CALL`; existing IDs and LABC layouts remain unchanged.
 
+Host IDs 231 and 232 implement `tensor_cache` and `cache_get` (D047). They use
+`HOST_CALL`; existing IDs and LABC layouts remain unchanged. Host ID 223 also
+accepts the array form of `gptq_matmul`; its encoding is unchanged.
+
+Host ID 232 also accepts the array form of `cache_get` (D048); its encoding is
+unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

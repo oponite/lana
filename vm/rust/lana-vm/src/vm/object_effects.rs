@@ -176,6 +176,7 @@ fn host_effect(id: u32) -> u32 {
         | Some("topk")
         | Some("rms_norm")
         | Some("silu_mul")
+        | Some("tensor_cache")
         | Some("rules_learn")
         | Some("rules_predict")
         | Some("trees_fit")
@@ -185,6 +186,7 @@ fn host_effect(id: u32) -> u32 {
         Some("random") | Some("random_seed") | Some("infer") => 2,
         Some("read_text")
         | Some("read_tensor")
+        | Some("cache_get")
         | Some("write_text")
         | Some("csv_read")
         | Some("csv_write")

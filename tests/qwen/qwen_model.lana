@@ -68,6 +68,53 @@ fn qwen_member(values, x) {
     return false;
 }
 
+// The prompt through every layer; returns the last position's hidden row. Streamed layers (D047)
+// take one token at a time, so a layer's picks never exceed one token's k experts; rows do not
+// depend on the row count (D046), so the result is identical to the whole-prompt call.
+fn qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges) {
+    let n = array_length(prompt);
+    if (map_has(layers[0], "stream") == false) {
+        let h = qwen_stack(prompt, 0, ks, vs, layers, m, c, dev, token, false, ranges);
+        return gather(h, qwen_place(tensor([n - 1], dtype: "f32"), dev, token), 0);
+    }
+    let last = qwen_stack([prompt[0]], 0, ks, vs, layers, m, c, dev, token, false, ranges);
+    let i = 1;
+    while (i < n) {
+        last = qwen_stack([prompt[i]], i, ks, vs, layers, m, c, dev, token, false, ranges);
+        i = i + 1;
+    }
+    return last;
+}
+
+// One layer's weights from `entry` = [bin path, index json path], each placed on `dev`. With
+// `experts` > 0 the six stacked expert tensors stay on disk and stream through a cache of that
+// many experts (D047); with 0 every tensor is loaded.
+fn qwen_load_layer(entry, dev, token, experts) {
+    let index = result_value(json_parse(read_text(entry[1])));
+    let streamed = ["gate.q", "gate.s", "up.q", "up.s", "down.q", "down.s"];
+    let w = map_new();
+    let names = map_keys(index);
+    let bytes = 0;
+    let n = 0;
+    while (n < array_length(names)) {
+        let e = index[names[n]];
+        let stream_it = false;
+        if (experts > 0) { stream_it = qwen_member(streamed, names[n]); }
+        if (stream_it) {
+            let size = 4;
+            if (e[0] == "f16") { size = 2; }
+            bytes = bytes + e[1][1] * e[1][2] * size;
+        } else {
+            w[names[n]] = qwen_place(read_tensor(entry[0], e[0], e[1], e[2]), dev, token);
+        }
+        n = n + 1;
+    }
+    if (experts > 0) {
+        w["stream"] = [tensor_cache(experts * bytes, dev, token), entry[0], index, dev, token, []];
+    }
+    return w;
+}
+
 // Greedy decoding: the most likely token, lower id first on ties (topk's order), until `max_new`
 // tokens or a token in `stops`, which is kept. Returns [tokens, logits]: each step's [1, vocab]
 // logits on the model's device, the only rows that decided a token.
@@ -82,8 +129,7 @@ fn qwen_generate(prompt, max_new, stops, layers, m, c, dev, token) {
     }
     let n = array_length(prompt);
     let ranges = [];
-    let h = qwen_stack(prompt, 0, ks, vs, layers, m, c, dev, token, false, ranges);
-    let last = gather(h, qwen_place(tensor([n - 1], dtype: "f32"), dev, token), 0);
+    let last = qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges);
     let out = [];
     let rows = [];
     let running = true;

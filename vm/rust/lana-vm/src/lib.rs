@@ -13,6 +13,7 @@ pub mod sha256;
 pub mod state;
 pub mod state_dist;
 pub mod tensor;
+pub mod tensor_cache;
 pub mod unicode_case;
 pub mod value;
 pub mod vm;

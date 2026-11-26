@@ -248,7 +248,10 @@ kernel void resident_matmul_f16t(const device float* x [[buffer(0)]], const devi
 // p = [tokens, n, m, k, experts, per_slot]; y[t, o] = sum_i x[t, i] * scale[i / 128, o] * (q[i, o] - 8).
 // k = 0 is the dense form. Otherwise output row t * k + j uses stacked expert slots[t * k + j],
 // and with per_slot = 1 (D043) it reads input row t * k + j of x [tokens, k, n] instead of row t.
-kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint* qweight [[buffer(1)]], const device half* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint part [[simdgroup_index_in_threadgroup]]) {
+// With p[6] = 1 (D047) each expert is a separate pair of buffers, reached through table[expert];
+// only where the weights are read changes, so results equal the stacked form's exactly.
+struct GptqExpert { const device uint* qweight; const device half* scales; };
+kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint* qweight [[buffer(1)]], const device half* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], constant GptqExpert* table [[buffer(7)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint part [[simdgroup_index_in_threadgroup]]) {
     threadgroup float partial[8][32];
     uint n = p[1], m = p[2], k = p[3];
     uint tiles = (m + 31u) / 32u;
@@ -268,8 +271,13 @@ kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint
             return;
         }
         expert = uint(slot);
-        qweight += expert * (n / 8) * m;
-        scales += expert * (n / 128) * m;
+        if (p[6] != 0u) {
+            qweight = (const device uint*)table[expert].qweight;
+            scales = (const device half*)table[expert].scales;
+        } else {
+            qweight += expert * (n / 8) * m;
+            scales += expert * (n / 128) * m;
+        }
     }
     const device float* row = x + (p[5] != 0u ? row_index : token) * n;
     float acc = 0.0f;
@@ -296,7 +304,7 @@ kernel void resident_gptq(const device float* x [[buffer(0)]], const device uint
 // 4 lane) over word rows r = part, part + 64, ..., j in order, from one uint4 load per word row;
 // then the 64 partial sums are added in order part = 0..63. Each output's summation order depends
 // only on n, never on the row count (D046). Small groups keep narrow projections parallel.
-kernel void resident_gptq4(const device float* x [[buffer(0)]], const device uint4* qweight [[buffer(1)]], const device half4* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
+kernel void resident_gptq4(const device float* x [[buffer(0)]], const device uint4* qweight [[buffer(1)]], const device half4* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], constant GptqExpert* table [[buffer(7)]], uint group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {
     threadgroup float4 partial[64][4];
     uint part = t / 4u, lane = t % 4u;
     uint n = p[1], m = p[2], k = p[3];
@@ -315,8 +323,13 @@ kernel void resident_gptq4(const device float* x [[buffer(0)]], const device uin
             return;
         }
         uint expert = uint(slot);
-        qweight += expert * (n / 8) * m4;
-        scales += expert * (n / 128) * m4;
+        if (p[6] != 0u) {
+            qweight = (const device uint4*)table[expert].qweight;
+            scales = (const device half4*)table[expert].scales;
+        } else {
+            qweight += expert * (n / 8) * m4;
+            scales += expert * (n / 128) * m4;
+        }
     }
     const device float* row = x + (p[5] != 0u ? row_index : token) * n;
     float4 acc = 0.0f;

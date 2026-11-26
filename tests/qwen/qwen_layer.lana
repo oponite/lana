@@ -53,16 +53,101 @@ fn qwen_attention(x, positions, keys, values, w, c, trace) {
     return [out, next_keys, next_values];
 }
 
+// The expert weights for `slots` (f32 [T, k] expert ids): [slots, gate.q, gate.s, up.q, up.s,
+// down.q, down.s], the stacked tensors when the layer holds them. A streamed layer (D047) holds
+// w["stream"] = [cache, path, index, dev, token, log] instead, where index maps each expert name
+// to [dtype, stacked shape, byte offset] in path, and log collects each call's picks (CPU tensors,
+// for checking the cache totals). It reads the picks (one wait per layer), fetches
+// each distinct picked expert's slice through the cache, and returns arrays of those tensors with
+// slots renumbered into them, which gptq_matmul's array form multiplies identically.
+fn qwen_experts(slots, w) {
+    let names = ["gate.q", "gate.s", "up.q", "up.s", "down.q", "down.s"];
+    if (map_has(w, "stream") == false) {
+        let stacked = [slots];
+        let n = 0;
+        while (n < 6) { array_push(stacked, w[names[n]]); n = n + 1; }
+        return stacked;
+    }
+    let stream = w["stream"];
+    let picks = to_cpu(slots);
+    array_push(stream[5], picks);
+    let s = shape(picks);
+    let local = map_new();
+    let order = [];
+    let renumbered = [];
+    let t = 0;
+    while (t < s[0]) {
+        let j = 0;
+        while (j < s[1]) {
+            let expert = picks[t, j];
+            let key = number_to_string(expert);
+            if (map_has(local, key) == false) {
+                local[key] = array_length(order);
+                array_push(order, expert);
+            }
+            array_push(renumbered, local[key]);
+            j = j + 1;
+        }
+        t = t + 1;
+    }
+    // D048: one call per layer, each distinct expert's six tensors in order; misses read together.
+    let dtypes = [];
+    let shapes = [];
+    let offsets = [];
+    let i = 0;
+    while (i < array_length(order)) {
+        let n = 0;
+        while (n < 6) {
+            let e = stream[2][names[n]];
+            let size = 4;
+            if (e[0] == "f16") { size = 2; }
+            array_push(dtypes, e[0]);
+            array_push(shapes, [e[1][1], e[1][2]]);
+            array_push(offsets, e[2] + order[i] * e[1][1] * e[1][2] * size);
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let got = cache_get(stream[0], stream[1], dtypes, shapes, offsets);
+    let lists = [[], [], [], [], [], []];
+    i = 0;
+    while (i < array_length(got)) {
+        let n = 0;
+        while (n < 6) { array_push(lists[n], got[i + n]); got[i + n] = 0; n = n + 1; }
+        i = i + 6;
+    }
+    let placed = reshape(tensor(renumbered, dtype: "f32"), s);
+    if (stream[3] == "metal") { placed = to_device(placed, "metal", stream[4]); }
+    return [placed, lists[0], lists[1], lists[2], lists[3], lists[4], lists[5]];
+}
+
+// Empties the arrays qwen_experts fetched into. Lana frees arrays only when it collects cycles,
+// under memory pressure, so an array still holding removed cache entries would keep them charged
+// until then; replacing its items releases them now. Queued work keeps its own references (D047).
+fn qwen_release(e) {
+    let n = 1;
+    while (n < 7) {
+        let list = e[n];
+        if (type_of(list) == "array") {
+            let i = 0;
+            while (i < array_length(list)) { list[i] = 0; i = i + 1; }
+        }
+        n = n + 1;
+    }
+}
+
 fn qwen_moe(x, w, c, trace) {
     let h = rms_norm(x, w["post_norm"], 0.000001);
     let logits = matmul(h, transpose(w["router"]));
     let top = topk(logits, c["top_k"]);
     let weights = softmax(top[0], -1);
     let slots = top[1];
-    let g = gptq_matmul(h, w["gate.q"], w["gate.s"], slots);
-    let u = gptq_matmul(h, w["up.q"], w["up.s"], slots);
+    let e = qwen_experts(slots, w);
+    let g = gptq_matmul(h, e[1], e[2], e[0]);
+    let u = gptq_matmul(h, e[3], e[4], e[0]);
     let act = silu_mul(g, u);
-    let y = gptq_matmul(act, w["down.q"], w["down.s"], slots);
+    let y = gptq_matmul(act, e[5], e[6], e[0]);
+    qwen_release(e);
     let s = shape(weights);
     let combined = sum(y * reshape(weights, [s[0], s[1], 1]), 1);
     let out = x + combined;

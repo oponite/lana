@@ -712,6 +712,8 @@ pub const LANA_HOST_TOPK: u32 = 227;
 pub const LANA_HOST_READ_TENSOR: u32 = 228;
 pub const LANA_HOST_RMS_NORM: u32 = 229;
 pub const LANA_HOST_SILU_MUL: u32 = 230;
+pub const LANA_HOST_TENSOR_CACHE: u32 = 231;
+pub const LANA_HOST_CACHE_GET: u32 = 232;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -9887,6 +9889,7 @@ impl<'a> Vm<'a> {
             | ValueKind::Generator(_)
             | ValueKind::Future(_)
             | ValueKind::Regex(_)
+            | ValueKind::TensorCache(_)
             | ValueKind::Optimizer(_)
             | ValueKind::TrainingResult(_)
             | ValueKind::InferenceAlgorithm(_)
@@ -14189,6 +14192,7 @@ impl<'a> Vm<'a> {
             | ValueKind::Generator(_)
             | ValueKind::Future(_)
             | ValueKind::Regex(_)
+            | ValueKind::TensorCache(_)
             | ValueKind::Optimizer(_)
             | ValueKind::TrainingResult(_)
             | ValueKind::InferenceAlgorithm(_)
@@ -15051,7 +15055,9 @@ impl<'a> Vm<'a> {
             | LANA_HOST_TOPK
             | LANA_HOST_READ_TENSOR
             | LANA_HOST_RMS_NORM
-            | LANA_HOST_SILU_MUL => self.host_tensor(host_id, arguments, out),
+            | LANA_HOST_SILU_MUL
+            | LANA_HOST_TENSOR_CACHE
+            | LANA_HOST_CACHE_GET => self.host_tensor(host_id, arguments, out),
             LANA_HOST_DENSITY_OPERATOR => {
                 if argc != 1 {
                     return LanaError::Type;
@@ -16319,6 +16325,7 @@ impl<'a> Vm<'a> {
                     ValueKind::Future(_) => "future",
                     ValueKind::Set(_) => "set",
                     ValueKind::Regex(_) => "regex",
+                    ValueKind::TensorCache(_) => "tensor_cache",
                     ValueKind::Optimizer(_) => "optimizer",
                     ValueKind::TrainingResult(_) => "training_result",
                     ValueKind::InferenceAlgorithm(_) => "inference_algorithm",
@@ -22207,6 +22214,7 @@ fn values_equal(left: &Value, right: &Value, out: &mut bool) -> LanaError {
             | ValueKind::Possibility(_)
             | ValueKind::PathSet(_)
             | ValueKind::Capability(_)
+            | ValueKind::TensorCache(_)
     ) || matches!(
         right.kind,
         ValueKind::StateDist(_)
@@ -22217,6 +22225,7 @@ fn values_equal(left: &Value, right: &Value, out: &mut bool) -> LanaError {
             | ValueKind::Possibility(_)
             | ValueKind::PathSet(_)
             | ValueKind::Capability(_)
+            | ValueKind::TensorCache(_)
     ) {
         return LanaError::UnsupportedOperation;
     }

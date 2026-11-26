@@ -596,8 +596,9 @@ fn run_command(args: &[String]) -> ExitCode {
             opcodes.push_str(&format!("\"{name}\":{count}"));
         }
         let [dispatches, uploads, upload_bytes, reads, waits] = lana_vm::metal::totals::snapshot();
+        let [hits, misses, bytes_loaded, evictions] = lana_vm::tensor_cache::totals::snapshot();
         eprintln!(
-            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"device\":{{\"dispatches\":{dispatches},\"uploads\":{uploads},\"upload_bytes\":{upload_bytes},\"reads\":{reads},\"waits\":{waits}}},\"opcodes\":{{{}}}}}",
+            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"device\":{{\"dispatches\":{dispatches},\"uploads\":{uploads},\"upload_bytes\":{upload_bytes},\"reads\":{reads},\"waits\":{waits}}},\"cache\":{{\"hits\":{hits},\"misses\":{misses},\"bytes_loaded\":{bytes_loaded},\"evictions\":{evictions}}},\"opcodes\":{{{}}}}}",
             vm.instruction_count(),
             vm.state_transition_count(),
             vm.allocation_count(),

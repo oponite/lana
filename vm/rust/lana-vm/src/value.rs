@@ -559,7 +559,7 @@ pub enum DatasetOp {
 /// docs/authority/SPEC.md dtype contract: tensor numeric dtype. `is_complex` is derived from this: a
 /// `Complex` tensor has `is_complex == true`, every other dtype has it false.
 /// The default is `F64`, so existing programs are unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TensorDtype {
     F64,
     F32,
@@ -958,7 +958,10 @@ pub enum ValueKind {
     Bool(bool),
     String(Arc<str>),
     State(StateValue),
-    Distribution { p0: f64, p1: f64 },
+    Distribution {
+        p0: f64,
+        p1: f64,
+    },
     Sample(i32),
     Joint(Arc<JointState>),
     Kernel(Arc<FiniteKernel>),
@@ -977,11 +980,16 @@ pub enum ValueKind {
     Povm(Arc<Tensor>),
     Channel(Arc<Tensor>),
     Observable(Arc<Tensor>),
-    Lazy { function: u32, bound: usize },
+    Lazy {
+        function: u32,
+        bound: usize,
+    },
     Generator(Arc<Mutex<Generator>>),
     Future(Arc<Mutex<Future>>),
     Set(Arc<Mutex<Set>>),
     Regex(Arc<Regex>),
+    /// D047: an opaque tensor cache, shared by every copy of the value.
+    TensorCache(Arc<Mutex<crate::tensor_cache::TensorCache>>),
     Optimizer(Arc<Optimizer>),
     TrainingResult(Arc<TrainingResult>),
     InferenceAlgorithm(Arc<InferenceAlgorithm>),
@@ -1385,6 +1393,7 @@ impl Value {
             ValueKind::Future(_) => ValueType::Future,
             ValueKind::Set(_) => ValueType::Set,
             ValueKind::Regex(_) => ValueType::Regex,
+            ValueKind::TensorCache(_) => ValueType::TensorCache,
             ValueKind::Optimizer(_) => ValueType::Optimizer,
             ValueKind::TrainingResult(_) => ValueType::TrainingResult,
             ValueKind::InferenceAlgorithm(_) => ValueType::InferenceAlgorithm,
@@ -1433,6 +1442,7 @@ impl Value {
             ValueKind::Future(_) => "future",
             ValueKind::Set(_) => "set",
             ValueKind::Regex(_) => "regex",
+            ValueKind::TensorCache(_) => "tensor_cache",
             ValueKind::Optimizer(_) => "optimizer",
             ValueKind::TrainingResult(_) => "training_result",
             ValueKind::InferenceAlgorithm(_) => "inference_algorithm",
@@ -1882,6 +1892,7 @@ impl Value {
             ValueKind::Regex(regex) => {
                 let _ = write!(out, "regex(insts={})", regex.insts.len());
             }
+            ValueKind::TensorCache(_) => out.push_str("tensor_cache"),
             ValueKind::Optimizer(optimizer) => {
                 let _ = write!(
                     out,

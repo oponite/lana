@@ -1486,6 +1486,7 @@ impl Graph {
             | ValueKind::Observable(_)
             | ValueKind::Lazy { .. }
             | ValueKind::Regex(_)
+            | ValueKind::TensorCache(_)
             | ValueKind::Optimizer(_)
             | ValueKind::InferenceAlgorithm(_) => return None,
         };

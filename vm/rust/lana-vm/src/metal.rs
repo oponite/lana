@@ -195,6 +195,32 @@ mod imp {
                 ready: OnceLock::new(),
             })
         }
+        /// D047: reads `len` bytes of `file` from `offset` straight into new shared device
+        /// memory, with no CPU copy. `None` when Metal cannot allocate; `Some(Err)` when the read
+        /// fails.
+        pub(crate) fn read_file(
+            file: &std::fs::File,
+            offset: u64,
+            len: usize,
+        ) -> Option<std::io::Result<Self>> {
+            use std::os::unix::fs::FileExt;
+            let (device, _) = pipeline()?;
+            let buffer = unsafe { checked_buffer(device, len.max(4) as u64, std::ptr::null()) }?;
+            // A fresh shared buffer no device work has seen yet.
+            let target =
+                unsafe { std::slice::from_raw_parts_mut(buffer.contents() as *mut u8, len) };
+            if let Err(error) = file.read_exact_at(target, offset) {
+                return Some(Err(error));
+            }
+            #[cfg(test)]
+            super::probe::ALLOCATIONS.with(|v| v.set(v.get() + 1));
+            Some(Ok(Self {
+                buffer,
+                len,
+                checks: Vec::new(),
+                ready: OnceLock::new(),
+            }))
+        }
         pub(crate) fn len(&self) -> usize {
             self.len
         }
@@ -248,7 +274,7 @@ mod imp {
                     outer.checked_mul(a_words.checked_add(b_words)?)?
                 }
                 Op::MatmulF16T(_, tokens, _, n) => tokens.checked_mul(n)?,
-                Op::Gptq(_, _, _, [tokens, _, m, k, _, _]) => {
+                Op::Gptq(_, _, _, [tokens, _, m, k, _, _], _) => {
                     tokens.checked_mul(k.max(1))?.checked_mul(m)?
                 }
                 Op::Topk(rows, _, k, _) => rows.checked_mul(k)?,
@@ -414,10 +440,22 @@ mod imp {
                     }
                     ("resident_matmul_f16t", Some(w))
                 }
-                Op::Gptq(qweight, scales, slots, [tokens, n, m, k, experts, per_slot]) => {
+                Op::Gptq(qweight, scales, slots, [tokens, n, m, k, experts, per_slot], list) => {
                     // The kernel indexes with u32, so every buffer stays below 2^32 elements;
                     // slot rows stay below 2^30 for the status priority, experts exact in f32.
-                    let words = experts.checked_mul(n / 8)?.checked_mul(m)?;
+                    // D047: a list holds one [n/8, m] and one [n/128, m] buffer per expert, and
+                    // qweight and scales are its first entry.
+                    let stacked = if list.is_empty() { experts } else { 1 };
+                    let words = stacked.checked_mul(n / 8)?.checked_mul(m)?;
+                    if !list.is_empty()
+                        && (list.len() != experts
+                            || k == 0
+                            || list
+                                .iter()
+                                .any(|(q, s)| q.len != qweight.len || s.len != scales.len))
+                    {
+                        return None;
+                    }
                     let x_rows = if per_slot == 1 {
                         tokens.checked_mul(k)?
                     } else {
@@ -435,7 +473,7 @@ mod imp {
                         || a.len != x_rows.checked_mul(n)?.checked_mul(4)?
                         || qweight.len != words.checked_mul(4)?
                         || scales.len
-                            != experts
+                            != stacked
                                 .checked_mul(n / 128)?
                                 .checked_mul(m)?
                                 .checked_mul(2)?
@@ -601,15 +639,41 @@ mod imp {
                                 MTLSize::new(256, 1, 1),
                             );
                         }
-                        Op::Gptq(_, scales, slots, p) => {
-                            let params = p.map(|v| v as u32);
+                        Op::Gptq(_, scales, slots, p, list) => {
+                            let mut params = [0u32; 7];
+                            for (param, v) in params.iter_mut().zip(p) {
+                                *param = v as u32;
+                            }
+                            params[6] = u32::from(!list.is_empty());
                             encoder.set_buffer(1, Some(&b?.buffer), 0);
                             encoder.set_buffer(2, Some(&scales.buffer), 0);
                             encoder.set_buffer(3, Some(&output), 0);
-                            encoder.set_bytes(4, 24, params.as_ptr() as *const c_void);
+                            encoder.set_bytes(4, 28, params.as_ptr() as *const c_void);
                             // The dense form never reads slots; bind the input so the slot is valid.
                             encoder.set_buffer(5, Some(&slots.unwrap_or(a).buffer), 0);
                             encoder.set_buffer(6, Some(status), status_offset);
+                            if list.is_empty() {
+                                encoder.set_buffer(7, Some(&a.buffer), 0);
+                            } else {
+                                // D047: each expert's qweight and scales device addresses; the
+                                // kernel reaches those buffers only through this table.
+                                let table: Vec<u64> = list
+                                    .iter()
+                                    .flat_map(|(q, s)| {
+                                        [q.buffer.gpu_address(), s.buffer.gpu_address()]
+                                    })
+                                    .collect();
+                                let table = device.new_buffer_with_data(
+                                    table.as_ptr() as *const c_void,
+                                    (table.len() * 8) as u64,
+                                    MTLResourceOptions::StorageModeShared,
+                                );
+                                encoder.set_buffer(7, Some(&table), 0);
+                                for (q, s) in list {
+                                    encoder.use_resource(&q.buffer, MTLResourceUsage::Read);
+                                    encoder.use_resource(&s.buffer, MTLResourceUsage::Read);
+                                }
+                            }
                             // One 256-thread group per 16 outputs of a row (64 partial sums, 4
                             // outputs per thread) when m is a multiple of 4, otherwise per 32 (8).
                             let rows = p[0] * p[3].max(1);
@@ -978,9 +1042,10 @@ mod imp {
             | Op::RmsNorm(b, ..)
             | Op::SiluMul(b, _) => inputs.push(b),
             Op::Attention(k, v, positions, ..) => inputs.extend([k, v, positions]),
-            Op::Gptq(qweight, scales, slots, _) => {
+            Op::Gptq(qweight, scales, slots, _, list) => {
                 inputs.extend([qweight, scales]);
                 inputs.extend(slots);
+                inputs.extend(list.iter().skip(1).flat_map(|&(q, s)| [q, s]));
             }
             Op::Unary(..) | Op::Reduce(..) | Op::CastF16(_) | Op::CastF32F16(_) | Op::Topk(..) => {}
         }
@@ -1053,6 +1118,13 @@ mod imp {
     pub struct ResidentBuffer {}
     impl ResidentBuffer {
         pub fn new(_: &[u8]) -> Option<Self> {
+            None
+        }
+        pub(crate) fn read_file(
+            _: &std::fs::File,
+            _: u64,
+            _: usize,
+        ) -> Option<std::io::Result<Self>> {
             None
         }
         pub(crate) fn len(&self) -> usize {
@@ -1172,11 +1244,14 @@ pub(crate) enum Op<'a> {
     /// f16 `[experts, n/128, m]`, with `[tokens, n, m, k, experts, per_slot]`. `k = 0` is the dense
     /// form (one expert, no slots); otherwise f32 `slots` `[tokens, k]` pick the expert of each row.
     /// `per_slot = 1` (D043) reads x as `[tokens, k, n]`, one input row per output row.
+    /// A nonempty list (D047) holds each expert's `[n/8, m]` qweight and `[n/128, m]` scales
+    /// buffers instead of the stacked form, and the first two fields are its first entry.
     Gptq(
         &'a ResidentBuffer,
         &'a ResidentBuffer,
         Option<&'a ResidentBuffer>,
         [usize; 6],
+        &'a [(&'a ResidentBuffer, &'a ResidentBuffer)],
     ),
     /// D043 topk over the last axis of f32 `[rows, width]`: `(rows, width, k, indices)` writes
     /// the selected values, or their positions as f32 when `indices` is true.

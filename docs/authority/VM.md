@@ -29,6 +29,13 @@ where one reads a result an earlier one wrote. Queued work keeps the memory of i
 the memory limit until the device completes it, even when the program has
 dropped those tensors. Each queued operation records its own status, and the
 first failure in request order is reported at the read, as `SPEC.md` states.
+A tensor cache holds a reference to each entry's tensor; removing an entry
+drops only that reference, and the tensor's memory is released when its last
+holder, including queued work, releases it. On macOS a cache miss reads with
+the file-system cache bypassed, so file data does not also stay in memory
+outside the memory limit. An array-form `cache_get` reads its misses on up to
+4 threads into separate buffers, and the calling thread waits for all of them
+before it returns.
 
 Reverse-mode differentiation reuses the derivation DAG and shared immutable
 operation metadata. Training history, optimizer state, inference state,

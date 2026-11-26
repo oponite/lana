@@ -266,6 +266,8 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "read_tensor",
     "rms_norm",
     "silu_mul",
+    "tensor_cache",
+    "cache_get",
 ];
 
 struct Label {

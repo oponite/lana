@@ -44,6 +44,7 @@ pub enum ValueType {
     Network,
     ObjectValue,
     ClassObject,
+    TensorCache,
 }
 
 impl TryFrom<u8> for ValueType {
