@@ -216,10 +216,19 @@ decode token, `rms_norm` and `silu_mul` built-ins (host IDs 229, 230, D046), and
 faster kernels. Decode is about 14 ms per token (71 tokens/s) with all weights
 resident; the 80 tokens/s target is not met. Record: LANA_GPU_BACKEND.md batch 11.
 
-**Resume here:** the Accelana roadmap (items 3 to 7 after batch 11): expert
-streaming, one Lana weight format (safetensors, decided), long context, the
-Accelana engine interface, gpt-oss. Remaining speed levers: merging gate and up
-(needs the weight format), a 4-bit lm_head, and fewer small dispatches.
+Batch 12 is done (2026-11-25, uncommitted): expert streaming through an opt-in
+`tensor_cache` with a hard byte budget (host IDs 231, 232, D047) and an array
+form of `gptq_matmul`. Streaming gives the resident tokens bit for bit; decode
+is 4.0 to 6.5 tokens/s with honest SSD reads. Record: LANA_GPU_BACKEND.md batch 12.
+
+**Resume here:** batch 13 (D048, parallel expert reads) is built and
+uncommitted on top of uncommitted batch 12: streamed decode 95.7 to 98.9 ms
+per token at 64 experts (was 154 to 164). Long streamed runs no longer run
+out of memory: tensor host calls and BINARY collect once and retry on OOM
+(VM.md). Remaining streaming
+costs at 64 experts: about 1 ms of device idle per layer wait (49 per token)
+and the SSD. Then the Accelana roadmap items 4 to 7: one Lana weight format
+(safetensors, decided), long context, the Accelana engine interface, gpt-oss.
 The batch 6 to 10 slice records are in `LANA_GPU_BACKEND.md` under each batch.
 New device code must go through `promote_device`/`device_dispatch` and
 `inherit_device` so revocation keeps working.

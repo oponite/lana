@@ -1480,6 +1480,143 @@ requested, and device data errors are reported at the next host read.
    (Docker, emulated) 321 VM tests and the warnings-denied check. Not run:
    ASan/TSan (C build gates) and long contexts (16 to 38 positions tested).
 
+### 12. Expert streaming under a hard cap (2026-11-25)
+
+Goal: run a model whose experts do not fit in device memory by streaming them
+from disk through an opt-in cache with a hard byte budget (D047); without a
+cache, D045's refusal stays the default. User decisions: per-expert immutable
+tensors with an array form of `gptq_matmul` (not a mutable slab); misses bypass
+the macOS file cache everywhere; validation is tests 1 to 5 below (no real
+16 GB Mac). Picks measured beforehand on 64 greedy tokens: a per-layer LRU of
+32 of 128 experts hits 82.4%, 48 hits 93.6%.
+
+1. Done (approved): SPEC (`tensor_cache`, `cache_get`, array-form
+   `gptq_matmul`, `cache` stats), BYTECODE host IDs 231 and 232, VM.md, D047.
+2. Done: array form of `gptq_matmul`. The GPTQ kernels reach each expert
+   through a table of buffer addresses (`gpuAddress`, `useResource`); only
+   where weights are read changes, so results equal the stacked form bit for
+   bit (tested on both kernels, CPU and Metal; forcing expert 0 fails it).
+   Dispatches also keep their input buffers until completion. Measured: Metal
+   already holds `useResource` buffers until the work completes, so removing
+   that keep is not detectable; it stays so the guarantee is ours.
+3. Done: `TensorCache` (`vm/rust/lana-vm/src/tensor_cache.rs`), a new opaque
+   value kind, host calls, compiler names and a regenerated bootstrap. A miss
+   reads the file straight into shared device memory with no CPU copy.
+   Removing an entry drops only the cache's reference; an entry the program no
+   longer holds frees its memory at once (measured on the heap).
+4. Done: `--stats` reports `cache` totals (hits, misses, bytes loaded,
+   evictions); exact counts in `tests/test_device_stats.py`.
+5. Done: Qwen streaming mode. `qwen_load_layer(entry, dev, token, experts)`
+   keeps the six stacked expert tensors on disk behind a per-layer cache of
+   `experts` experts; `qwen_experts` reads each layer's picks (one wait per
+   layer, 49 per token), fetches each distinct expert, and multiplies with the
+   array form; streamed layers prefill one token at a time. Found and fixed:
+   Lana frees arrays only when it collects cycles under memory pressure, so
+   arrays holding removed entries kept about 930 MB per token charged and a
+   run's peak depended on collection timing; `qwen_release` empties them once
+   the layer's work is queued.
+6. Done: tests.
+   - Test 1 (`tests/qwen/test_stream.py`, machine-local): streaming with 8,
+     32 and 48 experts per layer gives the resident tokens and 8 bit-identical
+     logits rows.
+   - Test 2: each streamed run fits non-expert weights plus its cache plus
+     512 MiB (3,053, 5,726 and 7,508 MiB); the resident model is refused at
+     7,508 MiB and streaming at 1,024 MiB, both `LANA_ERR_OOM`. A Rust
+     property test checks held bytes never exceed the budget over 2,000 mixed
+     requests.
+   - Test 3: from Lana, `cache_get` reads a file, so queued work settles before
+     it (D046) and no entry can be removed under queued work. A Rust test
+     removes an entry while its product is queued; zeroing removed entries'
+     memory (the mutation) makes it fail. `tests/test_tensor_cache.py`
+     (registered) checks the same from Lana plus the error contract.
+   - Test 4: each run's cache totals equal an LRU simulation of the picks it
+     logged (8: 6,216 hits, 21,432 misses; 32: 15,888 and 11,760; 48: 16,434
+     and 11,214).
+   - Test 5 (`tests/qwen/bench_decode.py --stream E --prompt ...`, layer
+     files evicted from the macOS file cache before each run), 32 decode
+     tokens, ms per token:
+
+     | Prompt | 32 experts | 48 | 64 |
+     | --- | --- | --- | --- |
+     | Write a short story about a robot | 247.9 | 181.0 | 164.2 |
+     | def add(a, b): | 248.6 | 168.4 | 153.9 |
+     | The main causes of the French Revolution were | 219.7 | 163.0 | 154.6 |
+
+     4.0 to 6.5 tokens/s (MLX at 16 GB: 27.8). Hit rates 79 to 83% (32),
+     88 to 90% (48), 90 to 91% (64). With the files left in the OS cache, 64
+     experts runs at 62.8 ms per token: about 92 ms of the 155 is SSD reads
+     (about 0.9 GB/s, one 786 KB or 24 KB read at a time, on a drive that
+     reads about 5 GB/s), and about 49 ms is per-layer overhead (49 waits per
+     token, one buffer allocation per miss, the fetch loop). Resident decode
+     is unchanged at 13.9 ms per token.
+
+   Checks: 363 VM and 28 bytecode tests, Clippy on lana-vm and lana-bytecode,
+   fmt, `git diff --check`, macOS suite 178/178 including the byte-stable
+   bootstrap. Not run: the wasm32 build (the local target fails to find
+   `core`; the new code uses only portable file I/O outside macOS), Linux
+   Docker, ASan/TSan.
+
+### 13. Parallel expert reads (D048, 2026-11-25)
+
+1. Measured first (timers in a scratch copy, not committed). Story prompt, 64
+   experts, 165 ms per token: SSD reads 67 ms (92.5 MB at 1.4 GB/s, one
+   region at a time), device waits 62 ms (14 ms of device work, the rest
+   about 1 ms of idle per wait, 49 waits per token), interpreter 30 ms,
+   file opens, allocations and cache bookkeeping 6 ms. The earlier "92 ms of
+   SSD" estimate was wrong; batch 12's test 5 numbers were confirmed (164.7
+   against 164.2).
+2. Read probe (files evicted, file cache bypassed): splitting one region
+   into 2 to 8 concurrent chunks is slower (0.8 to 1.0 GB/s); reading one
+   expert's six regions together reaches 2.55 GB/s against 1.48 one at a
+   time. A layer misses about one expert at 64 experts, so concurrency must
+   span regions of different dtypes and shapes.
+3. D048: `cache_get` accepts arrays of dtypes, shapes and offsets and returns
+   an array of tensors, identical in tensors, cache state and totals to
+   single calls in order. Every check runs first; the file is opened once
+   per call; Metal misses are read on up to 4 threads; a failed read adds
+   none of the call's misses. The single form is the array form with one
+   region. The resolver types the result by the offset argument; bootstrap
+   regenerated (fixed point at iteration 2).
+4. The Qwen harness makes one `cache_get` call per layer instead of 48 and
+   clears the returned array after distributing it (arrays are freed only at
+   cycle collection).
+
+   Checks: 367 VM tests (array form against single calls on CPU and Metal
+   over 300 random calls, refusals before removal, a failed read adds no
+   misses; mutations of the last two caught), Clippy, fmt,
+   `tests/test_tensor_cache.py` with array-form cases, suite 178/178
+   including the bootstrap, Qwen tests 1, 2 and 4 (cache totals unchanged
+   from batch 12). Not run: wasm32, Linux Docker, ASan/TSan.
+
+   Decode, 32 tokens, layer files evicted before each run, ms per token
+   (batch 12 in brackets):
+
+   | Prompt | 32 experts | 48 | 64 |
+   | --- | --- | --- | --- |
+   | Write a short story about a robot | 145.8 (247.9) | 106.2 (181.0) | 98.2 (164.2) |
+   | def add(a, b): | 145.9 (248.6) | 102.6 (168.4) | 98.9 (153.9) |
+   | The main causes of the French Revolution were | 129.9 (219.7) | 108.5 (163.0) | 95.7 (154.6) |
+
+   6.9 to 10.4 tokens/s (MLX at 16 GB: 27.8).
+5. Long streamed runs ran out of memory (300 tokens, story prompt, 64
+   experts: LANA_ERR_OOM at token 117 under 9,290 MiB). Cause: each token's
+   `concat` makes a longer KV copy, the old one stays in a dead array, and
+   arrays are freed only by cycle collection. Above 75% of the limit only
+   128-unit slices run; a full collection ran only before `ARRAY_NEW` or
+   `OBJECT_NEW`, while tensor host calls and tensor arithmetic refused at
+   the limit without collecting. A full cache keeps memory at about 95%, so
+   the slices fell behind (non-cache memory 2,260 MiB and rising; with a
+   forced collection per token, 1,744 MiB). Fix: a tensor host call or a
+   BINARY instruction (not while autodiff records) refused with
+   LANA_ERR_OOM runs one full collection and is retried once (VM.md). The
+   300-token run now completes under the same limit.
+   `tests/regression/gc_tensor_pressure_pass.lana` (registered) fails on the
+   old VM at HOST_CALL and, with only the BINARY retry removed, at BINARY.
+   Suite 179/179, 367 VM tests, Clippy, Qwen tests 1, 2 and 4 pass. Limit:
+   when memory is within a few MB of the limit, the collection's own
+   scratch can be refused and the retry does not happen (seen in a 128 MiB
+   probe with 120 MiB live).
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

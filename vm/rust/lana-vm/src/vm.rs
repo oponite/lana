@@ -6417,7 +6417,19 @@ impl<'a> Vm<'a> {
                 return error;
             }
         }
-        let error = self.execute(ins);
+        let mut error = self.execute(ins);
+        // Tensor arithmetic allocates without collecting; under severe pressure dead arrays may
+        // still hold tensors. One full collection and one retry, as for tensor host calls: BINARY
+        // writes its register only on success and, unless autodiff records a tape, has no other
+        // effect.
+        if error == LanaError::Oom
+            && ins.opcode == OpCode::Binary
+            && !self.ad_recording
+            && self.constructions.is_empty()
+            && self.collect_classes().is_ok()
+        {
+            error = self.execute(ins);
+        }
         match crate::metal::take_read_failure() {
             Some(failure) if error == LanaError::Ok => failure,
             _ => error,
@@ -15057,7 +15069,22 @@ impl<'a> Vm<'a> {
             | LANA_HOST_RMS_NORM
             | LANA_HOST_SILU_MUL
             | LANA_HOST_TENSOR_CACHE
-            | LANA_HOST_CACHE_GET => self.host_tensor(host_id, arguments, out),
+            | LANA_HOST_CACHE_GET => {
+                let error = self.host_tensor(host_id, arguments, out);
+                // Device and tensor allocations refuse at the memory limit without collecting, while
+                // dead arrays may still hold tensors until a cycle collection. Severe pressure gets
+                // one full collection and one retry, as other allocations do; these calls depend
+                // only on their arguments (and `cache_get` on its cache, whose partial state after
+                // a refusal is defined), so the retry repeats no outside effect.
+                if error == LanaError::Oom
+                    && self.constructions.is_empty()
+                    && self.collect_classes().is_ok()
+                {
+                    *out = Value::null();
+                    return self.host_tensor(host_id, arguments, out);
+                }
+                error
+            }
             LANA_HOST_DENSITY_OPERATOR => {
                 if argc != 1 {
                     return LanaError::Type;

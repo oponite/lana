@@ -150,6 +150,7 @@
   {"name": "native_object_snapshot", "command": ["{cli}", "run", "{root}/tests/regression/object_snapshot.lana"], "contains": ["OBJECT_SNAPSHOT_PASS"]},
   {"name": "native_object_collection", "command": ["{cli}", "run", "{root}/tests/regression/object_collection.lana", "--memory-limit-mib", "1"], "contains": ["OBJECT_COLLECTION_PASS"]},
   {"name": "native_container_collection", "command": ["{cli}", "run", "{root}/tests/regression/container_collection.lana", "--memory-limit-mib", "1"], "contains": ["CONTAINER_COLLECTION_PASS"]},
+  {"name": "native_gc_tensor_pressure", "command": ["{cli}", "run", "{root}/tests/regression/gc_tensor_pressure_pass.lana", "--memory-limit-mib", "128"], "contains": ["GC_TENSOR_PRESSURE_PASS"]},
   {"name": "lana_object_source", "command": ["{python}", "{root}/tests/test_object_source.py", "{cli}"]},
   {"name": "lana_object_bytecode", "command": ["{python}", "{root}/tests/test_object_bytecode.py", "{cli}"]},
   {"name": "lana_legacy_bytecode", "command": ["{python}", "{root}/tests/conformance/golden/run_legacy.py", "{cli}"]},
