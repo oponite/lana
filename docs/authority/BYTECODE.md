@@ -155,6 +155,9 @@ unchanged.
 Host ID 226 also accepts the array form of `attention` (D049); its encoding is
 unchanged.
 
+Host ID 233 implements `safetensors_index` (D050). It uses `HOST_CALL`;
+existing IDs and LABC layouts remain unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

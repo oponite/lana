@@ -1,5 +1,6 @@
 """Expert streaming (D047) on the pinned Qwen3-30B-A3B GPTQ-Int4 model on Metal. Machine-local: it
-needs the converted copy (`python3 tests/qwen/checkpoint.py`), so it is not in tests/cases.json.
+needs the converted Lana-layout file (`python3 tests/qwen/checkpoint.py`, then `checkpoint.py lana`),
+so it is not in tests/cases.json.
 
 1. Streaming with caches of 8, 32 and 48 experts per layer gives the same tokens and bit-identical
    logits rows as the run with every weight resident.
@@ -30,9 +31,7 @@ LAYERS = 48
 PROMPT, _, _ = checkpoint.prompt_ids(["The", "Ġcapital", "Ġof", "ĠFrance", "Ġis"])
 CONFIG = {"heads": 32, "kv_heads": 4, "head_dim": 128, "rope_base": 1000000,
           "capacity": len(PROMPT) + NEW + 1, "top_k": 8}
-DIR = checkpoint.STACKED
-FILES = {"layers": [[str(DIR / f"layer{l}.bin"), str(DIR / f"layer{l}.json")] for l in range(LAYERS)],
-         "model": [str(DIR / "model.bin"), str(DIR / "model.json")]}
+PATH = checkpoint.LANA
 NAMES = ["gate.q", "gate.s", "up.q", "up.s", "down.q", "down.s"]
 LOW_LIMIT, RESIDENT_LIMIT = 1024, 17408
 
@@ -47,12 +46,10 @@ def program(experts):
     return source + (
         'let token = grant(capability("gpu"), "use");\n'
         'let dev = "metal";\n'
-        f"let files = result_value(json_parse({json.dumps(json.dumps(FILES))}));\n"
-        "let layers = [];\n"
+        f"let loaded = qwen_load_model({json.dumps(str(PATH))}, {LAYERS}, dev, token, {experts});\n"
+        "let layers = loaded[0];\n"
+        "let m = loaded[1];\n"
         "let l = 0;\n"
-        'while (l < array_length(files["layers"])) { '
-        f'array_push(layers, qwen_load_layer(files["layers"][l], dev, token, {experts})); l = l + 1; }}\n'
-        'let m = qwen_load_layer(files["model"], dev, token, 0);\n'
         f"let c = result_value(json_parse({json.dumps(json.dumps(CONFIG))}));\n"
         f"let r = qwen_generate({json.dumps(PROMPT)}, {NEW}, [], layers, m, c, dev, token);\n"
         'print(format("TOKENS {}", json_stringify(r[0])));\n'
@@ -93,10 +90,8 @@ def parse(result):
 def simulate(picks, experts):
     """Totals for one least-recently-used cache per layer: qwen_experts fetches each call's distinct
     experts in row-major order, six tensors each, through a cache of `experts` experts' bytes."""
-    sizes = {}
-    for name, (dtype, shape, _) in json.loads((DIR / "layer0.json").read_text()).items():
-        if name in NAMES:
-            sizes[name] = shape[1] * shape[2] * (2 if dtype == "f16" else 4)
+    first = checkpoint.lana_weights(PATH)[0][0]
+    sizes = {name: first[name][0].nbytes for name in NAMES}
     budget = experts * sum(sizes.values())
     totals = {"hits": 0, "misses": 0, "bytes_loaded": 0, "evictions": 0}
     for calls in picks:

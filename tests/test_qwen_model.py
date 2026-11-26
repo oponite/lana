@@ -1,10 +1,10 @@
 """The Qwen3-MoE model harness (tests/qwen/qwen_model.lana): embedding, the layer stack, final norm,
 lm_head and greedy decoding with its stopping rule (batch 10).
 
-Small mode (tests/cases.json): two synthetic layers at small widths, on CPU and Metal. With `real`:
-all 48 layers of the pinned Qwen3-30B-A3B GPTQ-Int4 checkpoint on Metal, from the files that
-`python3 tests/qwen/checkpoint.py` converts (about 15.6 GB in ~/.cache/lana-gpu/stacked), under
-`--memory-limit-mib 17408`. Opt-in and not in tests/cases.json.
+Small mode (tests/cases.json): two synthetic layers at small widths, on CPU and Metal, written as a
+Lana-layout safetensors file (D050). With `real`: all 48 layers of the pinned Qwen3-30B-A3B GPTQ-Int4
+checkpoint on Metal, from the Lana-layout file that `python3 tests/qwen/checkpoint.py` then
+`checkpoint.py lana` produce (16.7 GB in ~/.cache/lana-gpu/lana), under `--memory-limit-mib 17408`. Opt-in and not in tests/cases.json.
 
 One Lana run generates greedily from a fixed prompt, then runs the prompt and the generated tokens
 again as one whole-sequence call from empty caches, printing every layer's trace. Checks, with the
@@ -48,14 +48,13 @@ if REAL:
     WORDS = ["The", "Ġcapital", "Ġof", "ĠFrance", "Ġis"]
     PROMPT, STOPS, VOCAB_IDS = checkpoint.prompt_ids(WORDS)
     MAX_NEW, DEVICES, LIMIT = 4, ["metal"], ["--memory-limit-mib", "17408"]
-    DIR = checkpoint.STACKED
-    missing = [l for l in range(LAYERS) if not (DIR / f"layer{l}.json").exists()]
-    assert not missing and (DIR / "model.json").exists(), f"convert first: missing layers {missing[:5]}"
+    PATH = checkpoint.LANA
+    assert PATH.exists(), f"convert first: {PATH} is missing"
 else:
     H, HEADS, KV, D, E, I, TOPK, VOCAB, LAYERS = 256, 4, 2, 64, 16, 128, 4, 512, 2
     CONFIG = {"heads": HEADS, "kv_heads": KV, "head_dim": D, "rope_base": 1000000, "capacity": 16, "top_k": TOPK}
     PROMPT, STOPS, MAX_NEW = [3, 141, 59, 265, 35], [], 4
-    DEVICES, LIMIT, DIR = ["cpu", "metal"] if METAL else ["cpu"], [], WORK
+    DEVICES, LIMIT, PATH = ["cpu", "metal"] if METAL else ["cpu"], [], WORK / "model.safetensors"
     rng = np.random.default_rng(10)
 
     def gptq(experts, n, m, scale):
@@ -64,6 +63,7 @@ else:
         words = np.frombuffer(rng.bytes(4 * int(np.prod(shape))), dtype="<u4").reshape(shape)
         return words, (rng.uniform(0.5, 1.5, scales) * scale).astype("<f2")
 
+    layers = []
     for l in range(LAYERS):
         w = {"input_norm": rng.uniform(0.5, 1.5, H).astype("<f2"), "post_norm": rng.uniform(0.5, 1.5, H).astype("<f2"),
              "q_norm": rng.uniform(0.5, 1.5, D).astype("<f2"), "k_norm": rng.uniform(0.5, 1.5, D).astype("<f2"),
@@ -73,20 +73,17 @@ else:
                                              "gate": (E, H, I, 0.01), "up": (E, H, I, 0.01),
                                              "down": (E, I, H, 0.02)}.items():
             w[f"{name}.q"], w[f"{name}.s"] = gptq(experts, n, m, scale)
-        checkpoint.write_stacked(f"layer{l}", w, WORK)
+        layers.append(w)
     # lm_head row perm[i] is token i's embedding: the residual stream carries the input embedding, so
     # each token tends to predict perm of itself and decoding walks through distinct tokens.
     embed = rng.normal(0, 0.5, (VOCAB, H)).astype("<f2")
     perm = rng.permutation(VOCAB)
     lm = np.empty_like(embed)
     lm[perm] = embed
-    checkpoint.write_stacked("model", {"embed": embed, "lm_head": lm, "norm": rng.uniform(0.5, 1.5, H).astype("<f2")},
-                             WORK)
+    checkpoint.write_lana(layers, {"embed": embed, "lm_head": lm, "norm": rng.uniform(0.5, 1.5, H).astype("<f2")},
+                          PATH)
 
-WEIGHTS = [checkpoint.stacked(f"layer{l}", DIR)[1] for l in range(LAYERS)]
-MODEL = checkpoint.stacked("model", DIR)[1]
-FILES = {"layers": [[str(DIR / f"layer{l}.bin"), str(DIR / f"layer{l}.json")] for l in range(LAYERS)],
-         "model": [str(DIR / "model.bin"), str(DIR / "model.json")]}
+WEIGHTS, MODEL = checkpoint.lana_weights(PATH)
 
 
 def program(dev, stops, whole):
@@ -96,24 +93,9 @@ def program(dev, stops, whole):
     source += (
         'let token = grant(capability("gpu"), "use");\n'
         f'let dev = "{dev}";\n'
-        f"let files = result_value(json_parse({json.dumps(json.dumps(FILES))}));\n"
-        "fn qwen_load(entry, dev, token) {\n"
-        "    let index = result_value(json_parse(read_text(entry[1])));\n"
-        "    let w = map_new();\n"
-        "    let names = map_keys(index);\n"
-        "    let n = 0;\n"
-        "    while (n < array_length(names)) {\n"
-        "        let e = index[names[n]];\n"
-        "        w[names[n]] = qwen_place(read_tensor(entry[0], e[0], e[1], e[2]), dev, token);\n"
-        "        n = n + 1;\n"
-        "    }\n"
-        "    return w;\n"
-        "}\n"
-        "let layers = [];\n"
-        "let l = 0;\n"
-        'while (l < array_length(files["layers"])) { array_push(layers, qwen_load(files["layers"][l], dev, token)); '
-        "l = l + 1; }\n"
-        'let m = qwen_load(files["model"], dev, token);\n'
+        f"let loaded = qwen_load_model({json.dumps(str(PATH))}, {LAYERS}, dev, token, 0);\n"
+        "let layers = loaded[0];\n"
+        "let m = loaded[1];\n"
         f"let c = result_value(json_parse({json.dumps(json.dumps(CONFIG))}));\n"
         f"let prompt = {json.dumps(PROMPT)};\n"
         f"let g = qwen_generate(prompt, {MAX_NEW}, {json.dumps(stops)}, layers, m, c, dev, token);\n"

@@ -304,6 +304,20 @@ impl Map {
         self.entries.iter().any(|entry| &*entry.key == key)
     }
 
+    /// Append a key the caller knows is absent, without `set`'s scan of every entry.
+    pub(crate) fn push_unique(&mut self, key: Arc<str>, value: Value) -> Result<(), LanaError> {
+        if self.frozen {
+            return Err(LanaError::UnsupportedOperation);
+        }
+        let heap = self.entries.heap().clone();
+        let key = heap.string(&key)?;
+        let result = self.entries.push(MapEntry { key, value });
+        if result.is_err() {
+            heap.collect_strings();
+        }
+        result
+    }
+
     /// Insert or replace a key, mirroring `lana_map_set`. With
     /// `reject_existing` the insert fails with `Key` when the key is present.
     pub fn set(

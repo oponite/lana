@@ -714,6 +714,7 @@ pub const LANA_HOST_RMS_NORM: u32 = 229;
 pub const LANA_HOST_SILU_MUL: u32 = 230;
 pub const LANA_HOST_TENSOR_CACHE: u32 = 231;
 pub const LANA_HOST_CACHE_GET: u32 = 232;
+pub const LANA_HOST_SAFETENSORS_INDEX: u32 = 233;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -15071,7 +15072,8 @@ impl<'a> Vm<'a> {
             | LANA_HOST_RMS_NORM
             | LANA_HOST_SILU_MUL
             | LANA_HOST_TENSOR_CACHE
-            | LANA_HOST_CACHE_GET => {
+            | LANA_HOST_CACHE_GET
+            | LANA_HOST_SAFETENSORS_INDEX => {
                 let error = self.host_tensor(host_id, arguments, out);
                 // Device and tensor allocations refuse at the memory limit without collecting, while
                 // dead arrays may still hold tensors until a cycle collection, and queued device work
@@ -18888,6 +18890,167 @@ impl<'a> Vm<'a> {
             Err(error) => return error,
         };
         LanaError::Ok
+    }
+
+    /// D050: a safetensors header as a map from tensor name to `[dtype, shape, file offset]`.
+    /// The outer object is parsed here so names are checked against a set instead of by
+    /// `Map::set`'s scan, which would be quadratic in a model's tens of thousands of tensors.
+    fn safetensors_index(&mut self, path: &str) -> Result<Value, LanaError> {
+        use std::io::Read;
+        let bad = LanaError::InvalidParameters;
+        let mut file = std::fs::File::open(path).map_err(|_| LanaError::Io)?;
+        let size = file.metadata().map_err(|_| LanaError::Io)?.len();
+        if size < 8 {
+            return Err(bad);
+        }
+        let mut length = [0u8; 8];
+        file.read_exact(&mut length).map_err(|_| LanaError::Io)?;
+        let length = u64::from_le_bytes(length);
+        let data_start = length
+            .checked_add(8)
+            .filter(|&start| start <= size)
+            .ok_or(bad)?;
+        let length = usize::try_from(length).map_err(|_| bad)?;
+        // The header counts against the memory limit before it is read.
+        let _charge = self.heap.reserve(length)?;
+        let mut header = Vec::new();
+        header.try_reserve_exact(length).map_err(|_| LanaError::Oom)?;
+        header.resize(length, 0);
+        file.read_exact(&mut header).map_err(|_| LanaError::Io)?;
+        if !utf8_valid(&header) {
+            return Err(bad);
+        }
+        let parse = |error: LanaError| if error == LanaError::Oom { error } else { bad };
+        let mut pos = 0;
+        json_space(&header, &mut pos);
+        if header.get(pos) != Some(&b'{') {
+            return Err(bad);
+        }
+        pos += 1;
+        json_space(&header, &mut pos);
+        let mut out = Map::new(&self.heap, 0)?;
+        let mut names = std::collections::HashSet::new();
+        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        if header.get(pos) == Some(&b'}') {
+            pos += 1;
+        } else {
+            loop {
+                json_space(&header, &mut pos);
+                let key = self.json_string(&header, &mut pos).map_err(parse)?;
+                json_space(&header, &mut pos);
+                if header.get(pos) != Some(&b':') {
+                    return Err(bad);
+                }
+                pos += 1;
+                let item = self.json_value(&header, &mut pos, 1).map_err(parse)?;
+                if !names.insert(key.clone()) {
+                    return Err(bad);
+                }
+                let entry = if &*key == "__metadata__" {
+                    let ValueKind::Map(map) = &item.kind else {
+                        return Err(bad);
+                    };
+                    let strings = map.lock().map_err(|_| bad)?.entries().iter().all(|e| {
+                        matches!(e.value.kind, ValueKind::String(_))
+                    });
+                    if !strings {
+                        return Err(bad);
+                    }
+                    item
+                } else {
+                    self.safetensors_entry(&item, data_start, size, &mut ranges)?
+                };
+                out.push_unique(key, entry)?;
+                json_space(&header, &mut pos);
+                match header.get(pos) {
+                    Some(b',') => pos += 1,
+                    Some(b'}') => {
+                        pos += 1;
+                        break;
+                    }
+                    _ => return Err(bad),
+                }
+            }
+        }
+        json_space(&header, &mut pos);
+        if pos != header.len() {
+            return Err(bad);
+        }
+        // Tensors may leave gaps but never share bytes.
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|w| w[0].1 > w[1].0) {
+            return Err(bad);
+        }
+        Ok(Value::map(Arc::new(Mutex::new(out))))
+    }
+
+    /// One header entry `{dtype, shape, data_offsets}` as `[dtype, shape, file offset]`.
+    fn safetensors_entry(
+        &self,
+        item: &Value,
+        data_start: u64,
+        size: u64,
+        ranges: &mut Vec<(u64, u64)>,
+    ) -> Result<Value, LanaError> {
+        let bad = LanaError::InvalidParameters;
+        let ValueKind::Map(map) = &item.kind else {
+            return Err(bad);
+        };
+        let map = map.lock().map_err(|_| bad)?;
+        let field = |name: &str| map.get(name).ok_or(bad);
+        let ValueKind::String(dtype) = &field("dtype")?.kind else {
+            return Err(bad);
+        };
+        let (dtype, width) = match &**dtype {
+            "F16" => ("f16", 2u64),
+            "F32" => ("f32", 4),
+            "U32" => ("u32", 4),
+            _ => return Err(bad),
+        };
+        // Nonnegative integers that f64 holds exactly.
+        let integers = |value: &Value| -> Result<Vec<u64>, LanaError> {
+            let ValueKind::Array(array) = &value.kind else {
+                return Err(bad);
+            };
+            let array = array.lock().map_err(|_| bad)?;
+            array
+                .items
+                .iter()
+                .map(|item| match item.kind {
+                    ValueKind::Number(n)
+                        if n >= 0.0 && n.fract() == 0.0 && n <= (1u64 << 53) as f64 =>
+                    {
+                        Ok(n as u64)
+                    }
+                    _ => Err(bad),
+                })
+                .collect()
+        };
+        let shape = integers(field("shape")?)?;
+        let offsets = integers(field("data_offsets")?)?;
+        let [begin, end] = offsets[..] else {
+            return Err(bad);
+        };
+        let bytes = shape
+            .iter()
+            .try_fold(width, |total, &n| total.checked_mul(n))
+            .ok_or(bad)?;
+        if begin > end
+            || end - begin != bytes
+            || data_start.checked_add(end).is_none_or(|last| last > size)
+        {
+            return Err(bad);
+        }
+        ranges.push((begin, end));
+        let mut dims = Array::new(&self.heap, shape.len())?;
+        for n in shape {
+            dims.push(Value::number(n as f64))?;
+        }
+        let mut entry = Array::new(&self.heap, 3)?;
+        entry.push(Value::string(Arc::from(dtype)))?;
+        entry.push(Value::array(Arc::new(Mutex::new(dims))))?;
+        entry.push(Value::number((data_start + begin) as f64))?;
+        Ok(Value::array(Arc::new(Mutex::new(entry))))
     }
 
     fn json_value(

@@ -1720,6 +1720,32 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
     use the same matrix arithmetic (a padded query tile) to stay bit for
     bit equal to prompts.
 
+12. One weight format (D050): `safetensors_index(path)` (host ID 233)
+    validates a safetensors header and returns name -> [dtype, shape, file
+    offset]; it parses the outer object itself with a name set (37,491
+    names; Map::set's scan would be quadratic) and charges the header to the
+    memory limit. `checkpoint.py lana` converted the stacked files into
+    ~/.cache/lana-gpu/lana/model.safetensors (16,690,293,320 bytes): per layer
+    its non-expert tensors, then each expert's six tensors adjacent
+    (`model.layers.L.mlp.experts.E.{gate,up,down}.{qweight,scales}`), then
+    `model.{embed,lm_head,norm}`; each stacked file was read back byte for
+    byte before it was deleted (disk was 96% full). `qwen_load_model` reads
+    the index once; resident layers hold per-expert arrays (gptq_matmul's
+    array form), streamed layers a per-expert entry table. Results: the real
+    model test output is identical to the stacked-layout baseline; the
+    1,000-token run hashes 073b9b6d47ac23de resident and streamed at 64,
+    as before; test_stream passes at 8/32/48. Contract test: 19 error
+    cases. Loading took 13.7 s (9.6 with 49 stacked reads). Short-prompt
+    decode measured 24.5 to 27.9 ms with busy GUI apps; A/B runs in the same
+    conditions showed no cause in the format (stacked vs per-expert
+    gptq_matmul: 5.8 vs 4.9 ms per 144 calls), the blocked KV cache (27.6 vs
+    27.9) or grouped heads (24.8 off vs 24.5 on). Not re-measured on a quiet
+    machine.
+    The pre-long-context VM (6bf7378e) on the same harness, alternating:
+    23.4 and 25.5 ms against 24.3 and 24.1, so the VM changes did not slow
+    decode. Load profile from a cold file cache: header 0.34 s, expert
+    table 0.73 s, 36,864 expert reads 3.24 s, uploads 6.33 s.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

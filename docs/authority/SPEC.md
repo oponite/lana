@@ -1581,6 +1581,22 @@ file shorter than `offset` plus the byte count, an invalid shape, or an invalid
 offset returns `LANA_ERR_INVALID_PARAMETERS`. A non-string path, a non-string
 dtype, or another dtype returns `LANA_ERR_TYPE`.
 
+`safetensors_index(path)` reads the header of a safetensors file and returns a
+map from each tensor name to `[dtype, shape, offset]`: `dtype` is `"f16"`,
+`"f32"`, or `"u32"` (stored as `F16`, `F32`, `U32`), `shape` is an array of
+integers, and `offset` is the tensor's first byte counted from the start of the
+file, so the entry can be passed to `read_tensor` or `cache_get`. The
+`__metadata__` entry, if present, is returned under that key as a map of
+strings. It reads only the 8-byte header length and the header, never tensor
+data; the header counts against the memory limit before it is read. File access
+is as for `read_tensor`. A missing or unreadable file returns `LANA_ERR_IO`; a
+non-string path returns `LANA_ERR_TYPE`. A header length past the end of the
+file, a header that is not a JSON object, another dtype, a shape or offset that
+is not a list of nonnegative integers, data offsets outside the file or
+overlapping another tensor's, a byte count other than the element count times
+the element size, a repeated name, or non-string metadata returns
+`LANA_ERR_INVALID_PARAMETERS`.
+
 `tensor_cache(budget, device, token)` returns an empty tensor cache that holds
 at most `budget` bytes of tensors on `device`. `budget` is a positive integer,
 and `device` and `token` follow `to_device`: `"metal"` requires an authorized

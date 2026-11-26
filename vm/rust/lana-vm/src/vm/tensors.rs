@@ -1103,6 +1103,22 @@ impl Vm<'_> {
                     Err(error) => error,
                 }
             }
+            LANA_HOST_SAFETENSORS_INDEX => {
+                let (1, ValueKind::String(path)) = (argc, &arguments[0].kind) else {
+                    return LanaError::Type;
+                };
+                // A virtual file system holds only text, as for read_tensor.
+                if self.virtual_fs.is_some() {
+                    return LanaError::Io;
+                }
+                match self.safetensors_index(path) {
+                    Ok(index) => {
+                        *out = index;
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
             LANA_HOST_READ_TENSOR => {
                 if argc != 4 {
                     return LanaError::Type;

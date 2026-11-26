@@ -38,7 +38,8 @@ outside the memory limit. An array-form `cache_get` reads its misses on up to
 before it returns. On Metal, array-form `attention` reads the key and value
 blocks through a table of addresses without joining them when every block but
 the last holds a multiple of 256 rows; otherwise it joins them first, with the
-same result.
+same result. `safetensors_index` reads the header length and the header with
+positioned reads, so its cost does not depend on the size of the tensor data.
 
 Reverse-mode differentiation reuses the derivation DAG and shared immutable
 operation metadata. Training history, optimizer state, inference state,

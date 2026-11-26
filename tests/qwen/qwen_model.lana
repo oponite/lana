@@ -93,33 +93,75 @@ fn qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges) {
     return last;
 }
 
-// One layer's weights from `entry` = [bin path, index json path], each placed on `dev`. With
-// `experts` > 0 the six stacked expert tensors stay on disk and stream through a cache of that
-// many experts (D047); with 0 every tensor is loaded.
-fn qwen_load_layer(entry, dev, token, experts) {
-    let index = result_value(json_parse(read_text(entry[1])));
-    let streamed = ["gate.q", "gate.s", "up.q", "up.s", "down.q", "down.s"];
+// One layer's weights from a Lana-layout safetensors file (D050): `index` is
+// safetensors_index(path), `prefix` the layer's name prefix ("model.layers.L." or "model."), `names`
+// its non-expert tensors. Each expert's six tensors are separate entries: a resident layer holds
+// w["gate.q"] and the rest as arrays of per-expert tensors (gptq_matmul's array form, D047). With
+// `experts` > 0 they stay on disk and stream through a cache of that many experts (D047), from a
+// table of each expert's six entries built here, so decoding never searches the index.
+fn qwen_load_layer(path, index, prefix, names, dev, token, experts) {
     let w = map_new();
-    let names = map_keys(index);
-    let bytes = 0;
     let n = 0;
     while (n < array_length(names)) {
-        let e = index[names[n]];
-        let stream_it = false;
-        if (experts > 0) { stream_it = qwen_member(streamed, names[n]); }
-        if (stream_it) {
-            let size = 4;
-            if (e[0] == "f16") { size = 2; }
-            bytes = bytes + e[1][1] * e[1][2] * size;
-        } else {
-            w[names[n]] = qwen_place(read_tensor(entry[0], e[0], e[1], e[2]), dev, token);
-        }
+        let e = index[string_concat(prefix, names[n])];
+        w[names[n]] = qwen_place(read_tensor(path, e[0], e[1], e[2]), dev, token);
         n = n + 1;
     }
+    let stacked = ["gate.q", "gate.s", "up.q", "up.s", "down.q", "down.s"];
+    let parts = ["gate.qweight", "gate.scales", "up.qweight", "up.scales", "down.qweight", "down.scales"];
+    let table = [];
+    let expert = string_concat(prefix, "mlp.experts.");
+    while (map_has(index, string_concat(expert, string_concat(number_to_string(array_length(table)), ".gate.qweight")))) {
+        let at = string_concat(expert, string_concat(number_to_string(array_length(table)), "."));
+        let entries = [];
+        n = 0;
+        while (n < 6) { array_push(entries, index[string_concat(at, parts[n])]); n = n + 1; }
+        array_push(table, entries);
+    }
+    if (array_length(table) == 0) { return w; }
     if (experts > 0) {
-        w["stream"] = [tensor_cache(experts * bytes, dev, token), entry[0], index, dev, token, [], experts];
+        let bytes = 0;
+        n = 0;
+        while (n < 6) {
+            let e = table[0][n];
+            let size = 4;
+            if (e[0] == "f16") { size = 2; }
+            bytes = bytes + e[1][0] * e[1][1] * size;
+            n = n + 1;
+        }
+        w["stream"] = [tensor_cache(experts * bytes, dev, token), path, table, dev, token, [], experts];
+        return w;
+    }
+    n = 0;
+    while (n < 6) {
+        let list = [];
+        let i = 0;
+        while (i < array_length(table)) {
+            let e = table[i][n];
+            array_push(list, qwen_place(read_tensor(path, e[0], e[1], e[2]), dev, token));
+            i = i + 1;
+        }
+        w[stacked[n]] = list;
+        n = n + 1;
     }
     return w;
+}
+
+// The whole model from a Lana-layout file: [layers, model tensors], each layer streaming through a
+// cache of `experts` experts when `experts` > 0.
+fn qwen_load_model(path, count, dev, token, experts) {
+    let index = safetensors_index(path);
+    let names = ["input_norm", "post_norm", "q_norm", "k_norm", "router", "q_proj.q", "q_proj.s",
+                 "k_proj.q", "k_proj.s", "v_proj.q", "v_proj.s", "o_proj.q", "o_proj.s"];
+    let layers = [];
+    let l = 0;
+    while (l < count) {
+        let prefix = string_concat("model.layers.", string_concat(number_to_string(l), "."));
+        array_push(layers, qwen_load_layer(path, index, prefix, names, dev, token, experts));
+        l = l + 1;
+    }
+    let m = qwen_load_layer(path, index, "model.", ["embed", "lm_head", "norm"], dev, token, 0);
+    return [layers, m];
 }
 
 // Greedy decoding: the most likely token, lower id first on ties (topk's order), until `max_new`

@@ -268,6 +268,7 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "silu_mul",
     "tensor_cache",
     "cache_get",
+    "safetensors_index",
 ];
 
 struct Label {

@@ -264,5 +264,166 @@ def convert(layers=48):
           f"{sum(f.stat().st_size for f in (CACHE / 'gptq').rglob('*') if f.is_file())} bytes")
 
 
+LANA = CACHE / "lana" / "model.safetensors"
+EXPERT_PARTS = [("gate.q", "gate.qweight"), ("gate.s", "gate.scales"), ("up.q", "up.qweight"),
+                ("up.s", "up.scales"), ("down.q", "down.qweight"), ("down.s", "down.scales")]
+SAFE_DTYPE = {"f16": "F16", "u32": "U32"}
+
+
+def layout(layers, model):
+    """The Lana-layout header (D050): per layer its non-expert tensors, then each expert's six tensors
+    adjacent; then the model tensors. `layers` holds each layer's {stacked name: (dtype, shape)},
+    experts stacked [E, ...]; `model` {name: (dtype, shape)}. Returns {name: (source, stacked name,
+    expert or None)} in data order and the header."""
+    plan, header, offset = {}, {"__metadata__": {"format": "lana", "layout": "1"}}, 0
+
+    def add(name, source, key, expert, dtype, shape):
+        nonlocal offset
+        size = int(np.prod(shape)) * (2 if dtype == "f16" else 4)
+        header[name] = {"dtype": SAFE_DTYPE[dtype], "shape": list(shape), "data_offsets": [offset, offset + size]}
+        plan[name] = (source, key, expert)
+        offset += size
+
+    stacked_names = dict(EXPERT_PARTS)
+    for layer, tensors in enumerate(layers):
+        for key, (dtype, shape) in tensors.items():
+            if key not in stacked_names:
+                add(f"model.layers.{layer}.{key}", f"layer{layer}", key, None, dtype, shape)
+        for expert in range(tensors["gate.q"][1][0]):
+            for key, part in EXPERT_PARTS:
+                dtype, shape = tensors[key]
+                add(f"model.layers.{layer}.mlp.experts.{expert}.{part}", f"layer{layer}", key, expert,
+                    dtype, shape[1:])
+    for key, (dtype, shape) in model.items():
+        add(f"model.{key}", "model", key, None, dtype, shape)
+    return plan, header
+
+
+def lana_layout(layers=48):
+    """layout() from the stacked indexes on disk."""
+    meta = lambda name: {k: (d, s) for k, (d, s, _) in json.loads((STACKED / f"{name}.json").read_text()).items()}
+    plan, header = layout([meta(f"layer{l}") for l in range(layers)], meta("model"))
+    header["__metadata__"]["model"] = "Qwen3-30B-A3B-GPTQ-Int4"
+    return plan, header
+
+
+def header_bytes(header):
+    """The 8-byte length and the header, padded so the data starts 8-byte aligned; and that start."""
+    raw = json.dumps(header, separators=(",", ":")).encode()
+    raw += b" " * (-(8 + len(raw)) % 8)
+    return np.uint64(len(raw)).tobytes() + raw, 8 + len(raw)
+
+
+def write_lana(layers, model, path):
+    """In-memory layers ({stacked name: array}, experts stacked) and model tensors as one Lana-layout
+    file (D050), for the synthetic tests."""
+    meta = lambda arrays: {k: (LANA_DTYPE[a.dtype.str], a.shape) for k, a in arrays.items()}
+    plan, header = layout([meta(w) for w in layers], meta(model))
+    head, start = header_bytes(header)
+    sources = {f"layer{l}": w for l, w in enumerate(layers)} | {"model": model}
+    with open(path, "wb") as f:
+        f.write(head)
+        for name, (source, key, expert) in plan.items():
+            a = sources[source][key]
+            f.write(np.ascontiguousarray(a if expert is None else a[expert]).tobytes())
+    return path
+
+
+class ExpertStack:
+    """One stacked-name expert tensor over a Lana-layout file: `[e]` is expert e's array."""
+
+    def __init__(self, parts):
+        self.parts = parts
+        self.shape = (len(parts),) + parts[0].shape
+        self.nbytes = sum(p.nbytes for p in parts)
+
+    def __getitem__(self, expert):
+        return self.parts[expert]
+
+
+def lana_weights(path=LANA):
+    """A Lana-layout file as (layers, model): each layer {stacked name: array}, with expert tensors as
+    ExpertStack views, and the model tensors; all read-only memmaps."""
+    raw = pathlib.Path(path).read_bytes()[:8]
+    n = int.from_bytes(raw, "little")
+    with open(path, "rb") as f:
+        f.seek(8)
+        header = json.loads(f.read(n))
+    start = 8 + n
+    arrays = {k: np.memmap(path, {"F16": "<f2", "U32": "<u4"}[e["dtype"]], "r", start + e["data_offsets"][0],
+                           tuple(e["shape"]))
+              for k, e in header.items() if k != "__metadata__"}
+    layers, parts = {}, dict((part, key) for key, part in EXPERT_PARTS)
+    model = {}
+    for name, a in arrays.items():
+        bits = name.split(".")
+        if bits[1] != "layers":
+            model[".".join(bits[1:])] = a
+            continue
+        layer = layers.setdefault(int(bits[2]), {})
+        if bits[3:5] == ["mlp", "experts"]:
+            layer.setdefault(parts[".".join(bits[6:])], []).append(a)
+        else:
+            layer[".".join(bits[3:])] = a
+    out = []
+    for l in range(len(layers)):
+        out.append({k: ExpertStack(v) if isinstance(v, list) else v for k, v in layers[l].items()})
+    return out, model
+
+
+def convert_lana(layers=48):
+    """Stacked files -> one Lana-layout safetensors file, one stacked file at a time: write its
+    tensors, read them back against the stacked bytes, then delete the stacked file and its index.
+    Resumable: the header is saved first, and a stacked file that is gone was already written."""
+    LANA.parent.mkdir(parents=True, exist_ok=True)
+    part, saved = LANA.with_suffix(".part"), LANA.with_suffix(".header.json")
+    if saved.exists():
+        layout = json.loads(saved.read_text())
+        plan, header = {k: tuple(v) for k, v in layout["plan"].items()}, layout["header"]
+    else:
+        assert not part.exists(), f"{part} exists without its saved header"
+        plan, header = lana_layout(layers)
+        saved.write_text(json.dumps({"plan": plan, "header": header}))
+    head, start = header_bytes(header)
+    if not part.exists():
+        with open(part, "wb") as f:
+            f.write(head)
+    sources = list(dict.fromkeys(source for source, _, _ in plan.values()))
+    for source in sources:
+        if not (STACKED / f"{source}.json").exists():
+            print(f"{source} already converted", flush=True)
+            continue
+        _, arrays = stacked(source)
+        names = [n for n, (s, _, _) in plan.items() if s == source]
+
+        def tensor(name):
+            _, key, expert = plan[name]
+            return np.ascontiguousarray(arrays[key] if expert is None else arrays[key][expert])
+
+        with open(part, "r+b") as f:
+            for name in names:
+                f.seek(start + header[name]["data_offsets"][0])
+                f.write(tensor(name).tobytes())
+            f.flush()
+            os.fsync(f.fileno())
+        with open(part, "rb") as f:
+            for name in names:
+                begin, end = header[name]["data_offsets"]
+                f.seek(start + begin)
+                assert f.read(end - begin) == tensor(name).tobytes(), f"{name} reads back differently"
+        del arrays
+        (STACKED / f"{source}.bin").unlink()
+        (STACKED / f"{source}.json").unlink()
+        print(f"{source} converted and verified; stacked copy deleted", flush=True)
+    assert part.stat().st_size == start + max(e["data_offsets"][1] for k, e in header.items()
+                                              if k != "__metadata__")
+    part.rename(LANA)
+    saved.unlink()
+    print(f"{LANA}: {len(header) - 1} tensors, {LANA.stat().st_size:,} bytes", flush=True)
+
+
 if __name__ == "__main__":
-    convert(int(sys.argv[1]) if len(sys.argv) > 1 else 48)
+    if sys.argv[1:2] == ["lana"]:
+        convert_lana()
+    else:
+        convert(int(sys.argv[1]) if len(sys.argv) > 1 else 48)

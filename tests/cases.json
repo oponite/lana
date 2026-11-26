@@ -8,6 +8,7 @@
   {"name": "moe_composition", "command": ["{python}", "{root}/tests/test_moe.py", "{cli}"], "contains": ["MOE_PASS"], "timeout": 600},
   {"name": "read_tensor_contract", "command": ["{python}", "{root}/tests/test_read_tensor.py", "{cli}"], "contains": ["READ_TENSOR_PASS"], "timeout": 300},
   {"name": "device_stats_totals", "command": ["{python}", "{root}/tests/test_device_stats.py", "{cli}"], "contains": ["DEVICE_STATS_PASS"], "timeout": 300},
+  {"name": "safetensors_index_contract", "command": ["{python}", "{root}/tests/test_safetensors_index.py", "{cli}"], "contains": ["SAFETENSORS_INDEX_PASS"], "timeout": 300},
   {"name": "tensor_cache_contract", "command": ["{python}", "{root}/tests/test_tensor_cache.py", "{cli}"], "contains": ["TENSOR_CACHE_PASS"], "timeout": 300},
   {"name": "queued_device_pressure", "command": ["{python}", "{root}/tests/test_queued_pressure.py", "{cli}"], "contains": ["QUEUED_PRESSURE_"], "timeout": 300},
   {"name": "qwen_layer_small", "command": ["{python}", "{root}/tests/test_qwen_layer.py", "{cli}"], "contains": ["QWEN_LAYER_PASS"], "timeout": 900},

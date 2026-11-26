@@ -89,10 +89,11 @@ fn qwen_attention(x, positions, keys, values, w, c, trace) {
 }
 
 // The expert weights for `slots` (f32 [T, k] expert ids): [slots, gate.q, gate.s, up.q, up.s,
-// down.q, down.s], the stacked tensors when the layer holds them. A streamed layer (D047) holds
-// w["stream"] = [cache, path, index, dev, token, log] instead, where index maps each expert name
-// to [dtype, stacked shape, byte offset] in path, and log collects each call's picks (CPU tensors,
-// for checking the cache totals). It reads the picks (one wait per layer), fetches
+// down.q, down.s], the layer's own tensors when it holds them (stacked, or arrays of per-expert
+// tensors from a Lana-layout file). A streamed layer (D047) holds
+// w["stream"] = [cache, path, table, dev, token, log, experts] instead, where table[e] holds expert
+// e's six [dtype, shape, byte offset] entries in path (D050), and log collects each call's picks
+// (CPU tensors, for checking the cache totals). It reads the picks (one wait per layer), fetches
 // each distinct picked expert's slice through the cache, and returns arrays of those tensors with
 // slots renumbered into them, which gptq_matmul's array form multiplies identically.
 fn qwen_experts(slots, w) {
@@ -133,12 +134,10 @@ fn qwen_experts(slots, w) {
     while (i < array_length(order)) {
         let n = 0;
         while (n < 6) {
-            let e = stream[2][names[n]];
-            let size = 4;
-            if (e[0] == "f16") { size = 2; }
+            let e = stream[2][order[i]][n];
             array_push(dtypes, e[0]);
-            array_push(shapes, [e[1][1], e[1][2]]);
-            array_push(offsets, e[2] + order[i] * e[1][1] * e[1][2] * size);
+            array_push(shapes, e[1]);
+            array_push(offsets, e[2]);
             n = n + 1;
         }
         i = i + 1;
@@ -182,7 +181,8 @@ fn qwen_moe(x, w, c, trace) {
     let u = gptq_matmul(h, e[3], e[4], e[0]);
     let act = silu_mul(g, u);
     let y = gptq_matmul(act, e[5], e[6], e[0]);
-    qwen_release(e);
+    // Only fetched arrays are emptied; a resident layer's arrays are its weights.
+    if (map_has(w, "stream")) { qwen_release(e); }
     let s = shape(weights);
     let combined = sum(y * reshape(weights, [s[0], s[1], 1]), 1);
     let out = x + combined;

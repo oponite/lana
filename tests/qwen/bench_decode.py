@@ -7,7 +7,7 @@ Usage: python3 tests/qwen/bench_decode.py <lana-cli> [decode-tokens, default 32]
 
 With --stream E, each layer streams its experts through a cache of E experts (D047) instead of
 holding all 128, and the stats include the cache totals per decode token. Before each streamed run
-the layer files are evicted from the macOS file cache, so misses read the SSD, not memory. --prompt
+the weights file is evicted from the macOS file cache, so misses read the SSD, not memory. --prompt
 takes tokenizer vocabulary entries separated by spaces (default "The Ġcapital Ġof ĠFrance Ġis").
 
 Two runs with --stats: one generates 1 token, the other 1 + N. Each warms up with one untimed
@@ -47,9 +47,7 @@ LAYERS = 48
 PROMPT, _, _ = checkpoint.prompt_ids(WORDS)
 CONFIG = {"heads": 32, "kv_heads": 4, "head_dim": 128, "rope_base": 1000000,
           "capacity": len(PROMPT) + N + 1, "top_k": 8}
-DIR = checkpoint.STACKED
-FILES = {"layers": [[str(DIR / f"layer{l}.bin"), str(DIR / f"layer{l}.json")] for l in range(LAYERS)],
-         "model": [str(DIR / "model.bin"), str(DIR / "model.json")]}
+PATH = checkpoint.LANA
 
 
 def program(max_new):
@@ -57,13 +55,9 @@ def program(max_new):
     return source + (
         'let token = grant(capability("gpu"), "use");\n'
         'let dev = "metal";\n'
-        f"let files = result_value(json_parse({json.dumps(json.dumps(FILES))}));\n"
-        "let layers = [];\n"
-        "let l = 0;\n"
-        'while (l < array_length(files["layers"])) { '
-        f'array_push(layers, qwen_load_layer(files["layers"][l], dev, token, {STREAM})); '
-        "l = l + 1; }\n"
-        'let m = qwen_load_layer(files["model"], dev, token, 0);\n'
+        f"let loaded = qwen_load_model({json.dumps(str(PATH))}, {LAYERS}, dev, token, {STREAM});\n"
+        "let layers = loaded[0];\n"
+        "let m = loaded[1];\n"
         f"let c = result_value(json_parse({json.dumps(json.dumps(CONFIG))}));\n"
         f"let prompt = {json.dumps(PROMPT)};\n"
         "qwen_generate(prompt, 1, [], layers, m, c, dev, token);\n"
@@ -98,8 +92,7 @@ def evict(path):
 
 def run(max_new):
     if STREAM:
-        for layer in FILES["layers"]:
-            evict(layer[0])
+        evict(PATH)
     (WORK / "bench.lana").write_text(program(max_new))
     # Streamed: the non-expert weights (1.73 GB), the caches, and 512 MiB to spare.
     limit = 1650 + 512 + -(-STREAM * 48 * 2433024 // (1 << 20)) if STREAM else 17408
