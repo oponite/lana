@@ -1746,6 +1746,15 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
     decode. Load profile from a cold file cache: header 0.34 s, expert
     table 0.73 s, 36,864 expert reads 3.24 s, uploads 6.33 s.
 
+13. Loading through cache_get (measured, not adopted): one array-form
+    cache_get per layer through a cache holding every expert loads the
+    model in 4.2 s instead of 8.8 s (peak footprint 18.44 vs 18.41 GB), with
+    identical output, but decode alternated 29.4 and 30.9 ms against 27.7
+    and 28.0 with the upload loader, likely because cache_get's buffers are
+    shared rather than private (not proven). Kept the upload loader.
+    Parked: load through cache_get, then copy into private buffers on the
+    device; streamed decode may gain from the same copy.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to
