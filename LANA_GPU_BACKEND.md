@@ -1641,6 +1641,15 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
    without the retries (machine drift from 13.9; the retries run only on
    OOM).
 
+7. Chunked streamed prefill (harness only): the prompt goes through in
+   chunks of floor(cache experts / top_k) tokens (8 at 64 experts, 4 at 32,
+   1 at 8), so a chunk's picks per layer never exceed what the cache holds
+   and one call never removes an expert it needs. Qwen tests 1, 2 and 4 pass
+   (bit-identical; cache totals match the simulation, with fewer hits at 32
+   and 48 because a chunk fetches a repeated expert once). 500-token
+   natural prompt: 64 experts 18.5 s (27.0 tokens/s, was 45.9 s); 32
+   experts 50.3 s (9.9 tokens/s, chunks of 4).
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

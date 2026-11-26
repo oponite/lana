@@ -77,11 +77,20 @@ fn qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges) {
         let h = qwen_stack(prompt, 0, ks, vs, layers, m, c, dev, token, false, ranges);
         return gather(h, qwen_place(tensor([n - 1], dtype: "f32"), dev, token), 0);
     }
-    let last = qwen_stack([prompt[0]], 0, ks, vs, layers, m, c, dev, token, false, ranges);
-    let i = 1;
+    // Streamed: chunks of floor(cache experts / top_k) tokens, so one layer's picks for a chunk never
+    // exceed what the cache holds and a fetch never removes an expert the same call needs.
+    let size = floor(layers[0]["stream"][6] / c["top_k"]);
+    if (size < 1) { size = 1; }
+    let last = qwen_place(tensor([0], dtype: "f32"), dev, token);
+    let i = 0;
     while (i < n) {
-        last = qwen_stack([prompt[i]], i, ks, vs, layers, m, c, dev, token, false, ranges);
-        i = i + 1;
+        let chunk = [];
+        while (array_length(chunk) < size) {
+            if (i + array_length(chunk) < n) { array_push(chunk, prompt[i + array_length(chunk)]); } else { size = array_length(chunk); }
+        }
+        let h = qwen_stack(chunk, i, ks, vs, layers, m, c, dev, token, false, ranges);
+        last = gather(h, qwen_place(tensor([array_length(chunk) - 1], dtype: "f32"), dev, token), 0);
+        i = i + array_length(chunk);
     }
     return last;
 }
@@ -110,7 +119,7 @@ fn qwen_load_layer(entry, dev, token, experts) {
         n = n + 1;
     }
     if (experts > 0) {
-        w["stream"] = [tensor_cache(experts * bytes, dev, token), entry[0], index, dev, token, []];
+        w["stream"] = [tensor_cache(experts * bytes, dev, token), entry[0], index, dev, token, [], experts];
     }
     return w;
 }

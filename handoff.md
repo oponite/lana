@@ -225,7 +225,7 @@ is 4.0 to 6.5 tokens/s with honest SSD reads. Record: LANA_GPU_BACKEND.md batch 
 uncommitted on top of uncommitted batch 12: streamed decode 95.7 to 98.9 ms
 per token at 64 experts (was 154 to 164). Long streamed runs no longer run
 out of memory: tensor host calls and BINARY collect once and retry on OOM
-(VM.md), and the retry also completes queued device work, so resident prompts of 500 tokens work (3.8 s). Next: chunked prefill for streamed prompts (500 tokens: 45.9 s). Remaining streaming
+(VM.md), and the retry also completes queued device work, so resident prompts of 500 tokens work (3.8 s). Streamed prompts go through in chunks of floor(cache experts / top_k) tokens: 500 tokens in 18.5 s at 64 experts (was 45.9 s). Remaining streaming
 costs at 64 experts: about 1 ms of device idle per layer wait (49 per token)
 and the SSD. Then the Accelana roadmap items 4 to 7: one Lana weight format
 (safetensors, decided), long context, the Accelana engine interface, gpt-oss.
