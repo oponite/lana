@@ -1,0 +1,14 @@
+// Queued device work keeps its tensors charged until it completes (D046). A long chain with no
+// outside effect queues more than the memory limit; a refused allocation finishes the queued work
+// and retries instead of failing.
+let token = grant(capability("gpu"), "use");
+let x = to_device(cast(ones([1024, 1024]), "f32"), "metal", token);
+let y = x * 1;
+let step = 0;
+while (step < 200) {
+    y = y * 1;
+    y = y + x;
+    step = step + 1;
+}
+print(sum(to_cpu(y)));
+print("GC_QUEUED_DEVICE_PASS");

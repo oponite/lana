@@ -1151,7 +1151,6 @@ mod imp {
     pub(crate) fn flush() {}
 }
 
-#[cfg(test)]
 pub(crate) use imp::flush;
 pub use imp::ResidentBuffer;
 

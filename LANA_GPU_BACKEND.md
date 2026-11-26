@@ -1617,6 +1617,30 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
    scratch can be refused and the retry does not happen (seen in a 128 MiB
    probe with 120 MiB live).
 
+6. Long prompts ran out of memory resident: a prompt of 100 tokens or more
+   failed with LANA_ERR_OOM under 17,408 MiB (50 tokens: 0.34 s). Since D046
+   a prompt's work for all 48 layers queues before one wait, and queued work
+   keeps every intermediate tensor charged. The OOM retry now also completes
+   the thread's queued work (VM.md); results are unchanged and failures are
+   still reported at the read. Natural-text prompt (README and AGENTS prose,
+   one vocabulary entry per word), prompt step including the first logits
+   row:
+
+   | Prompt | Resident | Streamed, 64 experts |
+   | --- | --- | --- |
+   | 100 tokens | 0.68 s (148 tokens/s) | |
+   | 300 tokens | 2.15 s (139 tokens/s) | |
+   | 500 tokens | 3.81 s (131 tokens/s) | 45.9 s (10.9 tokens/s) |
+
+   Streamed prompts run one token at a time (each token picks its own
+   experts), so they cost as much per token as decode; chunked prefill is
+   the next step. `tests/test_queued_pressure.py` runs
+   `tests/regression/gc_queued_device_pass.lana` (a 400-operation device
+   chain under 128 MiB); without the completion it fails at BINARY. Suite
+   180/180. Resident decode measured 16.0 to 16.1 ms per token with and
+   without the retries (machine drift from 13.9; the retries run only on
+   OOM).
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

@@ -6419,7 +6419,8 @@ impl<'a> Vm<'a> {
         }
         let mut error = self.execute(ins);
         // Tensor arithmetic allocates without collecting; under severe pressure dead arrays may
-        // still hold tensors. One full collection and one retry, as for tensor host calls: BINARY
+        // still hold tensors, and queued work keeps its tensors charged. One full collection,
+        // queued work completed, and one retry, as for tensor host calls: BINARY
         // writes its register only on success and, unless autodiff records a tape, has no other
         // effect.
         if error == LanaError::Oom
@@ -6428,6 +6429,7 @@ impl<'a> Vm<'a> {
             && self.constructions.is_empty()
             && self.collect_classes().is_ok()
         {
+            crate::metal::flush();
             error = self.execute(ins);
         }
         match crate::metal::take_read_failure() {
@@ -15072,14 +15074,16 @@ impl<'a> Vm<'a> {
             | LANA_HOST_CACHE_GET => {
                 let error = self.host_tensor(host_id, arguments, out);
                 // Device and tensor allocations refuse at the memory limit without collecting, while
-                // dead arrays may still hold tensors until a cycle collection. Severe pressure gets
-                // one full collection and one retry, as other allocations do; these calls depend
+                // dead arrays may still hold tensors until a cycle collection, and queued device work
+                // keeps its tensors charged until it completes (D046). Severe pressure gets one full
+                // collection, completes queued work, and retries once; these calls depend
                 // only on their arguments (and `cache_get` on its cache, whose partial state after
                 // a refusal is defined), so the retry repeats no outside effect.
                 if error == LanaError::Oom
                     && self.constructions.is_empty()
                     && self.collect_classes().is_ok()
                 {
+                    crate::metal::flush();
                     *out = Value::null();
                     return self.host_tensor(host_id, arguments, out);
                 }
