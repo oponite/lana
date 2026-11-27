@@ -10120,7 +10120,8 @@ impl<'a> Vm<'a> {
                         } else {
                             entry.key.clone()
                         };
-                        copy.lock().unwrap().set(key, value, true)?;
+                        // A map's keys are distinct, so the copy appends without set's scan.
+                        copy.lock().unwrap().push_unique(key, value)?;
                     }
                     copy.lock().unwrap().frozen = memo.freeze || map.frozen;
                     cloned.kind = ValueKind::Map(copy);
@@ -14184,7 +14185,7 @@ impl<'a> Vm<'a> {
                 for index in 0..count {
                     let entry = map.lock().unwrap().entries[index].clone();
                     let value = self.materialize_value_memo(&entry.value, memo)?;
-                    copy.lock().unwrap().set(entry.key.clone(), value, true)?;
+                    copy.lock().unwrap().push_unique(entry.key.clone(), value)?;
                 }
                 Ok(Value::map(copy))
             }
@@ -14410,7 +14411,7 @@ impl<'a> Vm<'a> {
                     let entry = map.lock().unwrap().entries[index].clone();
                     let value =
                         self.deep_clone_live_value_memo(&entry.value, reactive_memo, containers)?;
-                    copy.lock().unwrap().set(entry.key.clone(), value, true)?;
+                    copy.lock().unwrap().push_unique(entry.key.clone(), value)?;
                 }
                 cloned.kind = ValueKind::Map(copy);
             }
@@ -19286,6 +19287,9 @@ impl<'a> Vm<'a> {
                 *pos += 1;
                 json_space(bytes, pos);
                 let mut map = Map::new(&self.heap, 4)?;
+                // Each key's position, so a large object parses in linear time (Map::set scans
+                // every entry); a repeated key keeps its first position and takes the last value.
+                let mut positions: HashMap<Arc<str>, usize> = HashMap::new();
                 while *pos < bytes.len() && bytes[*pos] != b'}' {
                     let key = self.json_string(bytes, pos)?;
                     json_space(bytes, pos);
@@ -19294,7 +19298,13 @@ impl<'a> Vm<'a> {
                     }
                     *pos += 1;
                     let item = self.json_value(bytes, pos, depth + 1)?;
-                    map.set(key, item, false)?;
+                    match positions.get(&key) {
+                        Some(&at) => map.entries[at].value = item,
+                        None => {
+                            positions.insert(key.clone(), map.entries.len());
+                            map.push_unique(key, item)?;
+                        }
+                    }
                     json_space(bytes, pos);
                     if *pos < bytes.len() && bytes[*pos] == b',' {
                         *pos += 1;
@@ -25412,6 +25422,12 @@ mod tests {
         );
         assert_eq!(error, LanaError::Ok);
         assert_eq!(result, "[true, {\"a\": 2}]");
+        // A repeated key keeps its first position: {"b":1,"a":2,"b":3}.
+        let (error, result) = run_chunk(
+            "LOAD_STRING R0 7b2262223a312c2261223a322c2262223a337d\nHOST_CALL json_parse R0 1 R1\nRETURN R1\n",
+        );
+        assert_eq!(error, LanaError::Ok);
+        assert_eq!(result, "[true, {\"b\": 3, \"a\": 2}]");
         // Stringify sorts object keys.
         let (error, result) = run_chunk(
             "LOAD_STRING R0 7b2262223a322c2261223a317d\nHOST_CALL json_parse R0 1 R1\nLOAD_CONST R2 1\nARRAY_GET R1 R2 R3\nHOST_CALL json_stringify R3 1 R4\nRETURN R4\n",
