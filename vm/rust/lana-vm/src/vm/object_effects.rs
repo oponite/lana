@@ -170,6 +170,7 @@ fn host_effect(id: u32) -> u32 {
         | Some("dataset_exclusions")
         | Some("dataset_values")
         | Some("gptq_matmul")
+        | Some("affine_matmul")
         | Some("concat")
         | Some("rope")
         | Some("attention")

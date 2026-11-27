@@ -1780,6 +1780,24 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
     last bits, so the 1,000-token hash is now d2bd79b95a148c3b (was
     073b9b6d47ac23de), resident and streamed at 64.
 
+15. Accelana weights, part 1 (D052): `affine_matmul(x, w, scales, biases[, slots])`
+    (host ID 234) takes MLX's 4-bit layout as Accelana stores it (u32
+    `[m, n/8]`, bf16 scales and biases `[m, n/64]`, `w = scale * q + bias`),
+    with the stacked, per-slot and array forms of `gptq_matmul`; `read_tensor`
+    and `cache_get` read bf16. Metal kernel `resident_affine`: a 64-thread
+    group per 8 outputs, each lane's x chunk reused for 4 outputs. Checks:
+    Rust host and Metal equal an independent decode bit for bit (exact
+    inputs), list = stacked, one row = that row of three, bad slots fail
+    alike; `tests/test_affine_matmul.py` against numpy (bf16 bytes read from
+    a file and through `cache_get`) and, when `mlx` imports, against
+    `mx.quantized_matmul` on `mx.quantize` output; 20 queued calls wait once.
+    Mutations caught: bias term in the kernel and on the host, scale index,
+    missing effect-free entry (one wait per call). Micro-benchmark, 8 slots
+    of 768 x 2048 from 128 experts: affine 22-25 us per call, GPTQ 22-29 us.
+    Not done yet: loading Accelana's `manifest.json`/`weights-*.bin`, the
+    quantized embedding lookup, bf16 norm and router weights (`rms_norm`
+    takes f16/f32), and a real-layer comparison with Accelana's MLX engine.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

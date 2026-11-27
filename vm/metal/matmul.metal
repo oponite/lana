@@ -673,6 +673,90 @@ kernel void resident_gptq4(const device float* x [[buffer(0)]], const device uin
     }
 }
 
+// D052 affine 4-bit matmul in MLX's layout, decoded while summing. A 64-thread group computes 8
+// adjacent outputs of one row; SIMD group g takes outputs o = tile * 8 + 4g .. + 3. Lane l reads each
+// 32-input chunk c = l, l + 32, ... of x once and uses it for all four outputs: per output, the chunk
+// (one uint4 of w[o], inside one 64-input group) adds scale * sum(x * q) + bias * sum(x); then
+// simd_sum adds the lanes. Each output's summation order depends only on n, never on the row count
+// (D046). p = [tokens, n, m, k, experts, per_slot]; w is u32 [m, n/8], scales and biases bf16
+// [m, n/64]. Slots, per_slot, and the p[6] table follow resident_gptq; an entry adds the biases.
+struct AffineExpert { const device uint* w; const device ushort* scales; const device ushort* biases; };
+static inline float bf16_to_float(ushort h) { return as_type<float>(uint(h) << 16); }
+kernel void resident_affine(const device float* x [[buffer(0)]], const device uint* w [[buffer(1)]], const device ushort* scales [[buffer(2)]], device float* y [[buffer(3)]], constant uint* p [[buffer(4)]], const device float* slots [[buffer(5)]], device atomic_uint* status [[buffer(6)]], constant AffineExpert* table [[buffer(7)]], const device ushort* biases [[buffer(8)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint part [[simdgroup_index_in_threadgroup]]) {
+    uint n = p[1], m = p[2], k = p[3];
+    uint tiles = (m + 7u) / 8u;
+    uint row_index = group / tiles, tile = group % tiles, o0 = tile * 8u + part * 4u;
+    if (row_index >= p[0] * max(k, 1u)) { return; }
+    uint token = row_index;
+    if (k != 0) {
+        token = row_index / k;
+        float slot = slots[row_index];
+        uint bits = as_type<uint>(slot);
+        bool fraction = !isfinite(slot) || floor(slot) != slot || ((bits & 0x7f800000u) == 0u && (bits & 0x7fffffu) != 0u);
+        if (fraction || slot < 0.0f || slot >= float(p[4])) {
+            if (tile == 0 && part == 0 && lane == 0) { atomic_fetch_max_explicit(status, ((0x40000000u - row_index) << 1) | (fraction ? 1u : 0u), memory_order_relaxed); }
+            return;
+        }
+        uint expert = uint(slot);
+        if (p[6] != 0u) {
+            w = table[expert].w;
+            scales = table[expert].scales;
+            biases = table[expert].biases;
+        } else {
+            w += expert * m * (n / 8);
+            scales += expert * m * (n / 64);
+            biases += expert * m * (n / 64);
+        }
+    }
+    // The whole SIMD group shares o0, so it leaves together.
+    if (o0 >= m) { return; }
+    // Rows past m repeat the last row's reads; their sums are never written.
+    uint last = m - 1u;
+    const device uint4* wr[4];
+    const device ushort* sr[4];
+    const device ushort* br[4];
+    #pragma unroll
+    for (uint r = 0; r < 4; ++r) {
+        uint o = min(o0 + r, last);
+        wr[r] = (const device uint4*)(w + o * (n / 8));
+        sr[r] = scales + o * (n / 64);
+        br[r] = biases + o * (n / 64);
+    }
+    const device float4* row = (const device float4*)(x + (p[5] != 0u ? row_index : token) * n);
+    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (uint c = lane; c < n / 32u; c += 32u) {
+        float4 xv[8];
+        float xs = 0.0f;
+        #pragma unroll
+        for (uint i = 0; i < 8; ++i) {
+            xv[i] = row[8u * c + i];
+            xs += xv[i].x; xs += xv[i].y; xs += xv[i].z; xs += xv[i].w;
+        }
+        #pragma unroll
+        for (uint r = 0; r < 4; ++r) {
+            uint4 word = wr[r][c];
+            float xq = 0.0f;
+            #pragma unroll
+            for (uint v = 0; v < 4; ++v) {
+                #pragma unroll
+                for (uint h = 0; h < 2; ++h) {
+                    uint bits4 = word[v] >> (16u * h);
+                    // The four nibbles, exactly: each in the low mantissa bits of 2^23, minus 2^23.
+                    float4 q = as_type<float4>(uint4(bits4, bits4 >> 4, bits4 >> 8, bits4 >> 12) & 15u | 0x4B000000u) - 8388608.0f;
+                    float4 a = xv[2u * v + h];
+                    xq += a.x * q.x; xq += a.y * q.y; xq += a.z * q.z; xq += a.w * q.w;
+                }
+            }
+            acc[r] += bf16_to_float(sr[r][c / 2u]) * xq + bf16_to_float(br[r][c / 2u]) * xs;
+        }
+    }
+    uint rows = min(4u, m - o0);
+    for (uint r = 0; r < rows; ++r) {
+        float total = simd_sum(acc[r]);
+        if (lane == 0) { y[row_index * m + o0 + r] = total; }
+    }
+}
+
 // F32 to F16 with round-to-nearest-even; overflow becomes infinity, as on the host.
 kernel void resident_cast_f32_f16(const device float* x [[buffer(0)]], device half* y [[buffer(1)]], constant uint& n [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     if (i < n) { y[i] = half(x[i]); }

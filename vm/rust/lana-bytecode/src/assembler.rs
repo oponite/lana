@@ -269,6 +269,7 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "tensor_cache",
     "cache_get",
     "safetensors_index",
+    "affine_matmul",
 ];
 
 struct Label {

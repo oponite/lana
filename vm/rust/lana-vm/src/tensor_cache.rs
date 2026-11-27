@@ -225,7 +225,11 @@ impl TensorCache {
                 file.seek(SeekFrom::Start(*offset)).map_err(read_error)?;
                 file.read_exact(&mut data[..*bytes]).map_err(read_error)?;
                 if cfg!(target_endian = "big") {
-                    let size = if *dtype == TensorDtype::F16 { 2 } else { 4 };
+                    let size = if matches!(dtype, TensorDtype::F16 | TensorDtype::Bf16) {
+                        2
+                    } else {
+                        4
+                    };
                     for element in data[..*bytes].chunks_exact_mut(size) {
                         element.reverse();
                     }

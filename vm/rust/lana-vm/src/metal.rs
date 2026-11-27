@@ -275,7 +275,7 @@ mod imp {
                     outer.checked_mul(a_words.checked_add(b_words)?)?
                 }
                 Op::MatmulF16T(_, tokens, _, n) => tokens.checked_mul(n)?,
-                Op::Gptq(_, _, _, [tokens, _, m, k, _, _], _) => {
+                Op::Gptq(_, _, _, _, [tokens, _, m, k, _, _], _) => {
                     tokens.checked_mul(k.max(1))?.checked_mul(m)?
                 }
                 Op::Topk(rows, _, k, _) => rows.checked_mul(k)?,
@@ -496,19 +496,30 @@ mod imp {
                     }
                     ("resident_matmul_f16t", Some(w))
                 }
-                Op::Gptq(qweight, scales, slots, [tokens, n, m, k, experts, per_slot], list) => {
+                Op::Gptq(
+                    qweight,
+                    scales,
+                    biases,
+                    slots,
+                    [tokens, n, m, k, experts, per_slot],
+                    list,
+                ) => {
                     // The kernel indexes with u32, so every buffer stays below 2^32 elements;
                     // slot rows stay below 2^30 for the status priority, experts exact in f32.
                     // D047: a list holds one [n/8, m] and one [n/128, m] buffer per expert, and
-                    // qweight and scales are its first entry.
+                    // qweight and scales are its first entry. D052: with biases, the weights are
+                    // affine ([m, n/8], scales and biases [m, n/64]) and each entry has biases.
+                    let group = if biases.is_some() { 64 } else { 128 };
                     let stacked = if list.is_empty() { experts } else { 1 };
                     let words = stacked.checked_mul(n / 8)?.checked_mul(m)?;
                     if !list.is_empty()
                         && (list.len() != experts
                             || k == 0
-                            || list
-                                .iter()
-                                .any(|(q, s)| q.len != qweight.len || s.len != scales.len))
+                            || list.iter().any(|(q, s, b)| {
+                                q.len != qweight.len
+                                    || s.len != scales.len
+                                    || b.map(|b| b.len) != biases.map(|b| b.len)
+                            }))
                     {
                         return None;
                     }
@@ -517,7 +528,8 @@ mod imp {
                     } else {
                         tokens
                     };
-                    if n % 128 != 0
+                    if n % group != 0
+                        || biases.is_some_and(|b| b.len != scales.len)
                         || (k == 0) != slots.is_none()
                         || (k == 0 && experts != 1)
                         || experts > 1 << 24
@@ -530,7 +542,7 @@ mod imp {
                         || qweight.len != words.checked_mul(4)?
                         || scales.len
                             != stacked
-                                .checked_mul(n / 128)?
+                                .checked_mul(n / group)?
                                 .checked_mul(m)?
                                 .checked_mul(2)?
                         || slots.is_some_and(|s| {
@@ -539,7 +551,9 @@ mod imp {
                     {
                         return None;
                     }
-                    if m % 4 == 0 {
+                    if biases.is_some() {
+                        ("resident_affine", Some(qweight))
+                    } else if m % 4 == 0 {
                         ("resident_gptq4", Some(qweight))
                     } else {
                         ("resident_gptq", Some(qweight))
@@ -769,7 +783,7 @@ mod imp {
                                 MTLSize::new(256, 1, 1),
                             );
                         }
-                        Op::Gptq(_, scales, slots, p, list) => {
+                        Op::Gptq(_, scales, biases, slots, p, list) => {
                             let mut params = [0u32; 7];
                             for (param, v) in params.iter_mut().zip(p) {
                                 *param = v as u32;
@@ -787,10 +801,13 @@ mod imp {
                             } else {
                                 // D047: each expert's qweight and scales device addresses; the
                                 // kernel reaches those buffers only through this table.
+                                // D052: affine entries add the biases address.
                                 let table: Vec<u64> = list
                                     .iter()
-                                    .flat_map(|(q, s)| {
+                                    .flat_map(|(q, s, b)| {
                                         [q.buffer.gpu_address(), s.buffer.gpu_address()]
+                                            .into_iter()
+                                            .chain(b.map(|b| b.buffer.gpu_address()))
                                     })
                                     .collect();
                                 let table = device.new_buffer_with_data(
@@ -799,18 +816,32 @@ mod imp {
                                     MTLResourceOptions::StorageModeShared,
                                 );
                                 encoder.set_buffer(7, Some(&table), 0);
-                                for (q, s) in list {
+                                for (q, s, b) in list {
                                     encoder.use_resource(&q.buffer, MTLResourceUsage::Read);
                                     encoder.use_resource(&s.buffer, MTLResourceUsage::Read);
+                                    if let Some(b) = b {
+                                        encoder.use_resource(&b.buffer, MTLResourceUsage::Read);
+                                    }
                                 }
                             }
-                            // One 256-thread group per 16 outputs of a row (64 partial sums, 4
-                            // outputs per thread) when m is a multiple of 4, otherwise per 32 (8).
+                            // The GPTQ kernels never read buffer 8; bind scales so the slot is valid.
+                            encoder.set_buffer(8, Some(&biases.unwrap_or(scales).buffer), 0);
+                            // GPTQ: one 256-thread group per 16 outputs of a row (64 partial sums,
+                            // 4 outputs per thread) when m is a multiple of 4, otherwise per 32 (8).
+                            // Affine (D052): eight outputs per 64-thread group.
                             let rows = p[0] * p[3].max(1);
-                            let per_group = if p[2] % 4 == 0 { 16 } else { 32 };
+                            let per_group = if biases.is_some() {
+                                8
+                            } else if p[2] % 4 == 0 {
+                                16
+                            } else {
+                                32
+                            };
+                            // Affine groups are two SIMD groups of four outputs each.
+                            let threads = if biases.is_some() { 64 } else { 256 };
                             encoder.dispatch_thread_groups(
                                 MTLSize::new((rows * p[2].div_ceil(per_group)) as u64, 1, 1),
-                                MTLSize::new(256, 1, 1),
+                                MTLSize::new(threads, 1, 1),
                             );
                         }
                         Op::Topk(rows, width, k, indices) => {
@@ -1175,10 +1206,14 @@ mod imp {
                 inputs.extend([k, v, positions]);
                 inputs.extend(blocks.iter().skip(1).flat_map(|&(bk, bv)| [bk, bv]));
             }
-            Op::Gptq(qweight, scales, slots, _, list) => {
+            Op::Gptq(qweight, scales, biases, slots, _, list) => {
                 inputs.extend([qweight, scales]);
+                inputs.extend(biases);
                 inputs.extend(slots);
-                inputs.extend(list.iter().skip(1).flat_map(|&(q, s)| [q, s]));
+                for &(q, s, b) in list.iter().skip(1) {
+                    inputs.extend([q, s]);
+                    inputs.extend(b);
+                }
             }
             Op::Unary(..) | Op::Reduce(..) | Op::CastF16(_) | Op::CastF32F16(_) | Op::Topk(..) => {}
         }
@@ -1381,12 +1416,19 @@ pub(crate) enum Op<'a> {
     /// `per_slot = 1` (D043) reads x as `[tokens, k, n]`, one input row per output row.
     /// A nonempty list (D047) holds each expert's `[n/8, m]` qweight and `[n/128, m]` scales
     /// buffers instead of the stacked form, and the first two fields are its first entry.
+    /// With biases (D052), `(w, scales, biases, ...)` are affine in MLX's layout: u32
+    /// `[experts, m, n/8]` and bf16 `[experts, m, n/64]`, and each list entry carries its biases.
     Gptq(
         &'a ResidentBuffer,
         &'a ResidentBuffer,
         Option<&'a ResidentBuffer>,
+        Option<&'a ResidentBuffer>,
         [usize; 6],
-        &'a [(&'a ResidentBuffer, &'a ResidentBuffer)],
+        &'a [(
+            &'a ResidentBuffer,
+            &'a ResidentBuffer,
+            Option<&'a ResidentBuffer>,
+        )],
     ),
     /// D043 topk over the last axis of f32 `[rows, width]`: `(rows, width, k, indices)` writes
     /// the selected values, or their positions as f32 when `indices` is true.

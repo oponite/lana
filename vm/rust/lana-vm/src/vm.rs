@@ -715,6 +715,7 @@ pub const LANA_HOST_SILU_MUL: u32 = 230;
 pub const LANA_HOST_TENSOR_CACHE: u32 = 231;
 pub const LANA_HOST_CACHE_GET: u32 = 232;
 pub const LANA_HOST_SAFETENSORS_INDEX: u32 = 233;
+pub const LANA_HOST_AFFINE_MATMUL: u32 = 234;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -3747,7 +3748,8 @@ impl<'a> Vm<'a> {
                 };
                 let positions = tensor::tensor_element_count(selected);
                 for e in 0..positions {
-                    let pos = tensor_get_real(selected, tensor::logical_index(selected, e)) as usize;
+                    let pos =
+                        tensor_get_real(selected, tensor::logical_index(selected, e)) as usize;
                     let re = tensor_get_real(&g, pos) + tensor_get_real(seed, seed.offset + e);
                     tensor_set_real(&mut g, pos, re);
                     if complex {
@@ -7051,7 +7053,8 @@ impl<'a> Vm<'a> {
                 if error != LanaError::Ok {
                     return error;
                 }
-                let numeric = |v: &Value| matches!(v.kind, ValueKind::Tensor(_) | ValueKind::Number(_));
+                let numeric =
+                    |v: &Value| matches!(v.kind, ValueKind::Tensor(_) | ValueKind::Number(_));
                 let both_tensors = matches!(left.kind, ValueKind::Tensor(_))
                     && matches!(right.kind, ValueKind::Tensor(_));
                 if self.ad_recording
@@ -7098,7 +7101,8 @@ impl<'a> Vm<'a> {
                     && carries_autodiff(&source)
                 {
                     // -x is recorded as x * (-1).
-                    let error = self.ad_record(2, &source, Some(&Value::number(-1.0)), -1, &mut out);
+                    let error =
+                        self.ad_record(2, &source, Some(&Value::number(-1.0)), -1, &mut out);
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -8797,8 +8801,9 @@ impl<'a> Vm<'a> {
                         .get(host_id as usize)
                         .copied()
                         .unwrap_or("host call");
-                    self.pending_error_message =
-                        Some(format!("{name} has no reverse-mode rule on the differentiated path"));
+                    self.pending_error_message = Some(format!(
+                        "{name} has no reverse-mode rule on the differentiated path"
+                    ));
                     return LanaError::UnsupportedOperation;
                 }
                 if error == LanaError::Assertion
@@ -15227,7 +15232,8 @@ impl<'a> Vm<'a> {
             | LANA_HOST_SILU_MUL
             | LANA_HOST_TENSOR_CACHE
             | LANA_HOST_CACHE_GET
-            | LANA_HOST_SAFETENSORS_INDEX => {
+            | LANA_HOST_SAFETENSORS_INDEX
+            | LANA_HOST_AFFINE_MATMUL => {
                 let error = self.host_tensor(host_id, arguments, out);
                 // Device and tensor allocations refuse at the memory limit without collecting, while
                 // dead arrays may still hold tensors until a cycle collection, and queued device work
@@ -15718,11 +15724,21 @@ impl<'a> Vm<'a> {
                         Ok(value) => {
                             *out = value;
                             if self.ad_recording && carries_autodiff(&arguments[0]) {
-                                let selected = match tensor::tensor_selected_positions(&alloc, tensor, &arguments[1]) {
+                                let selected = match tensor::tensor_selected_positions(
+                                    &alloc,
+                                    tensor,
+                                    &arguments[1],
+                                ) {
                                     Ok(t) => t,
                                     Err(error) => return error,
                                 };
-                                return self.ad_record(20, &arguments[0], Some(&Value::tensor(Arc::new(selected))), -1, out);
+                                return self.ad_record(
+                                    20,
+                                    &arguments[0],
+                                    Some(&Value::tensor(Arc::new(selected))),
+                                    -1,
+                                    out,
+                                );
                             }
                             LanaError::Ok
                         }
@@ -19080,7 +19096,9 @@ impl<'a> Vm<'a> {
         // The header counts against the memory limit before it is read.
         let _charge = self.heap.reserve(length)?;
         let mut header = Vec::new();
-        header.try_reserve_exact(length).map_err(|_| LanaError::Oom)?;
+        header
+            .try_reserve_exact(length)
+            .map_err(|_| LanaError::Oom)?;
         header.resize(length, 0);
         file.read_exact(&mut header).map_err(|_| LanaError::Io)?;
         if !utf8_valid(&header) {
@@ -19116,9 +19134,12 @@ impl<'a> Vm<'a> {
                     let ValueKind::Map(map) = &item.kind else {
                         return Err(bad);
                     };
-                    let strings = map.lock().map_err(|_| bad)?.entries().iter().all(|e| {
-                        matches!(e.value.kind, ValueKind::String(_))
-                    });
+                    let strings = map
+                        .lock()
+                        .map_err(|_| bad)?
+                        .entries()
+                        .iter()
+                        .all(|e| matches!(e.value.kind, ValueKind::String(_)));
                     if !strings {
                         return Err(bad);
                     }
@@ -22300,7 +22321,10 @@ fn linalg_to_state(rho: &Tensor) -> Result<Value, LanaError> {
 /// Whether `value` is on an autodiff tape: produced by a recorded operation
 /// or the differentiation input itself. Provenance-only derivations are not.
 fn carries_autodiff(value: &Value) -> bool {
-    value.derivation.as_ref().is_some_and(|d| d.ad_op >= 0 || d.ad_a.is_some())
+    value
+        .derivation
+        .as_ref()
+        .is_some_and(|d| d.ad_op >= 0 || d.ad_a.is_some())
 }
 
 /// `carries_autodiff` for a value or anything inside an array, such as the

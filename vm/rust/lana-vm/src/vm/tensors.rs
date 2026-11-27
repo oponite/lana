@@ -978,6 +978,77 @@ impl Vm<'_> {
                     Err(error) => error,
                 }
             }
+            LANA_HOST_AFFINE_MATMUL => {
+                if argc != 4 && argc != 5 {
+                    return LanaError::Type;
+                }
+                // D052: with slots, w, scales, and biases may be arrays of per-expert tensors.
+                if argc == 5
+                    && arguments[1..4]
+                        .iter()
+                        .all(|a| matches!(a.kind, ValueKind::Array(_)))
+                {
+                    let (ValueKind::Tensor(x), ValueKind::Tensor(slots)) =
+                        (&arguments[0].kind, &arguments[4].kind)
+                    else {
+                        return LanaError::Type;
+                    };
+                    let mut lists: [Vec<Arc<Tensor>>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+                    for (list, argument) in lists.iter_mut().zip(&arguments[1..4]) {
+                        let ValueKind::Array(array) = &argument.kind else {
+                            unreachable!("checked above")
+                        };
+                        // One array at a time: arguments may be the same array.
+                        let Ok(array) = array.lock() else {
+                            return LanaError::Type;
+                        };
+                        for item in &array.items {
+                            let ValueKind::Tensor(t) = &item.kind else {
+                                return LanaError::Type;
+                            };
+                            list.push(t.clone());
+                        }
+                    }
+                    let [w, s, b] = lists
+                        .each_ref()
+                        .map(|l| l.iter().map(|t| &**t).collect::<Vec<&Tensor>>());
+                    if w.is_empty() || s.is_empty() || b.is_empty() {
+                        return LanaError::InvalidParameters;
+                    }
+                    return match tensor::tensor_affine_matmul_experts(
+                        &self.heap.clone(),
+                        x,
+                        &w,
+                        &s,
+                        &b,
+                        slots,
+                    ) {
+                        Ok(t) => {
+                            *out = Value::tensor(Arc::new(t));
+                            LanaError::Ok
+                        }
+                        Err(error) => error,
+                    };
+                }
+                let mut tensors = [None; 5];
+                for (slot, argument) in tensors.iter_mut().zip(arguments) {
+                    let ValueKind::Tensor(t) = &argument.kind else {
+                        return LanaError::Type;
+                    };
+                    *slot = Some(&**t);
+                }
+                let [Some(x), Some(w), Some(scales), Some(biases), slots] = tensors else {
+                    unreachable!("argc checked")
+                };
+                match tensor::tensor_affine_matmul(&self.heap.clone(), x, w, scales, biases, slots)
+                {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
             LANA_HOST_CONCAT => {
                 if argc != 3 {
                     return LanaError::Type;
@@ -1129,7 +1200,12 @@ impl Vm<'_> {
                     return LanaError::Type;
                 };
                 let dtype = match TensorDtype::from_str(dtype) {
-                    Some(d @ (TensorDtype::F32 | TensorDtype::F16 | TensorDtype::U32)) => d,
+                    Some(
+                        d @ (TensorDtype::F32
+                        | TensorDtype::F16
+                        | TensorDtype::Bf16
+                        | TensorDtype::U32),
+                    ) => d,
                     _ => return LanaError::Type,
                 };
                 // A virtual file system holds only text.
@@ -1201,7 +1277,12 @@ impl Vm<'_> {
                 };
                 let dtype_of = |v: &Value| match &v.kind {
                     ValueKind::String(d) => match TensorDtype::from_str(d) {
-                        Some(d @ (TensorDtype::F32 | TensorDtype::F16 | TensorDtype::U32)) => Ok(d),
+                        Some(
+                            d @ (TensorDtype::F32
+                            | TensorDtype::F16
+                            | TensorDtype::Bf16
+                            | TensorDtype::U32),
+                        ) => Ok(d),
                         _ => Err(LanaError::Type),
                     },
                     _ => Err(LanaError::Type),

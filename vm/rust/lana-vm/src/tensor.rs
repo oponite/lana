@@ -624,7 +624,11 @@ pub(crate) fn tensor_read_region(
         return Err(LanaError::InvalidParameters);
     };
     let offset = tensor_dimension(offset)? as u64;
-    let size = if dtype == TensorDtype::F16 { 2 } else { 4 };
+    let size = if matches!(dtype, TensorDtype::F16 | TensorDtype::Bf16) {
+        2
+    } else {
+        4
+    };
     let bytes = shape
         .iter()
         .try_fold(size, |n: usize, &d| n.checked_mul(d))
@@ -684,7 +688,11 @@ pub fn tensor_read_file(
     use std::io::{Read, Seek, SeekFrom};
     let (shape, offset, bytes) = tensor_read_region(alloc, dtype, shape, offset)?;
     let mut file = tensor_open_region(path, offset, bytes)?;
-    let size = if dtype == TensorDtype::F16 { 2 } else { 4 };
+    let size = if matches!(dtype, TensorDtype::F16 | TensorDtype::Bf16) {
+        2
+    } else {
+        4
+    };
     let mut t = tensor_new_dtype(alloc, shape.len(), &shape, dtype)?;
     let data = Arc::get_mut(&mut t.data).expect("fresh tensor");
     file.seek(SeekFrom::Start(offset))
@@ -1302,7 +1310,7 @@ pub fn tensor_gptq_matmul(
     scales: &Tensor,
     slots: Option<&Tensor>,
 ) -> Result<Tensor, LanaError> {
-    gptq_matmul(alloc, x, &[qweight], &[scales], slots, false)
+    gptq_matmul(alloc, x, &[qweight], &[scales], None, slots, false)
 }
 
 /// D047: the slots form with each expert a separate `[n/8, m]` qweight and `[n/128, m]` scales
@@ -1314,22 +1322,59 @@ pub fn tensor_gptq_matmul_experts(
     scales: &[&Tensor],
     slots: &Tensor,
 ) -> Result<Tensor, LanaError> {
-    gptq_matmul(alloc, x, qweights, scales, Some(slots), true)
+    gptq_matmul(alloc, x, qweights, scales, None, Some(slots), true)
+}
+
+/// D052: `x · Wᵀ` for 4-bit affine weights in MLX's layout (`w` `[m, n/8]`, bf16 scales and
+/// biases `[m, n/64]`, `w = scale * q + bias`), with the slots and per-slot forms of D039/D043.
+pub fn tensor_affine_matmul(
+    alloc: &crate::heap::Heap,
+    x: &Tensor,
+    w: &Tensor,
+    scales: &Tensor,
+    biases: &Tensor,
+    slots: Option<&Tensor>,
+) -> Result<Tensor, LanaError> {
+    gptq_matmul(alloc, x, &[w], &[scales], Some(&[biases]), slots, false)
+}
+
+/// D052: the array form of `affine_matmul`, one `w`, `scales`, and `biases` tensor per expert.
+pub fn tensor_affine_matmul_experts(
+    alloc: &crate::heap::Heap,
+    x: &Tensor,
+    ws: &[&Tensor],
+    scales: &[&Tensor],
+    biases: &[&Tensor],
+    slots: &Tensor,
+) -> Result<Tensor, LanaError> {
+    gptq_matmul(alloc, x, ws, scales, Some(biases), Some(slots), true)
 }
 
 /// `qweights` and `scales` hold one tensor each, unless `list` (D047) makes them one per expert.
+/// With `biases` (D052) the weights are affine in MLX's layout instead of GPTQ's.
 fn gptq_matmul(
     alloc: &crate::heap::Heap,
     x: &Tensor,
     qweights: &[&Tensor],
     scales_list: &[&Tensor],
+    biases: Option<&[&Tensor]>,
     slots: Option<&Tensor>,
     list: bool,
 ) -> Result<Tensor, LanaError> {
     let (qweight, scales) = (qweights[0], scales_list[0]);
+    let affine = biases.is_some();
+    let biases = biases.unwrap_or(&[]);
+    let scale_dtype = if affine {
+        TensorDtype::Bf16
+    } else {
+        TensorDtype::F16
+    };
     if x.dtype != TensorDtype::F32
         || qweights.iter().any(|q| q.dtype != TensorDtype::U32)
-        || scales_list.iter().any(|s| s.dtype != TensorDtype::F16)
+        || scales_list
+            .iter()
+            .chain(biases)
+            .any(|s| s.dtype != scale_dtype)
         || slots.is_some_and(|s| s.dtype != TensorDtype::F32)
     {
         return Err(LanaError::Type);
@@ -1340,9 +1385,13 @@ fn gptq_matmul(
     if qweights
         .iter()
         .chain(scales_list)
+        .chain(biases)
         .copied()
         .chain(slots)
         .any(|t| t.device != x.device)
+        || (affine
+            && (biases.len() != scales_list.len()
+                || biases.iter().any(|b| b.shape != scales.shape)))
         || !(x.ndim == 2 || (slots.is_some() && per_slot))
         || qweight.ndim != 2 + stacked
         || scales.ndim != 2 + stacked
@@ -1357,15 +1406,21 @@ fn gptq_matmul(
         return Err(LanaError::InvalidParameters);
     }
     let (tokens, n) = (x.shape[0], x.shape[x.ndim - 1]);
-    let m = qweight.shape[1 + stacked];
+    // GPTQ is [n/8, m] with scales [n/128, m]; affine (D052) is [m, n/8] with [m, n/64].
+    let (m_axis, n_axis, group) = if affine {
+        (stacked, 1 + stacked, 64)
+    } else {
+        (1 + stacked, stacked, 128)
+    };
+    let m = qweight.shape[m_axis];
     let experts = if list {
         qweights.len()
     } else {
         qweight.shape[0]
     };
-    if qweight.shape[stacked].checked_mul(8) != Some(n)
-        || scales.shape[stacked].checked_mul(128) != Some(n)
-        || scales.shape[1 + stacked] != m
+    if qweight.shape[n_axis].checked_mul(8) != Some(n)
+        || scales.shape[n_axis].checked_mul(group) != Some(n)
+        || scales.shape[m_axis] != m
         || (stacked == 1 && scales.shape[0] != experts)
     {
         return Err(LanaError::InvalidParameters);
@@ -1379,6 +1434,7 @@ fn gptq_matmul(
         && qweights
             .iter()
             .chain(scales_list)
+            .chain(biases)
             .copied()
             .chain([x])
             .chain(slots)
@@ -1397,21 +1453,23 @@ fn gptq_matmul(
             ),
             None => (vec![tokens, m], [tokens, n, m, 0, 1, 0]),
         };
-        let mut pairs = Vec::new();
+        let mut experts_list = Vec::new();
         if list {
-            for (q, s) in qweights.iter().zip(scales_list) {
-                pairs.push((buffer(q)?, buffer(s)?));
+            for (e, (q, s)) in qweights.iter().zip(scales_list).enumerate() {
+                let b = biases.get(e).map(|b| buffer(b)).transpose()?;
+                experts_list.push((buffer(q)?, buffer(s)?, b));
             }
         }
         let op = metal::Op::Gptq(
             buffer(qweight)?,
             buffer(scales)?,
+            biases.first().map(|b| buffer(b)).transpose()?,
             slots.map(buffer).transpose()?,
             p,
-            &pairs,
+            &experts_list,
         );
         let mut operands = vec![x];
-        operands.extend(qweights.iter().chain(scales_list).copied());
+        operands.extend(qweights.iter().chain(scales_list).chain(biases).copied());
         operands.extend(slots);
         return device_dispatch(alloc, &operands, &shape, op);
     }
@@ -1439,7 +1497,7 @@ fn gptq_matmul(
     };
     let mut result = tensor_new_dtype(alloc, shape.len(), &shape, TensorDtype::F32)?;
     let mut operands = vec![x];
-    operands.extend(qweights.iter().chain(scales_list).copied());
+    operands.extend(qweights.iter().chain(scales_list).chain(biases).copied());
     operands.extend(slots);
     inherit_device(&mut result, &operands)?;
     for (row, &chosen_expert) in chosen.iter().enumerate() {
@@ -1450,27 +1508,27 @@ fn gptq_matmul(
         } else {
             (qweight, scales, chosen_expert)
         };
-        let (qs, ss) = (&qweight.strides, &scales.strides);
+        let bias_tensor = biases.get(if list { chosen_expert } else { 0 });
+        // Element (o, word row r) of a [.., m, n/8] or [.., n/8, m] tensor, and of its scales.
+        let at = |t: &Tensor, o: usize, r: usize| {
+            let s = &t.strides;
+            t.offset + expert * s[0] * stacked + o * s[m_axis] + r * s[n_axis]
+        };
         for o in 0..m {
             // f64 sum of exact products: each decoded weight and each x * w fits in f64.
             let mut sum = 0.0f64;
             for r in 0..n / 8 {
-                let word = tensor_get_real(
-                    qweight,
-                    qweight.offset
-                        + expert * qs[0] * stacked
-                        + r * qs[stacked]
-                        + o * qs[1 + stacked],
-                ) as u32;
-                let scale = tensor_get_real(
-                    scales,
-                    scales.offset
-                        + expert * ss[0] * stacked
-                        + (r / 16) * ss[stacked]
-                        + o * ss[1 + stacked],
-                );
+                let word = tensor_get_real(qweight, at(qweight, o, r)) as u32;
+                let group_row = r * 8 / group;
+                let scale = tensor_get_real(scales, at(scales, o, group_row));
+                let bias = bias_tensor.map(|b| tensor_get_real(b, at(b, o, group_row)));
                 for j in 0..8 {
-                    let q = ((word >> (4 * j)) & 15) as f64 - 8.0;
+                    let nibble = ((word >> (4 * j)) & 15) as f64;
+                    // GPTQ: scale * (q - 8); affine (D052): scale * q + bias.
+                    let weight = match bias {
+                        Some(bias) => scale * nibble + bias,
+                        None => scale * (nibble - 8.0),
+                    };
                     let i = 8 * r + j;
                     let xi = tensor_get_real(
                         x,
@@ -1483,7 +1541,7 @@ fn gptq_matmul(
                             x.offset + token * x.strides[0] + i * x.strides[1]
                         },
                     );
-                    sum += xi * (scale * q);
+                    sum += xi * weight;
                 }
             }
             tensor_set_real(&mut result, row * m + o, sum);
@@ -2520,7 +2578,11 @@ pub fn tensor_matmul(
     // Leading dimensions for direct (non-packed) operands: the true row
     // stride of the view, which BLAS accepts instead of a copy. A promoted
     // vector has one row (lda = K) or one column (ldb = its row stride).
-    let a_ld = if pack_a || a_vec || m <= 1 { k } else { a_row_stride };
+    let a_ld = if pack_a || a_vec || m <= 1 {
+        k
+    } else {
+        a_row_stride
+    };
     let b_ld = if pack_b || k <= 1 { n } else { b_row_stride };
     let a_core = m * k * mult;
     let b_core = k * n * mult;
@@ -4286,7 +4348,12 @@ mod tests {
         let pos = |spec: Value| tensor_f64(&tensor_selected_positions(&heap, &t, &spec).unwrap());
         assert_eq!(pos(Value::number(1.0)), vec![3.0, 4.0, 5.0]);
         assert_eq!(pos(Value::number(-1.0)), vec![3.0, 4.0, 5.0]);
-        let element = tensor_selected_positions(&heap, &t, &array(vec![Value::number(1.0), Value::number(2.0)])).unwrap();
+        let element = tensor_selected_positions(
+            &heap,
+            &t,
+            &array(vec![Value::number(1.0), Value::number(2.0)]),
+        )
+        .unwrap();
         assert_eq!(element.ndim, 0);
         assert_eq!(tensor_f64(&element), vec![5.0]);
     }
@@ -4295,7 +4362,8 @@ mod tests {
     fn scalar_operand_side_is_respected() {
         let heap = crate::heap::Heap::default();
         let x = tensor(&[2], &[0.5, -0.25]);
-        let f = |op, left| tensor_f64(&tensor_elementwise_scalar(&heap, &x, 2.0, op, left).unwrap());
+        let f =
+            |op, left| tensor_f64(&tensor_elementwise_scalar(&heap, &x, 2.0, op, left).unwrap());
         assert_eq!(f(1, false), vec![-1.5, -2.25]);
         assert_eq!(f(1, true), vec![1.5, 2.25]);
         assert_eq!(f(3, false), vec![0.25, -0.125]);
@@ -4314,8 +4382,14 @@ mod tests {
         // Complex: 1 - (1 + 2i) = -2i; 5 / (1 + 2i) = 1 - 2i.
         let mut z = tensor_new(&heap, 1, &[1], true).unwrap();
         set_f64(&mut z, &[1.0, 2.0]);
-        assert_eq!(tensor_f64(&tensor_elementwise_scalar(&heap, &z, 1.0, 1, true).unwrap()), vec![0.0, -2.0]);
-        assert_eq!(tensor_f64(&tensor_elementwise_scalar(&heap, &z, 5.0, 3, true).unwrap()), vec![1.0, -2.0]);
+        assert_eq!(
+            tensor_f64(&tensor_elementwise_scalar(&heap, &z, 1.0, 1, true).unwrap()),
+            vec![0.0, -2.0]
+        );
+        assert_eq!(
+            tensor_f64(&tensor_elementwise_scalar(&heap, &z, 5.0, 3, true).unwrap()),
+            vec![1.0, -2.0]
+        );
     }
 
     #[test]
@@ -4338,7 +4412,10 @@ mod tests {
         let square = tensor(&[2, 2], &[1.0, 2.0, 3.0, 4.0]);
         let left = tensor_matmul(&heap, &col_t, &square, TensorDtype::F64).unwrap();
         let got = tensor_f64(&left);
-        assert!((got[0] - (-0.4)).abs() < 1e-15 && (got[1] - (-0.2)).abs() < 1e-15, "{got:?}");
+        assert!(
+            (got[0] - (-0.4)).abs() < 1e-15 && (got[1] - (-0.2)).abs() < 1e-15,
+            "{got:?}"
+        );
     }
 
     #[test]
@@ -5829,6 +5906,196 @@ mod resident_tests {
     }
 
     #[test]
+    fn resident_affine_matches_host_and_reference() {
+        // D052: MLX layout, w = scale * q + bias. Small integers and powers of two keep every
+        // product and sum exact in f32, so Metal must equal the host bit for bit.
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let make = |shape: &[usize], dtype: TensorDtype, values: &dyn Fn(usize) -> f64| {
+            let mut cpu = tensor_new_dtype(&heap, shape.len(), shape, dtype).unwrap();
+            for i in 0..tensor_element_count(&cpu) {
+                tensor_set_real(&mut cpu, i, values(i));
+            }
+            let mut gpu = cpu.try_clone(&heap).unwrap();
+            gpu.device = TensorDevice::Metal;
+            gpu.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut gpu).unwrap();
+            (cpu, gpu)
+        };
+        let (tokens, n, m, experts, k) = (3, 256, 11, 4, 2);
+        let word = |i: usize| (i as u64 * 2_654_435_761 % (1 << 32)) as f64;
+        let scale = |i: usize| [0.5, 1.0, 2.0, -0.25][i % 4];
+        let bias = |i: usize| [-1.0, 0.0, 4.0][i % 3];
+        let (x_cpu, x_gpu) = make(&[tokens, n], TensorDtype::F32, &|i| (i % 5) as f64 - 2.0);
+        let (w_cpu, w_gpu) = make(&[experts, m, n / 8], TensorDtype::U32, &word);
+        let (s_cpu, s_gpu) = make(&[experts, m, n / 64], TensorDtype::Bf16, &scale);
+        let (b_cpu, b_gpu) = make(&[experts, m, n / 64], TensorDtype::Bf16, &bias);
+        // The reference reads expert e's raw values directly.
+        let reference = |e: usize, t: usize, x_row: &dyn Fn(usize) -> f64, o: usize| {
+            (0..n)
+                .map(|i| {
+                    let q = (word((e * m + o) * (n / 8) + i / 8) as u64 >> (4 * (i % 8))) & 15;
+                    let g = (e * m + o) * (n / 64) + i / 64;
+                    let _ = t;
+                    x_row(i) * (scale(g) * q as f64 + bias(g))
+                })
+                .sum::<f64>()
+        };
+        // Dense form: expert 0 as its own [m, n/8] tensor.
+        let (w0_cpu, w0_gpu) = make(&[m, n / 8], TensorDtype::U32, &word);
+        let (s0_cpu, s0_gpu) = make(&[m, n / 64], TensorDtype::Bf16, &scale);
+        let (b0_cpu, b0_gpu) = make(&[m, n / 64], TensorDtype::Bf16, &bias);
+        metal::probe::READS.with(|v| v.set(0));
+        metal::probe::DISPATCHES.with(|v| v.set(0));
+        let gpu = tensor_affine_matmul(&heap, &x_gpu, &w0_gpu, &s0_gpu, &b0_gpu, None).unwrap();
+        assert_eq!(metal::probe::READS.with(|v| v.get()), 0);
+        assert_eq!(metal::probe::DISPATCHES.with(|v| v.get()), 1);
+        assert!(matches!(&*gpu.data, crate::value::TensorStorage::Device(_)));
+        let cpu = tensor_affine_matmul(&heap, &x_cpu, &w0_cpu, &s0_cpu, &b0_cpu, None).unwrap();
+        assert_eq!(gpu.shape, [tokens, m]);
+        for t in 0..tokens {
+            for o in 0..m {
+                let want = reference(0, t, &|i| ((t * n + i) % 5) as f64 - 2.0, o);
+                assert_eq!(tensor_get_real(&cpu, t * m + o), want, "host {t},{o}");
+                assert_eq!(tensor_get_real(&gpu, t * m + o), want, "metal {t},{o}");
+            }
+        }
+        // Row independence: one row alone equals that row of the three-row call.
+        let (x1_cpu, x1_gpu) = make(&[1, n], TensorDtype::F32, &|i| ((n + i) % 5) as f64 - 2.0);
+        let one = tensor_affine_matmul(&heap, &x1_gpu, &w0_gpu, &s0_gpu, &b0_gpu, None).unwrap();
+        for o in 0..m {
+            assert_eq!(
+                tensor_get_real(&one, o),
+                tensor_get_real(&gpu, m + o),
+                "row {o}"
+            );
+        }
+        let _ = x1_cpu;
+        // Stacked slots, the per-expert array form, and per-slot inputs.
+        let slots = |values: &[f64]| make(&[tokens, k], TensorDtype::F32, &|i| values[i]);
+        let (slot_cpu, slot_gpu) = slots(&[3.0, 0.0, 3.0, 3.0, -0.0, 1.0]);
+        let gpu =
+            tensor_affine_matmul(&heap, &x_gpu, &w_gpu, &s_gpu, &b_gpu, Some(&slot_gpu)).unwrap();
+        let cpu =
+            tensor_affine_matmul(&heap, &x_cpu, &w_cpu, &s_cpu, &b_cpu, Some(&slot_cpu)).unwrap();
+        let chosen = [3, 0, 3, 3, 0, 1];
+        for row in 0..tokens * k {
+            let t = row / k;
+            for o in 0..m {
+                let want = reference(chosen[row], t, &|i| ((t * n + i) % 5) as f64 - 2.0, o);
+                assert_eq!(
+                    tensor_get_real(&cpu, row * m + o),
+                    want,
+                    "host slot {row},{o}"
+                );
+                assert_eq!(
+                    tensor_get_real(&gpu, row * m + o),
+                    want,
+                    "metal slot {row},{o}"
+                );
+            }
+        }
+        let per_expert = |e: usize, words: bool| {
+            let base = e * m;
+            if words {
+                make(&[m, n / 8], TensorDtype::U32, &|i| word(base * (n / 8) + i))
+            } else {
+                make(&[m, n / 64], TensorDtype::Bf16, &|i| {
+                    scale(base * (n / 64) + i)
+                })
+            }
+        };
+        let ws: Vec<_> = (0..experts).map(|e| per_expert(e, true)).collect();
+        let ss: Vec<_> = (0..experts).map(|e| per_expert(e, false)).collect();
+        let bs: Vec<_> = (0..experts)
+            .map(|e| {
+                make(&[m, n / 64], TensorDtype::Bf16, &|i| {
+                    bias(e * m * (n / 64) + i)
+                })
+            })
+            .collect();
+        for metal in [false, true] {
+            fn pick(v: &[(Tensor, Tensor)], metal: bool) -> Vec<&Tensor> {
+                v.iter().map(|(c, g)| if metal { g } else { c }).collect()
+            }
+            let (x, slot, stacked) = if metal {
+                (&x_gpu, &slot_gpu, &gpu)
+            } else {
+                (&x_cpu, &slot_cpu, &cpu)
+            };
+            let listed = tensor_affine_matmul_experts(
+                &heap,
+                x,
+                &pick(&ws, metal),
+                &pick(&ss, metal),
+                &pick(&bs, metal),
+                slot,
+            )
+            .unwrap();
+            for i in 0..tokens * k * m {
+                assert_eq!(
+                    tensor_get_real(&listed, i),
+                    tensor_get_real(stacked, i),
+                    "list {metal} {i}"
+                );
+            }
+        }
+        let (x3_cpu, x3_gpu) = make(&[tokens, k, n], TensorDtype::F32, &|i| (i % 7) as f64 - 3.0);
+        let gpu =
+            tensor_affine_matmul(&heap, &x3_gpu, &w_gpu, &s_gpu, &b_gpu, Some(&slot_gpu)).unwrap();
+        let cpu =
+            tensor_affine_matmul(&heap, &x3_cpu, &w_cpu, &s_cpu, &b_cpu, Some(&slot_cpu)).unwrap();
+        for row in 0..tokens * k {
+            for o in 0..m {
+                let want = reference(chosen[row], 0, &|i| ((row * n + i) % 7) as f64 - 3.0, o);
+                assert_eq!(
+                    tensor_get_real(&cpu, row * m + o),
+                    want,
+                    "host per-slot {row},{o}"
+                );
+                assert_eq!(
+                    tensor_get_real(&gpu, row * m + o),
+                    want,
+                    "metal per-slot {row},{o}"
+                );
+            }
+        }
+        // Bad slots fail the same way on both devices.
+        for bad in [
+            [0.0, 0.5, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 4.0, 0.0, 0.0, 0.0, 0.0],
+        ] {
+            let (slot_cpu, slot_gpu) = slots(&bad);
+            let expected =
+                tensor_affine_matmul(&heap, &x_cpu, &w_cpu, &s_cpu, &b_cpu, Some(&slot_cpu));
+            let actual = settled(tensor_affine_matmul(
+                &heap,
+                &x_gpu,
+                &w_gpu,
+                &s_gpu,
+                &b_gpu,
+                Some(&slot_gpu),
+            ));
+            assert!(expected.is_err(), "{bad:?}");
+            assert_eq!(actual.err(), expected.err(), "{bad:?}");
+        }
+        // Contract errors: f16 scales are GPTQ's, biases must match scales, n must split into 64s.
+        let (f16_cpu, _) = make(&[m, n / 64], TensorDtype::F16, &scale);
+        assert_eq!(
+            tensor_affine_matmul(&heap, &x_cpu, &w0_cpu, &f16_cpu, &b0_cpu, None).err(),
+            Some(LanaError::Type)
+        );
+        let (short_cpu, _) = make(&[m, n / 128], TensorDtype::Bf16, &bias);
+        assert_eq!(
+            tensor_affine_matmul(&heap, &x_cpu, &w0_cpu, &s0_cpu, &short_cpu, None).err(),
+            Some(LanaError::InvalidParameters)
+        );
+        assert_eq!(
+            tensor_affine_matmul(&heap, &x_cpu, &w0_cpu, &short_cpu, &short_cpu, None).err(),
+            Some(LanaError::InvalidParameters)
+        );
+    }
+
+    #[test]
     fn resident_gptq_expert_slots_match_host() {
         let heap = crate::heap::Heap::new(64 * 1024 * 1024);
         let make = |shape: &[usize], dtype: TensorDtype, values: &dyn Fn(usize) -> f64| {
@@ -6600,7 +6867,10 @@ mod resident_tests {
             }
             // The error contract: mixed dtypes, a v block of another shape, other heads, empty.
             let q = make(&[1, heads, d], TensorDtype::F32, 1, 0, gpu);
-            let p = place(tensor_new_dtype(&heap, 1, &[1], TensorDtype::F32).unwrap(), gpu);
+            let p = place(
+                tensor_new_dtype(&heap, 1, &[1], TensorDtype::F32).unwrap(),
+                gpu,
+            );
             let a = make(&[256, kv_heads, d], TensorDtype::F16, 2, 0, gpu);
             let b = make(&[4, kv_heads, d], TensorDtype::F16, 2, 0, gpu);
             let f = make(&[4, kv_heads, d], TensorDtype::F32, 2, 0, gpu);

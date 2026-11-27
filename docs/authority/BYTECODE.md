@@ -158,6 +158,9 @@ unchanged.
 Host ID 233 implements `safetensors_index` (D050). It uses `HOST_CALL`;
 existing IDs and LABC layouts remain unchanged.
 
+Host ID 234 implements `affine_matmul` (D052). It uses `HOST_CALL`;
+existing IDs and LABC layouts remain unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

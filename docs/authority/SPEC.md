@@ -1508,9 +1508,9 @@ A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
 value given to `tensor(values, dtype: "u32")` must be an integer from 0 to
 4294967295; otherwise the call returns `LANA_ERR_INVALID_PARAMETERS`. A `u32`
 tensor supports `shape`, `ndim`, `dtype`, `device`, indexing, slicing,
-`reshape`, `to_device`, `to_cpu`, printing, and `gptq_matmul`, and an element
-reads as its exact integer. Every other operation on a `u32` tensor, including
-`cast`, returns `LANA_ERR_TYPE`.
+`reshape`, `to_device`, `to_cpu`, printing, `gptq_matmul`, and `affine_matmul`,
+and an element reads as its exact integer. Every other operation on a `u32`
+tensor, including `cast`, returns `LANA_ERR_TYPE`.
 
 `gptq_matmul(x, qweight, scales)` multiplies f32 activations by GPTQ 4-bit
 weights without expanding them. `x` is f32 `[T, n]`, `qweight` is u32
@@ -1534,6 +1534,19 @@ index the arrays, and the result is identical to that of the stacked form
 holding the same experts on the same device. A non-tensor element returns
 `LANA_ERR_TYPE`; arrays of different lengths or elements of different shapes
 return `LANA_ERR_INVALID_PARAMETERS`.
+
+`affine_matmul(x, w, scales, biases)` multiplies f32 activations by 4-bit
+affine weights stored in MLX's layout, without expanding them. `x` is f32
+`[T, n]`, `w` is u32 `[m, n/8]`, and `scales` and `biases` are bf16
+`[m, n/64]`. Bits `4j` to `4j+3` of `w[o, r]` hold the unsigned value
+`q[o, 8r+j]`. The weight is
+`w[o, i] = scales[o, i/64] * q[o, i] + biases[o, i/64]`, and the result is f32
+`[T, m]` with `y[t, o]` the sum over `i` of `x[t, i] * w[o, i]`. With a fifth
+argument `slots`, `w` is `[E, m, n/8]`, `scales` and `biases` are
+`[E, m, n/64]`, and `x`, `slots`, the result, the per-slot input form, and the
+array form, with `w`, `scales`, and `biases` each an array of `E` tensors of
+the unstacked shapes, are as for `gptq_matmul`. Checks, error codes, non-finite
+values, and Metal rounding are as for `gptq_matmul`.
 
 `topk(x, k)` selects the `k` largest values along the last axis of an f32
 tensor `x` with at least one dimension. `k` is an integer from 0 to the
@@ -1563,13 +1576,13 @@ The result is f32 with that shape. Non-finite values give IEEE results. Metal
 results may differ from the CPU by rounding, as for `exp`. A wrong dtype returns `LANA_ERR_TYPE`; a shape or
 device mismatch returns `LANA_ERR_INVALID_PARAMETERS`.
 
-On one device, each row of the result of `gptq_matmul`, `rms_norm`, and
-`attention` depends only on that row's inputs, not on how many rows the call
+On one device, each row of the result of `gptq_matmul`, `affine_matmul`,
+`rms_norm`, and `attention` depends only on that row's inputs, not on how many rows the call
 holds. Processing tokens together or one at a time therefore gives identical
 results on the same device.
 
 `read_tensor(path, dtype, shape, offset)` reads a tensor from raw bytes.
-`dtype` is `"f32"`, `"f16"`, or `"u32"`; `shape` is an array of nonnegative
+`dtype` is `"f32"`, `"f16"`, `"bf16"`, or `"u32"`; `shape` is an array of nonnegative
 integers; `offset` is a nonnegative integer byte position. It reads exactly the
 element count times the element size, starting at `offset`, as little-endian
 row-major values, and returns a contiguous CPU tensor. Values are taken as
