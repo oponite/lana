@@ -1,0 +1,91 @@
+// Accelana's weight format (accelana-weights v1): a model directory holds manifest.json and raw
+// weights-*.bin files. The manifest maps each tensor name to its file, byte offset, byte count,
+// dtype and shape, and each expert "L.E" to its file, byte range and nine tensor names. Weights are
+// MLX's 4-bit affine layout (affine_matmul, D052): u32 words with bf16 scales and biases per 64.
+// The manifest is untrusted input: every entry is checked before a read uses it, and file names
+// must stay inside the model directory.
+
+fn accelana_manifest(dir) {
+    let m = result_value(json_parse(read_text(string_concat(dir, "/manifest.json"))));
+    assert(m["format"] == "accelana-weights", "manifest: not accelana-weights");
+    assert(m["format_version"] == 1, "manifest: unsupported format_version");
+    assert(m["model_type"] == "qwen3_moe", "manifest: unsupported model_type");
+    assert(m["bits"] == 4, "manifest: unsupported bits");
+    assert(m["group_size"] == 64, "manifest: unsupported group_size");
+    return m;
+}
+
+// A plain file name: no "/" and not "." or "..", so the path stays in the model directory.
+fn accelana_plain_name(name) {
+    if (type_of(name) != "string") { return false; }
+    if (name == "") { return false; }
+    if (name == ".") { return false; }
+    if (name == "..") { return false; }
+    let i = 0;
+    while (i < string_length(name)) {
+        if (string_byte_at(name, i) == 47) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn accelana_dtype(name) {
+    if (name == "uint32") { return ["u32", 4]; }
+    if (name == "bfloat16") { return ["bf16", 2]; }
+    if (name == "float16") { return ["f16", 2]; }
+    if (name == "float32") { return ["f32", 4]; }
+    assert(false, "manifest: unsupported dtype");
+    return null;
+}
+
+// `name`'s entry as [path, dtype, shape, offset] for read_tensor and cache_get, after checking that
+// its file is listed and plain, and that its bytes match its shape and lie inside its file.
+fn accelana_entry(m, dir, name) {
+    assert(map_has(m["tensors"], name), string_concat("manifest: missing tensor ", name));
+    let e = m["tensors"][name];
+    let file = e["file"];
+    assert(accelana_plain_name(file), string_concat("manifest: bad file for ", name));
+    assert(map_has(m["files"], file), string_concat("manifest: unlisted file for ", name));
+    let d = accelana_dtype(e["dtype"]);
+    let count = 1;
+    let i = 0;
+    while (i < array_length(e["shape"])) {
+        count = count * e["shape"][i];
+        i = i + 1;
+    }
+    assert(e["nbytes"] == count * d[1], string_concat("manifest: nbytes does not match shape for ", name));
+    assert(e["offset"] >= 0, string_concat("manifest: negative offset for ", name));
+    assert(e["offset"] + e["nbytes"] <= m["files"][file]["bytes"], string_concat("manifest: bytes outside the file for ", name));
+    return [string_concat(dir, string_concat("/", file)), d[0], e["shape"], e["offset"]];
+}
+
+// Layer `l`'s expert table: for each expert, its nine entries in the order gate, up, down, each as
+// weight, scales, biases, all in the expert's file and byte range, so one array-form cache_get
+// reads an expert.
+fn accelana_experts(m, dir, l) {
+    let parts = ["gate_proj.weight", "gate_proj.scales", "gate_proj.biases", "up_proj.weight", "up_proj.scales",
+                 "up_proj.biases", "down_proj.weight", "down_proj.scales", "down_proj.biases"];
+    let table = [];
+    let key = string_concat(number_to_string(l), ".0");
+    while (map_has(m["experts"], key)) {
+        let x = m["experts"][key];
+        let prefix = string_concat("model.layers.", string_concat(number_to_string(l), string_concat(".mlp.experts.",
+                     string_concat(number_to_string(array_length(table)), "."))));
+        assert(array_length(x["tensors"]) == 9, string_concat("manifest: expert tensors for ", key));
+        let entries = [];
+        let n = 0;
+        while (n < 9) {
+            assert(x["tensors"][n] == string_concat(prefix, parts[n]), string_concat("manifest: expert tensor order for ", key));
+            let e = accelana_entry(m, dir, x["tensors"][n]);
+            let t = m["tensors"][x["tensors"][n]];
+            assert(t["file"] == x["file"], string_concat("manifest: tensor outside its expert ", key));
+            assert(t["offset"] >= x["offset"], string_concat("manifest: tensor outside its expert ", key));
+            assert(t["offset"] + t["nbytes"] <= x["offset"] + x["length"], string_concat("manifest: tensor outside its expert ", key));
+            array_push(entries, e);
+            n = n + 1;
+        }
+        array_push(table, entries);
+        key = string_concat(number_to_string(l), string_concat(".", number_to_string(array_length(table))));
+    }
+    return table;
+}

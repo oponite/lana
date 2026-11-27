@@ -7,6 +7,7 @@
   {"name": "topk_reference", "command": ["{python}", "{root}/tests/test_topk.py", "{cli}"], "contains": ["TOPK_PASS"], "timeout": 300},
   {"name": "moe_composition", "command": ["{python}", "{root}/tests/test_moe.py", "{cli}"], "contains": ["MOE_PASS"], "timeout": 600},
   {"name": "affine_matmul_contract", "command": ["{python}", "{root}/tests/test_affine_matmul.py", "{cli}"], "contains": ["AFFINE_MATMUL_"], "timeout": 300},
+  {"name": "accelana_manifest", "command": ["{python}", "{root}/tests/test_accelana_manifest.py", "{cli}"], "contains": ["ACCELANA_MANIFEST_PASS"], "timeout": 300},
   {"name": "read_tensor_contract", "command": ["{python}", "{root}/tests/test_read_tensor.py", "{cli}"], "contains": ["READ_TENSOR_PASS"], "timeout": 300},
   {"name": "device_stats_totals", "command": ["{python}", "{root}/tests/test_device_stats.py", "{cli}"], "contains": ["DEVICE_STATS_PASS"], "timeout": 300},
   {"name": "safetensors_index_contract", "command": ["{python}", "{root}/tests/test_safetensors_index.py", "{cli}"], "contains": ["SAFETENSORS_INDEX_PASS"], "timeout": 300},

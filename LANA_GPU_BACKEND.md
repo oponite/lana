@@ -1798,6 +1798,23 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
     quantized embedding lookup, bf16 norm and router weights (`rms_norm`
     takes f16/f32), and a real-layer comparison with Accelana's MLX engine.
 
+16. Accelana weights, part 2: `tests/qwen/accelana.lana` reads Accelana's
+    `manifest.json` (accelana-weights v1: qwen3_moe, 4 bits, group 64) and
+    returns `[path, dtype, shape, offset]` entries and each layer's expert
+    table (nine entries, gate/up/down x weight/scales/biases, inside the
+    expert's byte range, so one array-form `cache_get` reads an expert). The
+    manifest is untrusted: file names must be plain and listed, dtypes known,
+    byte counts match shapes and stay inside the listed file size. Not
+    checked: the files' SHA-256 digests (Accelana's pull verifies them).
+    Parsing the 14.6 MB manifest first took 11 s and its 55,000 lookups 6 s;
+    three VM fixes brought the whole load to 2.6 s (0.5 s parse): linear
+    `json_parse` objects and map copies, an amortized string-table sweep,
+    and a heap-charged hash index for maps of 32+ entries. Peak memory for
+    the parsed manifest is about 0.9 GB (`--memory-limit-mib 2048`; 512 is
+    the least that parses it). `tests/test_accelana_manifest.py` covers a
+    synthetic model and 17 refusals; `... real` validates all 48 x 128
+    experts of the Instruct-2507 q4 model.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to
