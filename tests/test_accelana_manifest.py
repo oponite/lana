@@ -8,6 +8,7 @@ not in tests/cases.json): all 48 expert tables, timed, with sample tensors compa
 import copy
 import json
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -44,6 +45,9 @@ if REAL:
         "let counts = [];\nlet l = 0;\n"
         "while (l < 48) { array_push(counts, array_length(accelana_experts(m, dir, l))); l = l + 1; }\n"
         "print(counts);\n"
+        + 'let token = grant(capability("gpu"), "use");\n'
+        'let w = accelana_load_layer(m, dir, 47, "metal", token);\n'
+        'print([shape(w["router_t"]), shape(w["q_proj"][0]), device(w["o_proj"][2])]);\n'
         + "".join(f"let e = accelana_entry(m, dir, {lana_string(n)});\n"
                   "print(to_cpu(read_tensor(e[0], e[1], e[2], e[3])));\n" for n in samples),
         "--memory-limit-mib", "2048")
@@ -51,7 +55,8 @@ if REAL:
     assert result.returncode == 0, result.stderr[-2000:]
     lines = result.stdout.splitlines()
     assert json.loads(lines[0]) == [128] * 48, lines[0]
-    for name, line in zip(samples, lines[1:]):
+    assert lines[1] == "[[2048, 128], [4096, 256], metal]", lines[1]
+    for name, line in zip(samples, lines[2:]):
         t = manifest["tensors"][name]
         raw = (model / t["file"]).open("rb")
         raw.seek(t["offset"])
@@ -80,13 +85,22 @@ def bf16s(values):
     return [struct.unpack("<I", struct.pack("<f", v))[0] >> 16 for v in values]
 
 
+# bf16 values with full 8-bit significands, tiny and huge exponents: exact in f32, not in f16.
+ODD = [1.0078125, -3.0e-30, 2.5e30, -0.0]
 tensors = {
     "model.norm.weight": tensor("weights-00002.bin", bf16s([1.0, -2.0, 0.5, 4.0]), "bfloat16", [4]),
-    "model.layers.0.input_layernorm.weight": tensor("weights-00001.bin", bf16s([0.25] * 4), "bfloat16", [4]),
-    "model.layers.0.self_attn.q_proj.weight": tensor("weights-00001.bin", words(1, M * N // 8), "uint32", [M, N // 8]),
-    "model.layers.0.self_attn.q_proj.scales": tensor("weights-00001.bin", bf16s([0.5] * M), "bfloat16", [M, 1]),
-    "model.layers.0.self_attn.q_proj.biases": tensor("weights-00001.bin", bf16s([-1.0] * M), "bfloat16", [M, 1]),
+    "model.layers.0.input_layernorm.weight": tensor("weights-00001.bin", bf16s(ODD), "bfloat16", [4]),
+    "model.layers.0.post_attention_layernorm.weight": tensor("weights-00001.bin", bf16s([2.0] * 4), "bfloat16", [4]),
+    "model.layers.0.self_attn.q_norm.weight": tensor("weights-00001.bin", bf16s([3.0] * 2), "bfloat16", [2]),
+    "model.layers.0.self_attn.k_norm.weight": tensor("weights-00001.bin", bf16s([5.0] * 2), "bfloat16", [2]),
+    # Router [experts = 2, hidden = 3].
+    "model.layers.0.mlp.gate.weight": tensor("weights-00001.bin", bf16s([1, 2, 3, 4, 5, ODD[0]]), "bfloat16", [2, 3]),
 }
+for k, proj in enumerate(["q_proj", "k_proj", "v_proj", "o_proj"]):
+    base = f"model.layers.0.self_attn.{proj}"
+    tensors[f"{base}.weight"] = tensor("weights-00001.bin", words(1 + k, M * N // 8), "uint32", [M, N // 8])
+    tensors[f"{base}.scales"] = tensor("weights-00001.bin", bf16s([0.5 + k] * M), "bfloat16", [M, 1])
+    tensors[f"{base}.biases"] = tensor("weights-00001.bin", bf16s([-1.0 - k] * M), "bfloat16", [M, 1])
 for e in range(2):
     for k, part in enumerate(PARTS):
         name = f"model.layers.0.mlp.experts.{e}.{part}"
@@ -167,6 +181,51 @@ b = bf16_value(tensors["model.layers.0.mlp.experts.1.gate_proj.biases"]["data"][
 want = [s * sum((w >> (4 * j)) & 15 for w in w1[r * N // 8:(r + 1) * N // 8] for j in range(8)) + 64 * b
         for r in range(M)]
 assert json.loads(lines[6]) == [want], (lines[6], want)
+
+# bf16 norms and router converted to f32 at load, on both devices (the router transposed).
+DEVICES = ["cpu", "metal"] if sys.platform == "darwin" else ["cpu"]
+for dev in DEVICES:
+    result = run(
+        f"let dir = {lana_string(MODEL)};\n"
+        "let m = accelana_manifest(dir);\n"
+        'let token = grant(capability("gpu"), "use");\n'
+        f'let w = accelana_load_layer(m, dir, 0, "{dev}", token);\n'
+        'let names = ["input_norm", "post_norm", "q_norm", "k_norm", "router_t"];\n'
+        "let i = 0;\nwhile (i < 5) { let t = w[names[i]]; print([dtype(t), device(t), shape(t)]); "
+        "print(to_cpu(t)); i = i + 1; }\n"
+        'print([dtype(w["v_proj"][0]), dtype(w["v_proj"][1]), device(w["v_proj"][2])]);\n'
+        f'print(to_cpu(affine_matmul(accelana_place(ones([1, {N}], "f32"), "{dev}", token), '
+        'w["v_proj"][0], w["v_proj"][1], w["v_proj"][2])));\n'
+        # The router as the layer uses it: one plain product.
+        f'print(to_cpu(matmul(accelana_place(tensor([[1, 10, 100]], dtype: "f32"), "{dev}", token), w["router_t"])));\n',
+        "--stats")
+    assert result.returncode == 0, result.stderr[-2000:]
+    lines = result.stdout.splitlines()
+    expect = [("input_norm", [4]), ("post_norm", [4]), ("q_norm", [2]), ("k_norm", [2]), ("router_t", [3, 2])]
+    source = ["model.layers.0.input_layernorm.weight", "model.layers.0.post_attention_layernorm.weight",
+              "model.layers.0.self_attn.q_norm.weight", "model.layers.0.self_attn.k_norm.weight",
+              "model.layers.0.mlp.gate.weight"]
+    for i, ((name, shape), tensor_name) in enumerate(zip(expect, source)):
+        assert lines[2 * i] == f"[f32, {dev}, {shape}]", (dev, name, lines[2 * i])
+        values = [bf16_value(v) for v in tensors[tensor_name]["data"]]
+        if name == "router_t":
+            values = [[values[0], values[3]], [values[1], values[4]], [values[2], values[5]]]
+        got = json.loads(lines[2 * i + 1])
+        flat = lambda v: [x for row in v for x in row] if isinstance(v[0], list) else v
+        assert all(abs(a - b) <= abs(b) * 1e-11 for a, b in zip(flat(got), flat(values))), (dev, name, got, values)
+        assert len(flat(got)) == len(flat(values))
+    assert lines[10] == f"[u32, bf16, {dev}]", lines[10]
+    wv = tensors["model.layers.0.self_attn.v_proj.weight"]["data"]
+    want = [2.5 * sum((x >> (4 * j)) & 15 for x in wv[r * N // 8:(r + 1) * N // 8] for j in range(8)) - 3.0 * 64
+            for r in range(M)]
+    assert json.loads(lines[11]) == [want], (dev, lines[11], want)
+    r = [bf16_value(v) for v in tensors["model.layers.0.mlp.gate.weight"]["data"]]
+    assert json.loads(lines[12]) == [[r[0] + 10 * r[1] + 100 * r[2], r[3] + 10 * r[4] + 100 * r[5]]], lines[12]
+    if dev == "metal":
+        # Every weight stayed on the GPU: the CPU read only the printed values.
+        totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", result.stderr).group(1))["device"]
+        printed = 4 + 4 + 2 + 2 + 6 + M + 2
+        assert totals["reads"] == printed, totals
 
 # Untrusted entries are refused before any read uses them.
 expert_name = "model.layers.0.mlp.experts.0.up_proj.scales"

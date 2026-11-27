@@ -89,3 +89,51 @@ fn accelana_experts(m, dir, l) {
     }
     return table;
 }
+
+fn accelana_place(x, dev, token) {
+    if (dev == "metal") { return to_device(x, "metal", token); }
+    return x;
+}
+
+// A bf16 tensor as f32 on `dev` (exact: every bf16 value is an f32 value), since rms_norm and the
+// router's matmul take f16 or f32. With `transposed`, it is stored as its transpose, contiguous,
+// so matmul(x, w) runs as a plain f32 product on Metal (a transposed f32 view would be read back).
+fn accelana_f32(m, dir, name, transposed, dev, token) {
+    let e = accelana_entry(m, dir, name);
+    assert(e[1] == "bf16", string_concat("manifest: expected bf16 for ", name));
+    let w = cast(read_tensor(e[0], e[1], e[2], e[3]), "f32");
+    if (transposed) { w = transpose(w); }
+    return accelana_place(w, dev, token);
+}
+
+// An affine projection's [w, scales, biases] on `dev`, for affine_matmul.
+fn accelana_affine(m, dir, name, dev, token) {
+    let out = [];
+    let parts = [".weight", ".scales", ".biases"];
+    let i = 0;
+    while (i < 3) {
+        let e = accelana_entry(m, dir, string_concat(name, parts[i]));
+        array_push(out, accelana_place(read_tensor(e[0], e[1], e[2], e[3]), dev, token));
+        i = i + 1;
+    }
+    return out;
+}
+
+// Layer `l`'s weights other than its experts: the four norms as f32, the router as f32 [hidden,
+// experts] ("router_t", already transposed), and the attention projections as affine triples.
+fn accelana_load_layer(m, dir, l, dev, token) {
+    let p = string_concat("model.layers.", string_concat(number_to_string(l), "."));
+    let w = map_new();
+    w["input_norm"] = accelana_f32(m, dir, string_concat(p, "input_layernorm.weight"), false, dev, token);
+    w["post_norm"] = accelana_f32(m, dir, string_concat(p, "post_attention_layernorm.weight"), false, dev, token);
+    w["q_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.q_norm.weight"), false, dev, token);
+    w["k_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.k_norm.weight"), false, dev, token);
+    w["router_t"] = accelana_f32(m, dir, string_concat(p, "mlp.gate.weight"), true, dev, token);
+    let names = ["q_proj", "k_proj", "v_proj", "o_proj"];
+    let i = 0;
+    while (i < 4) {
+        w[names[i]] = accelana_affine(m, dir, string_concat(p, string_concat("self_attn.", names[i])), dev, token);
+        i = i + 1;
+    }
+    return w;
+}

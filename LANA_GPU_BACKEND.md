@@ -1815,6 +1815,16 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
     synthetic model and 17 refusals; `... real` validates all 48 x 128
     experts of the Instruct-2507 q4 model.
 
+17. bf16 weights converted at load: `accelana_load_layer` returns the four
+    norms as f32 (exact) and the router as f32 `router_t` `[hidden, experts]`,
+    stored transposed and contiguous: a transposed f32 view in `matmul` is
+    read back to the CPU (262,144 reads per call measured), the contiguous
+    transpose is one Metal product. Attention projections load as affine
+    `[w, scales, biases]` triples. Checked on CPU and Metal against the bf16
+    bytes, including values outside f16's range; on Metal the CPU reads only
+    printed values. Next: qwen_layer calls `affine_matmul` and `router_t`
+    for Accelana layers, and the 4-bit embedding lookup.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to
