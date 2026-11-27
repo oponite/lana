@@ -6418,16 +6418,37 @@ mod resident_tests {
         // sequence walks the slices in one group per row (partials over 16 MiB), while each
         // one-token step splits them across groups and combines them in a second kernel.
         let heap = crate::heap::Heap::new(256 * 1024 * 1024);
-        for (steps, heads, kv_heads, d, picks, devices) in [
+        // The third, Metal only, has twelve query heads per KV head (D051: a full and a
+        // zero-padded tile of eight) and f32 keys, and its whole sequence also walks the slices.
+        let f16 = TensorDtype::F16;
+        for (steps, heads, kv_heads, d, kv_type, picks, devices) in [
             (
                 300,
                 2,
                 1,
                 16,
+                f16,
                 &[0, 1, 255, 256, 299][..],
                 &[false, true][..],
             ),
-            (1100, 32, 4, 128, &[0, 255, 256, 700, 1099][..], &[true][..]),
+            (
+                1100,
+                32,
+                4,
+                128,
+                f16,
+                &[0, 255, 256, 700, 1099][..],
+                &[true][..],
+            ),
+            (
+                2000,
+                12,
+                1,
+                64,
+                TensorDtype::F32,
+                &[0, 7, 256, 1999][..],
+                &[true][..],
+            ),
         ] {
             let value =
                 |i: usize, salt: usize| ((i * 7919 + salt * 104_729) % 1000) as f64 / 250.0 - 2.0;
@@ -6457,8 +6478,8 @@ mod resident_tests {
             };
             for &gpu in devices {
                 let q = make(&[steps, heads, d], TensorDtype::F32, 1, gpu);
-                let k = make(&[steps, kv_heads, d], TensorDtype::F16, 2, gpu);
-                let v = make(&[steps, kv_heads, d], TensorDtype::F16, 3, gpu);
+                let k = make(&[steps, kv_heads, d], kv_type, 2, gpu);
+                let v = make(&[steps, kv_heads, d], kv_type, 3, gpu);
                 let all: Vec<usize> = (0..steps).collect();
                 metal::probe::READS.with(|r| r.set(0));
                 metal::probe::DISPATCHES.with(|r| r.set(0));
@@ -6494,8 +6515,8 @@ mod resident_tests {
                     let one = tensor_attention(
                         &heap,
                         &row(&q, step..step + 1, heads, TensorDtype::F32),
-                        &row(&k, 0..step + 1, kv_heads, TensorDtype::F16),
-                        &row(&v, 0..step + 1, kv_heads, TensorDtype::F16),
+                        &row(&k, 0..step + 1, kv_heads, kv_type),
+                        &row(&v, 0..step + 1, kv_heads, kv_type),
                         &positions(&[step], gpu),
                     )
                     .unwrap();

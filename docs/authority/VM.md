@@ -38,7 +38,11 @@ outside the memory limit. An array-form `cache_get` reads its misses on up to
 before it returns. On Metal, array-form `attention` reads the key and value
 blocks through a table of addresses without joining them when every block but
 the last holds a multiple of 256 rows; otherwise it joins them first, with the
-same result. `safetensors_index` reads the header length and the header with
+same result. Metal `attention` with head width 64, 128, or 256 uses the GPU
+matrix units, one 32-thread group per token, KV head, and tile of eight query
+heads; other widths use one 256-thread group per row or per KV head. The kernel
+depends only on the shape, so rows keep one result however a call is split.
+`safetensors_index` reads the header length and the header with
 positioned reads, so its cost does not depend on the size of the tensor data.
 
 Reverse-mode differentiation reuses the derivation DAG and shared immutable

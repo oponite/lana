@@ -283,6 +283,158 @@ kernel void resident_attention_split_f16(const device float* q [[buffer(0)]], co
     attention_split<half>(q, k, v, positions, partial, p, table, group, t, scratch, weights);
 }
 
+// D051 matrix-unit attention for d in {64, 128, 256}: one 32-thread simdgroup per (token, KV head, tile of 8 query
+// heads sharing that KV head). Rows past the group's heads are zero padding. A slice's scores and weighted values
+// are 8x8 matrix products; its maximum and exponential sum follow in a fixed order, and slices fold with
+// attention_fold in key order as above. Every row's arithmetic depends only on its own query, its position and
+// the shape, so the split and unsplit forms, and any number of tokens per call, agree bit for bit.
+template <typename KV, uint D>
+static void attention_tile_slice(thread simdgroup_float8x8 (&Q)[D / 8], const device KV* ks, const device KV* vs, uint stride, uint n, uint l, threadgroup float* stage, threadgroup float* S, threadgroup float* ms) {
+    uint full = n / 8, nt = (n + 7) / 8;
+    // Scores S[r][j] = q_r . k_j, eight keys per tile. The last partial tile is copied with zeros past
+    // the query's position, so later keys are never read.
+    for (uint kt = 0; kt < full; ++kt) {
+        simdgroup_float8x8 acc(0.0f);
+        for (uint e = 0; e < D / 8; ++e) {
+            simdgroup_matrix<KV, 8, 8> key;
+            simdgroup_load(key, ks + (ulong)kt * 8 * stride + e * 8, stride, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(acc, Q[e], key, acc);
+        }
+        simdgroup_store(acc, S + kt * 8, 256);
+    }
+    if (full < nt) {
+        for (uint i = l; i < 8 * D; i += 32) {
+            uint j = full * 8 + i / D;
+            stage[i] = j < n ? float(ks[(ulong)j * stride + i % D]) : 0.0f;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        simdgroup_float8x8 acc(0.0f);
+        for (uint e = 0; e < D / 8; ++e) {
+            simdgroup_float8x8 key;
+            simdgroup_load(key, stage + e * 8, D, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(acc, Q[e], key, acc);
+        }
+        simdgroup_store(acc, S + full * 8, 256);
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    // Four lanes per row, 64 keys each, combined in a fixed order; weights replace the scores.
+    float scale = 1.0f / precise::sqrt(float(D));
+    uint r = l / 4, part = l % 4;
+    float m = -INFINITY;
+    for (uint j = part * 64; j < part * 64 + 64; ++j) {
+        if (j < n) { m = fmax(m, S[r * 256 + j] * scale); }
+    }
+    m = fmax(m, simd_shuffle_xor(m, 1));
+    m = fmax(m, simd_shuffle_xor(m, 2));
+    float z = 0.0f;
+    for (uint j = part * 64; j < part * 64 + 64; ++j) {
+        if (j < nt * 8) {
+            float w = j < n ? precise::exp(S[r * 256 + j] * scale - m) : 0.0f;
+            S[r * 256 + j] = w;
+            z += w;
+        }
+    }
+    z += simd_shuffle_xor(z, 1);
+    z += simd_shuffle_xor(z, 2);
+    if (part == 0) { ms[r] = m; ms[8 + r] = z; }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    // a = weights . values; stage receives a[8][D].
+    simdgroup_float8x8 out[D / 8];
+    for (uint e = 0; e < D / 8; ++e) { out[e] = simdgroup_float8x8(0.0f); }
+    for (uint kt = 0; kt < full; ++kt) {
+        simdgroup_float8x8 w;
+        simdgroup_load(w, S + kt * 8, 256);
+        for (uint e = 0; e < D / 8; ++e) {
+            simdgroup_matrix<KV, 8, 8> value;
+            simdgroup_load(value, vs + (ulong)kt * 8 * stride + e * 8, stride);
+            simdgroup_multiply_accumulate(out[e], w, value, out[e]);
+        }
+    }
+    if (full < nt) {
+        for (uint i = l; i < 8 * D; i += 32) {
+            uint j = full * 8 + i / D;
+            stage[i] = j < n ? float(vs[(ulong)j * stride + i % D]) : 0.0f;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        simdgroup_float8x8 w;
+        simdgroup_load(w, S + full * 8, 256);
+        for (uint e = 0; e < D / 8; ++e) {
+            simdgroup_float8x8 value;
+            simdgroup_load(value, stage + e * 8, D);
+            simdgroup_multiply_accumulate(out[e], w, value, out[e]);
+        }
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint e = 0; e < D / 8; ++e) { simdgroup_store(out[e], stage + e * 8, D); }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+}
+
+// SPLIT: one group per (item, slice) writes the slice's [m, z, a[0..d]] per row to y, laid out as attention_split's
+// partials for resident_attention_combine. Otherwise one group per item folds every slice and writes the rows.
+template <typename KV, uint D, bool SPLIT>
+kernel void resident_attention_tile(const device float* q [[buffer(0)]], const device KV* k [[buffer(1)]], const device KV* v [[buffer(2)]], const device float* positions [[buffer(3)]], device float* y [[buffer(4)]], constant uint* p [[buffer(5)]], constant AttentionSlice* table [[buffer(6)]], uint group [[threadgroup_position_in_grid]], uint l [[thread_index_in_simdgroup]]) {
+    threadgroup float stage[8 * D];
+    threadgroup float S[8 * 256];
+    threadgroup float ms[16];
+    uint heads = p[1], kv_heads = p[2], g = heads / kv_heads, tiles = (g + 7) / 8, slices = (p[4] + 255) / 256;
+    uint item = SPLIT ? group / slices : group, slice = SPLIT ? group % slices : 0;
+    uint token = item / (kv_heads * tiles), kv = item / tiles % kv_heads, ht = item % tiles;
+    uint rows = min(8u, g - ht * 8), head = kv * g + ht * 8, stride = kv_heads * D;
+    uint last = uint(positions[token]);
+    if (SPLIT && slice * 256 > last) { return; }
+    const device float* first = q + ((ulong)token * heads + head) * D;
+    for (uint i = l; i < 8 * D; i += 32) { stage[i] = i / D < rows ? first[i] : 0.0f; }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_float8x8 Q[D / 8];
+    for (uint e = 0; e < D / 8; ++e) { simdgroup_load(Q[e], stage + e * 8, D); }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    float M[8], Z[8], A[D / 4];
+    for (uint r = 0; r < 8; ++r) { M[r] = -INFINITY; Z[r] = 0.0f; }
+    for (uint i = 0; i < D / 4; ++i) { A[i] = 0.0f; }
+    for (uint start = slice * 256; start <= last; start += 256) {
+        const device KV* ks;
+        const device KV* vs;
+        attention_rows<KV>(k, v, p, table, start, ks, vs);
+        attention_tile_slice<KV, D>(Q, ks + kv * D, vs + kv * D, stride, min(256u, last + 1 - start), l, stage, S, ms);
+        if (SPLIT) {
+            // Lane l writes elements l, l + 32, ... of the [8][D] slice result.
+            for (uint i = 0; i < D / 4; ++i) {
+                uint r = 32 * i / D;
+                if (r < rows) {
+                    device float* out = y + (((ulong)token * heads + head + r) * slices + slice) * (D + 2);
+                    out[2 + (l + 32 * i) % D] = stage[l + 32 * i];
+                    if ((l + 32 * i) % D == 0) { out[0] = ms[r]; out[1] = ms[8 + r]; }
+                }
+            }
+            return;
+        }
+        for (uint i = 0; i < D / 4; ++i) {
+            uint r = 32 * i / D;
+            float Mr = M[r], Zr = Z[r];
+            attention_fold(Mr, Zr, A[i], ms[r], ms[8 + r], stage[l + 32 * i]);
+        }
+        for (uint r = 0; r < 8; ++r) {
+            float unused = 0.0f;
+            attention_fold(M[r], Z[r], unused, ms[r], ms[8 + r], 0.0f);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (uint i = 0; i < D / 4; ++i) {
+        uint r = 32 * i / D;
+        if (r < rows) { y[((ulong)token * heads + head + r) * D + (l + 32 * i) % D] = A[i] / Z[r]; }
+    }
+}
+
+#define ATTENTION_TILE(KV, D, NAME) \
+    template [[host_name("resident_attention_tile_" #NAME "_" #D)]] kernel void resident_attention_tile<KV, D, false>(const device float*, const device KV*, const device KV*, const device float*, device float*, constant uint*, constant AttentionSlice*, uint, uint); \
+    template [[host_name("resident_attention_tile_split_" #NAME "_" #D)]] kernel void resident_attention_tile<KV, D, true>(const device float*, const device KV*, const device KV*, const device float*, device float*, constant uint*, constant AttentionSlice*, uint, uint);
+ATTENTION_TILE(half, 64, f16)
+ATTENTION_TILE(half, 128, f16)
+ATTENTION_TILE(half, 256, f16)
+ATTENTION_TILE(float, 64, f32)
+ATTENTION_TILE(float, 128, f32)
+ATTENTION_TILE(float, 256, f32)
+
 // Split form, step 2: one thread per output element folds its row's slices in key order.
 kernel void resident_attention_combine(const device float* partial [[buffer(0)]], const device float* positions [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint i [[thread_position_in_grid]]) {
     uint heads = p[1], d = p[3], slices = (p[4] + 255) / 256;

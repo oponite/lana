@@ -1755,6 +1755,31 @@ the macOS file cache everywhere; validation is tests 1 to 5 below (no real
     Parked: load through cache_get, then copy into private buffers on the
     device; streamed decode may gain from the same copy.
 
+14. Matrix-unit attention (D051): for head widths 64, 128 and 256, one
+    32-thread simdgroup per (token, KV head, tile of 8 query heads) computes
+    each 256-key slice's scores and weighted values as 8x8 matrix products
+    (f16 keys and values multiply the f32 query directly); a slice's last
+    partial tile is copied with zeros past the position, so later keys are
+    never read. Split (decode) and unsplit (prompt) forms share the slice
+    code and attention_fold, so both Rust bit-for-bit tests pass unchanged; a
+    third case adds 12 query heads per KV head (a padded tile), head width 64
+    and f32 keys. A final-divide mutation was caught. Standalone, one
+    512-token chunk at 8,192 keys: 356 ms -> 25 ms; 8K prompt attention over
+    48 layers 141 s -> 10 s. Real model, old and new binaries alternating on
+    the same machine:
+
+    | Run | Old | New |
+    | --- | --- | --- |
+    | 8,000-token prompt | 169-174 s | 52 s |
+    | Decode after 8,000 | 39.4 ms | 29.8 ms |
+    | 1,000-token prompt | 7.0 s | 5.3 s |
+    | Decode after 200 | 27.3 ms | 25.2 ms |
+
+    Tokens are identical (1,000-token: [2025,2169,9544,1598,659,659,2169,9544];
+    8,000-token: [323,943,448,279,4024,659,362,501]); logits change in the
+    last bits, so the 1,000-token hash is now d2bd79b95a148c3b (was
+    073b9b6d47ac23de), resident and streamed at 64.
+
 ## Decisions after batch 10
 
 These are approved planning decisions, not implemented behavior. Each moves to

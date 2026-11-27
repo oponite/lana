@@ -50,7 +50,7 @@ mod imp {
     use metal::objc::{msg_send, sel, sel_impl};
     use metal::*;
 
-    use super::{Keep, Op};
+    use super::{attention_tile, Keep, Op};
 
     // The binding's non-null return type aborts on allocation failure.
     #[allow(unexpected_cfgs)]
@@ -434,15 +434,38 @@ mod imp {
                     {
                         return None;
                     }
-                    // Unsplit calls take all query heads of a KV head in one group when they fit.
+                    // D051: head sizes 64, 128 and 256 use the matrix units. Otherwise unsplit calls
+                    // take all query heads of a KV head in one group when they fit. The choice
+                    // depends only on the shape and the split, never on the token count.
+                    let split = op.scratch_bytes() > 0;
                     let grouped = heads / kv_heads <= 8;
-                    let name = match (op.scratch_bytes() > 0, grouped, half) {
-                        (true, _, true) => "resident_attention_split_f16",
-                        (true, _, false) => "resident_attention_split_f32",
-                        (false, true, true) => "resident_attention_heads_f16",
-                        (false, true, false) => "resident_attention_heads_f32",
-                        (false, false, true) => "resident_attention_f16",
-                        (false, false, false) => "resident_attention_f32",
+                    let name = match (attention_tile(d), split, grouped, half) {
+                        (true, true, _, true) => match d {
+                            64 => "resident_attention_tile_split_f16_64",
+                            128 => "resident_attention_tile_split_f16_128",
+                            _ => "resident_attention_tile_split_f16_256",
+                        },
+                        (true, true, _, false) => match d {
+                            64 => "resident_attention_tile_split_f32_64",
+                            128 => "resident_attention_tile_split_f32_128",
+                            _ => "resident_attention_tile_split_f32_256",
+                        },
+                        (true, false, _, true) => match d {
+                            64 => "resident_attention_tile_f16_64",
+                            128 => "resident_attention_tile_f16_128",
+                            _ => "resident_attention_tile_f16_256",
+                        },
+                        (true, false, _, false) => match d {
+                            64 => "resident_attention_tile_f32_64",
+                            128 => "resident_attention_tile_f32_128",
+                            _ => "resident_attention_tile_f32_256",
+                        },
+                        (false, true, _, true) => "resident_attention_split_f16",
+                        (false, true, _, false) => "resident_attention_split_f32",
+                        (false, false, true, true) => "resident_attention_heads_f16",
+                        (false, false, true, false) => "resident_attention_heads_f32",
+                        (false, false, false, true) => "resident_attention_f16",
+                        (false, false, false, false) => "resident_attention_f32",
                     };
                     (name, Some(k))
                 }
@@ -681,19 +704,32 @@ mod imp {
                                     encoder.use_resource(&bv.buffer, MTLResourceUsage::Read);
                                 }
                             }
-                            // The kernel's group reduction assumes exactly 256 threads per group: one
-                            // group per (query, head, slice) when split, per (query, KV head) for
-                            // grouped heads, otherwise per (query, head).
-                            let groups = if partial.is_some() {
-                                p[0] * p[1] * p[4].div_ceil(256)
+                            // Tile kernels run one 32-thread simdgroup per (query, KV head, 8-head
+                            // tile), times the slices when split. The others' group reduction
+                            // assumes exactly 256 threads per group: one group per (query, head,
+                            // slice) when split, per (query, KV head) for grouped heads, otherwise
+                            // per (query, head).
+                            let slices = p[4].div_ceil(256);
+                            let (groups, threads) = if attention_tile(p[3]) {
+                                let items = p[0] * p[2] * (p[1] / p[2]).div_ceil(8);
+                                (
+                                    if partial.is_some() {
+                                        items * slices
+                                    } else {
+                                        items
+                                    },
+                                    32,
+                                )
+                            } else if partial.is_some() {
+                                (p[0] * p[1] * slices, 256)
                             } else if p[1] / p[2] <= 8 {
-                                p[0] * p[2]
+                                (p[0] * p[2], 256)
                             } else {
-                                p[0] * p[1]
+                                (p[0] * p[1], 256)
                             };
                             encoder.dispatch_thread_groups(
                                 MTLSize::new(groups as u64, 1, 1),
-                                MTLSize::new(256, 1, 1),
+                                MTLSize::new(threads, 1, 1),
                             );
                             if let Some(partial) = partial {
                                 let scope: u64 = 1; // MTLBarrierScopeBuffers
@@ -1364,6 +1400,12 @@ pub(crate) enum Op<'a> {
 /// Largest split-attention partial buffer: calls whose partials would exceed it (long prompts,
 /// which already have many rows to run in parallel) walk the slices in one group per row.
 const ATTENTION_SPLIT_BYTES: usize = 16 << 20;
+
+/// D051: head sizes the matrix-unit attention kernels are built for.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn attention_tile(d: usize) -> bool {
+    matches!(d, 64 | 128 | 256)
+}
 
 impl Op<'_> {
     /// Device scratch the dispatch allocates besides its output, charged like the output. Only
