@@ -261,6 +261,32 @@ pub struct Map {
     pub(crate) entries: crate::heap::Buffer<MapEntry>,
     pub(crate) frozen: bool,
     pub(crate) cycle: Arc<crate::heap::CycleSlot>,
+    /// For maps of MAP_INDEX_MIN entries or more: an open-addressing table of entry positions
+    /// plus one (0 is empty), charged to the heap like the entries, and the number of entries it
+    /// covers. Lookups use it only while that number equals the entry count; code that removes
+    /// entries clears it.
+    pub(crate) index: Option<(crate::heap::Buffer<u32>, usize)>,
+}
+
+const MAP_INDEX_MIN: usize = 32;
+
+fn map_key_hash(key: &str) -> u64 {
+    use std::hash::BuildHasher;
+    static STATE: std::sync::OnceLock<std::collections::hash_map::RandomState> =
+        std::sync::OnceLock::new();
+    STATE
+        .get_or_init(std::collections::hash_map::RandomState::new)
+        .hash_one(key)
+}
+
+/// Records entry `at` under `hash` in a table with at least one empty slot.
+fn map_index_insert(slots: &mut [u32], hash: u64, at: usize) {
+    let mask = slots.len() - 1;
+    let mut i = hash as usize & mask;
+    while slots[i] != 0 {
+        i = (i + 1) & mask;
+    }
+    slots[i] = at as u32 + 1;
 }
 
 #[derive(Debug, Clone)]
@@ -284,7 +310,55 @@ impl Map {
             entries,
             frozen: false,
             cycle,
+            index: None,
         })
+    }
+
+    /// The position of `key`, through the index when it covers every entry.
+    fn find(&self, key: &str) -> Option<usize> {
+        if let Some((slots, covered)) = &self.index {
+            if *covered == self.entries.len() {
+                let mask = slots.len() - 1;
+                let mut i = map_key_hash(key) as usize & mask;
+                loop {
+                    let at = slots[i] as usize;
+                    if at == 0 {
+                        return None;
+                    }
+                    if *self.entries[at - 1].key == *key {
+                        return Some(at - 1);
+                    }
+                    i = (i + 1) & mask;
+                }
+            }
+        }
+        self.entries.iter().position(|entry| &*entry.key == key)
+    }
+
+    /// Keeps the index current after an append, building it once the map is large. Rebuilding
+    /// doubles the table whenever it would pass half full, so appends stay amortized constant
+    /// time. If the heap refuses the table, lookups scan instead.
+    fn indexed_append(&mut self) {
+        let len = self.entries.len();
+        if len < MAP_INDEX_MIN {
+            return;
+        }
+        if let Some((slots, covered)) = &mut self.index {
+            if *covered + 1 == len && len * 2 <= slots.len() {
+                map_index_insert(slots, map_key_hash(&self.entries[len - 1].key), len - 1);
+                *covered = len;
+                return;
+            }
+        }
+        self.index = None;
+        let size = (len * 2).next_power_of_two();
+        let Ok(mut slots) = crate::heap::Buffer::filled(self.entries.heap(), size, 0u32) else {
+            return;
+        };
+        for (at, entry) in self.entries.iter().enumerate() {
+            map_index_insert(&mut slots, map_key_hash(&entry.key), at);
+        }
+        self.index = Some((slots, len));
     }
 
     pub fn entries(&self) -> &[MapEntry] {
@@ -293,15 +367,12 @@ impl Map {
 
     /// Look up a key, mirroring `lana_map_get`. Returns `None` when absent.
     pub fn get(&self, key: &str) -> Option<&Value> {
-        self.entries
-            .iter()
-            .find(|entry| &*entry.key == key)
-            .map(|entry| &entry.value)
+        self.find(key).map(|at| &self.entries[at].value)
     }
 
     /// Whether a key is present, mirroring `lana_map_has >= 0`.
     pub fn has(&self, key: &str) -> bool {
-        self.entries.iter().any(|entry| &*entry.key == key)
+        self.find(key).is_some()
     }
 
     /// Append a key the caller knows is absent, without `set`'s scan of every entry.
@@ -314,6 +385,8 @@ impl Map {
         let result = self.entries.push(MapEntry { key, value });
         if result.is_err() {
             heap.collect_strings();
+        } else {
+            self.indexed_append();
         }
         result
     }
@@ -329,20 +402,14 @@ impl Map {
         if self.frozen {
             return Err(LanaError::UnsupportedOperation);
         }
-        if let Some(entry) = self.entries.iter_mut().find(|entry| *entry.key == *key) {
+        if let Some(at) = self.find(&key) {
             if reject_existing {
                 return Err(LanaError::Key);
             }
-            entry.value = value;
+            self.entries[at].value = value;
             return Ok(());
         }
-        let heap = self.entries.heap().clone();
-        let key = heap.string(&key)?;
-        let result = self.entries.push(MapEntry { key, value });
-        if result.is_err() {
-            heap.collect_strings();
-        }
-        result
+        self.push_unique(key, value)
     }
 }
 
@@ -2004,6 +2071,48 @@ fn tensor_print_rec(tensor: &Tensor, dim: usize, offset: usize, out: &mut PrintO
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_map_lookups_match_a_scan_and_the_index_is_charged() {
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let mut map = Map::new(&heap, 0).unwrap();
+        let key = |i: usize| Arc::<str>::from(format!("k{i}"));
+        for i in 0..1000 {
+            map.set(key(i), Value::number(i as f64), true).unwrap();
+            if i + 1 == MAP_INDEX_MIN - 1 {
+                assert!(map.index.is_none());
+            }
+        }
+        let (slots, covered) = map.index.as_ref().unwrap();
+        assert_eq!((slots.len(), *covered), (2048, 1000));
+        // Replacing keeps the position; a repeated key is rejected on request.
+        map.set(key(7), Value::number(-7.0), false).unwrap();
+        assert_eq!(map.set(key(8), Value::null(), true), Err(LanaError::Key));
+        assert_eq!(map.entries().len(), 1000);
+        for i in 0..1000 {
+            let want = if i == 7 { -7.0 } else { i as f64 };
+            assert!(matches!(map.get(&key(i)).unwrap().kind, ValueKind::Number(v) if v == want));
+            assert_eq!(&*map.entries()[i].key, &*key(i));
+        }
+        assert!(!map.has("k1000") && map.get("absent").is_none());
+        // A table that no longer covers every entry is not used, and lookups stay correct.
+        map.entries.truncate(10);
+        map.index = None;
+        map.push_unique(key(5000), Value::null()).unwrap();
+        assert!(map.has("k5000") && map.has("k9") && !map.has("k10"));
+        // The table counts against the heap: dropping the map releases it with the entries.
+        let before = heap.live_bytes();
+        let mut big = Map::new(&heap, 0).unwrap();
+        for i in 0..64 {
+            big.push_unique(key(i), Value::null()).unwrap();
+        }
+        let with_table = heap.live_bytes();
+        big.index = None;
+        assert!(with_table - heap.live_bytes() >= 128 * 4);
+        drop(big);
+        heap.collect_strings();
+        assert!(heap.live_bytes() <= before);
+    }
 
     #[test]
     fn map_keys_cannot_bypass_the_heap_budget() {

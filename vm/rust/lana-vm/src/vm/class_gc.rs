@@ -3024,6 +3024,7 @@ fn clear_node_chunk(node: &Node, max: usize) -> Option<bool> {
             let mut value = lock!(v);
             let len = value.entries.len();
             value.entries.truncate(len.saturating_sub(max));
+            value.index = None;
             value.entries.is_empty()
         }
         Node::Set(v) => {

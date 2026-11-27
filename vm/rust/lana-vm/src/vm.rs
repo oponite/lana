@@ -19287,9 +19287,6 @@ impl<'a> Vm<'a> {
                 *pos += 1;
                 json_space(bytes, pos);
                 let mut map = Map::new(&self.heap, 4)?;
-                // Each key's position, so a large object parses in linear time (Map::set scans
-                // every entry); a repeated key keeps its first position and takes the last value.
-                let mut positions: HashMap<Arc<str>, usize> = HashMap::new();
                 while *pos < bytes.len() && bytes[*pos] != b'}' {
                     let key = self.json_string(bytes, pos)?;
                     json_space(bytes, pos);
@@ -19298,13 +19295,8 @@ impl<'a> Vm<'a> {
                     }
                     *pos += 1;
                     let item = self.json_value(bytes, pos, depth + 1)?;
-                    match positions.get(&key) {
-                        Some(&at) => map.entries[at].value = item,
-                        None => {
-                            positions.insert(key.clone(), map.entries.len());
-                            map.push_unique(key, item)?;
-                        }
-                    }
+                    // A repeated key keeps its first position and takes the last value.
+                    map.set(key, item, false)?;
                     json_space(bytes, pos);
                     if *pos < bytes.len() && bytes[*pos] == b',' {
                         *pos += 1;
