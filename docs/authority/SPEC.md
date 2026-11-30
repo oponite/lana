@@ -1440,10 +1440,15 @@ Tensor dtypes are `f64`, `f32`, `f16`, `bf16`, `complex`, and the storage-only
 element-wise arithmetic requires equal dtypes. A scalar adopts the tensor dtype.
 Mixed-dtype matrix multiplication chooses the higher-precision real output;
 f16 and bf16 accumulate in f32, while any f64 or complex input prevents silent
-downcast. Mixed-device arithmetic is an error. `to_device(t, "metal", token)`
-is the only CPU-to-Metal transfer and requires an authorized `gpu` capability;
-`to_cpu` is explicit. An explicit unavailable or unsupported device fails rather
-than falling back. Device storage and staging remain within the memory limit.
+downcast. Mixed-device arithmetic is an error. `to_device(t, device, token)`
+with `device` `"metal"`, `"cuda"`, or `"gpu"` is the only CPU-to-GPU transfer
+and requires an authorized `gpu` capability; `to_cpu` is explicit. `"gpu"`
+names this machine's GPU backend: Metal on macOS, CUDA on Linux with an Nvidia
+GPU and driver. `device(t)` reports the backend, `"metal"` or `"cuda"`, never
+`"gpu"`, and a device argument of any operation accepts the same names. An
+explicit unavailable or unsupported device fails rather than falling back.
+Every rule below stated for Metal applies to CUDA, a CUDA tensor, and CUDA
+results in the same way. Device storage and staging remain within the memory limit.
 `to_device` copies a tensor's values into device memory; the result holds no
 CPU copy, so device storage counts once against the memory limit, and the
 source tensor is unchanged. A device allocation that would take the device's

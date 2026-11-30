@@ -581,7 +581,7 @@ impl Vm<'_> {
                     return LanaError::Type;
                 };
                 *out = Value::string(Arc::from(if tensor.device == TensorDevice::Metal {
-                    "metal"
+                    crate::metal::backend_name()
                 } else {
                     "cpu"
                 }));
@@ -599,10 +599,9 @@ impl Vm<'_> {
                 else {
                     return LanaError::Type;
                 };
-                let target = match &**device {
-                    "cpu" => TensorDevice::Cpu,
-                    "metal" => TensorDevice::Metal,
-                    _ => return LanaError::InvalidParameters,
+                let target = match crate::metal::parse_device(device) {
+                    Ok(target) => target,
+                    Err(error) => return error,
                 };
                 if target == TensorDevice::Metal {
                     let shared = &token.shared;
@@ -1241,9 +1240,13 @@ impl Vm<'_> {
                     return LanaError::InvalidParameters;
                 }
                 // D047: the device and token follow to_device.
-                let (device, grants) = match &**device {
-                    "cpu" => (TensorDevice::Cpu, Vec::new()),
-                    "metal" => {
+                let parsed = match crate::metal::parse_device(device) {
+                    Ok(parsed) => parsed,
+                    Err(error) => return error,
+                };
+                let (device, grants) = match parsed {
+                    TensorDevice::Cpu => (TensorDevice::Cpu, Vec::new()),
+                    TensorDevice::Metal => {
                         let shared = &token.shared;
                         let named_gpu = matches!(&shared.base_snapshot.kind, ValueKind::String(name) if &**name == "gpu");
                         if !named_gpu
@@ -1256,7 +1259,6 @@ impl Vm<'_> {
                         }
                         (TensorDevice::Metal, vec![token.clone()])
                     }
-                    _ => return LanaError::InvalidParameters,
                 };
                 let cache = crate::tensor_cache::TensorCache::new(*budget as usize, device, grants);
                 *out = Value {

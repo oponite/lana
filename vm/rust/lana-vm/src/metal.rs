@@ -1336,7 +1336,11 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+#[path = "cuda.rs"]
+mod imp;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
     #[derive(Debug)]
     pub struct ResidentBuffer {}
@@ -1532,6 +1536,30 @@ impl Op<'_> {
 
 pub fn metal_available() -> bool {
     imp::available()
+}
+
+/// D058: this build's GPU backend, as `device(t)` reports it and as `to_device` accepts it besides
+/// `"gpu"`: Metal on macOS, CUDA elsewhere.
+pub fn backend_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "metal"
+    } else {
+        "cuda"
+    }
+}
+
+/// D058: the device a name selects. `"gpu"` and this build's backend name select the GPU; the
+/// other backend's name is a GPU this build does not have.
+pub(crate) fn parse_device(
+    name: &str,
+) -> Result<crate::value::TensorDevice, lana_bytecode::LanaError> {
+    match name {
+        "cpu" => Ok(crate::value::TensorDevice::Cpu),
+        "gpu" => Ok(crate::value::TensorDevice::Metal),
+        _ if name == backend_name() => Ok(crate::value::TensorDevice::Metal),
+        "metal" | "cuda" => Err(lana_bytecode::LanaError::UnsupportedOperation),
+        _ => Err(lana_bytecode::LanaError::InvalidParameters),
+    }
 }
 
 /// `[recommended working set, largest buffer, memory in use]` in bytes, when Metal is present.
