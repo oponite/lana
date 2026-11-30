@@ -126,6 +126,12 @@ fn accelana_affine(cache, m, dir, name) {
 // Layer `l`'s weights for qwen_layer: the four norms as f32, the router as f32 [hidden, experts]
 // ("router", [experts, hidden]), the attention projections as affine triples, and the experts.
 fn accelana_load_layer(m, dir, l, dev, token) {
+    return accelana_layer(m, dir, l, dev, token, 0);
+}
+
+// accelana_load_layer, except that with `experts` > 0 the experts stay on disk and stream through a
+// cache of that many experts (D047, qwen_experts), so a model larger than the device runs.
+fn accelana_layer(m, dir, l, dev, token, experts) {
     let p = string_concat("model.layers.", string_concat(number_to_string(l), "."));
     let cache = accelana_cache(dev, token);
     let w = map_new();
@@ -144,6 +150,19 @@ fn accelana_load_layer(m, dir, l, dev, token) {
     // tensors in expert order, for affine_matmul's array form. Every expert of the layer in one
     // file is read by one array call, so the cache's readers always have work queued.
     let table = accelana_experts(m, dir, l);
+    if (experts > 0) {
+        let bytes = 0;
+        let n = 0;
+        while (n < 9) {
+            let e = table[0][n];
+            let size = 4;
+            if (e[1] == "bf16") { size = 2; }
+            bytes = bytes + e[2][0] * e[2][1] * size;
+            n = n + 1;
+        }
+        w["stream"] = [tensor_cache(experts * bytes, dev, token), "", table, dev, token, [], experts];
+        return w;
+    }
     let lists = [[[], [], []], [[], [], []], [[], [], []]];
     let got = [];
     let start = 0;
@@ -185,10 +204,16 @@ fn accelana_load_layer(m, dir, l, dev, token) {
 // The whole model for qwen_model.lana: [layers, m] with `count` resident layers, m["norm"] f32 and
 // m["embed"], m["lm_head"] as affine triples (qwen_embed, qwen_logits).
 fn accelana_load_model(m, dir, count, dev, token) {
+    return accelana_stream_model(m, dir, count, dev, token, 0);
+}
+
+// accelana_load_model with each layer's experts streaming through a cache of `experts` experts
+// when `experts` > 0 (accelana_layer).
+fn accelana_stream_model(m, dir, count, dev, token, experts) {
     let layers = [];
     let l = 0;
     while (l < count) {
-        array_push(layers, accelana_load_layer(m, dir, l, dev, token));
+        array_push(layers, accelana_layer(m, dir, l, dev, token, experts));
         l = l + 1;
     }
     let top = map_new();

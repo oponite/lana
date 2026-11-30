@@ -56,7 +56,7 @@ if REAL:
     assert result.returncode == 0, result.stderr[-2000:]
     lines = result.stdout.splitlines()
     assert json.loads(lines[0]) == [128] * 48, lines[0]
-    assert lines[1] == "[[128, 2048], [4096, 256], metal]", lines[1]
+    assert lines[1] == f"[[128, 2048], [4096, 256], {BACKEND}]", lines[1]
     for name, line in zip(samples, lines[2:]):
         t = manifest["tensors"][name]
         raw = (model / t["file"]).open("rb")
