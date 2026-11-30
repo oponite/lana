@@ -14,6 +14,7 @@
   {"name": "tensor_cache_contract", "command": ["{python}", "{root}/tests/test_tensor_cache.py", "{cli}"], "contains": ["TENSOR_CACHE_PASS"], "timeout": 300},
   {"name": "queued_device_pressure", "command": ["{python}", "{root}/tests/test_queued_pressure.py", "{cli}"], "contains": ["QUEUED_PRESSURE_"], "timeout": 300},
   {"name": "qwen_layer_small", "command": ["{python}", "{root}/tests/test_qwen_layer.py", "{cli}"], "contains": ["QWEN_LAYER_PASS"], "timeout": 900},
+  {"name": "qwen_layer_accelana", "command": ["{python}", "{root}/tests/test_qwen_layer_accelana.py", "{cli}"], "contains": ["QWEN_LAYER_ACCELANA_PASS"], "timeout": 900},
   {"name": "qwen_model_small", "command": ["{python}", "{root}/tests/test_qwen_model.py", "{cli}"], "contains": ["QWEN_MODEL_PASS"], "timeout": 900},
   {"name": "kv_cache_composition", "command": ["{python}", "{root}/tests/test_kv_cache.py", "{cli}"], "contains": ["KV_CACHE_PASS"], "timeout": 600},
   {"name": "tensor_concat", "command": ["{cli}", "run", "{root}/tests/regression/tensor_concat.lana"], "contains": ["\\[\\[1,\\ 2\\],\\ \\[3,\\ 4\\],\\ \\[5,\\ 6\\]\\]", "\\[\\[1,\\ 2,\\ 7\\],\\ \\[3,\\ 4,\\ 8\\]\\]", "\\[1\\.5\\]", "TENSOR_CONCAT_PASS"]},

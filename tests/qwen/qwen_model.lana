@@ -1,6 +1,7 @@
 // The Qwen3-MoE model around qwen_layer (batch 10): embedding, the layer stack, final norm, lm_head,
 // and greedy decoding with its stopping rule. Requires tests/qwen/qwen_layer.lana before it.
-// `layers` is an array of weight maps; `m` maps "embed", "lm_head" and "norm" to tensors; `c` is
+// `layers` is an array of weight maps; `m` maps "embed", "lm_head" and "norm" to tensors (embed and
+// lm_head may instead be affine [w, scales, biases] triples, as Accelana stores them, D052); `c` is
 // qwen_layer's config; `dev` is "cpu" or "metal" and `token` the gpu grant used to place inputs.
 
 fn qwen_place(x, dev, token) {
@@ -13,6 +14,29 @@ fn qwen_span(start, end) {
     let i = start;
     while (i < end) { array_push(out, i); i = i + 1; }
     return out;
+}
+
+// Embedding rows of token ids (numbers) as f32 [T, hidden]. An affine table has no row decode of its
+// own: each token's packed row is decoded by affine_matmul against the identity (exact: one product
+// per output), built once per model in m["embed_eye"]. Lana has no bitwise tensor operators and
+// concat rejects u32, so rows decode one token at a time and join as f32.
+fn qwen_embed(ids, m, dev, token) {
+    let e = m["embed"];
+    if (type_of(e) != "array") { return cast(gather(e, qwen_place(tensor(ids, dtype: "f32"), dev, token), 0), "f32"); }
+    let words = shape(e[0])[1];
+    if (map_has(m, "embed_eye") == false) { m["embed_eye"] = qwen_place(eye(words * 8, "f32"), dev, token); }
+    let out = qwen_embed_row(ids[0], e, words, m["embed_eye"], dev, token);
+    let i = 1;
+    while (i < array_length(ids)) {
+        out = concat(out, qwen_embed_row(ids[i], e, words, m["embed_eye"], dev, token), 0);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn qwen_embed_row(id, e, words, eye_n, dev, token) {
+    let idx = qwen_place(tensor([id], dtype: "f32"), dev, token);
+    return transpose(affine_matmul(eye_n, reshape(e[0][id], [1, words]), gather(e[1], idx, 0), gather(e[2], idx, 0)));
 }
 
 // An empty KV cache: no blocks (kv_append).
@@ -39,7 +63,7 @@ fn qwen_show(trace) {
 // `ks` and `vs` hold each layer's KV cache and are updated in place. With `show`, prints every
 // layer's trace. Each layer's KV range checks go into `ranges` for kv_settle.
 fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show, ranges) {
-    let x = cast(gather(m["embed"], qwen_place(tensor(ids, dtype: "f32"), dev, token), 0), "f32");
+    let x = qwen_embed(ids, m, dev, token);
     let positions = qwen_place(tensor(qwen_span(start, start + array_length(ids)), dtype: "f32"), dev, token);
     let trace = map_new();
     trace["ranges"] = ranges;
@@ -56,7 +80,10 @@ fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show, ranges) {
 }
 
 fn qwen_logits(h, m) {
-    return matmul(rms_norm(h, m["norm"], 0.000001), transpose(m["lm_head"]));
+    let hn = rms_norm(h, m["norm"], 0.000001);
+    let l = m["lm_head"];
+    if (type_of(l) == "array") { return affine_matmul(hn, l[0], l[1], l[2]); }
+    return matmul(hn, transpose(l));
 }
 
 fn qwen_member(values, x) {

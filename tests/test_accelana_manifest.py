@@ -101,6 +101,12 @@ for k, proj in enumerate(["q_proj", "k_proj", "v_proj", "o_proj"]):
     tensors[f"{base}.weight"] = tensor("weights-00001.bin", words(1 + k, M * N // 8), "uint32", [M, N // 8])
     tensors[f"{base}.scales"] = tensor("weights-00001.bin", bf16s([0.5 + k] * M), "bfloat16", [M, 1])
     tensors[f"{base}.biases"] = tensor("weights-00001.bin", bf16s([-1.0 - k] * M), "bfloat16", [M, 1])
+# Embedding and lm_head: affine [V = 5, N] tables (accelana_load_model, qwen_embed, qwen_logits).
+V = 5
+for k, table in enumerate(["model.embed_tokens", "lm_head"]):
+    tensors[f"{table}.weight"] = tensor("weights-00001.bin", words(30 + k, V * N // 8), "uint32", [V, N // 8])
+    tensors[f"{table}.scales"] = tensor("weights-00001.bin", bf16s([0.25 * (r + 1) + k for r in range(V)]), "bfloat16", [V, 1])
+    tensors[f"{table}.biases"] = tensor("weights-00001.bin", bf16s([-0.5 * r - k for r in range(V)]), "bfloat16", [V, 1])
 for e in range(2):
     for k, part in enumerate(PARTS):
         name = f"model.layers.0.mlp.experts.{e}.{part}"
@@ -226,6 +232,73 @@ for dev in DEVICES:
         totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", result.stderr).group(1))["device"]
         printed = 4 + 4 + 2 + 2 + 6 + M + 2
         assert totals["reads"] == printed, totals
+
+# Resident experts through qwen_layer's MoE path: slots [[1, 0]] pick expert 1 then 0, and each
+# projection must use its own expert's weight, scales and biases (all distinct here).
+LAYER = (ROOT / "tests/qwen/qwen_layer.lana").read_text()
+
+
+def nibble_sum(name, r):
+    return sum((x >> (4 * j)) & 15 for x in tensors[name]["data"][r * N // 8:(r + 1) * N // 8] for j in range(8))
+
+
+for dev in DEVICES:
+    result = run(
+        LAYER + f"let dir = {lana_string(MODEL)};\n"
+        "let m = accelana_manifest(dir);\n"
+        'let token = grant(capability("gpu"), "use");\n'
+        f'let w = accelana_load_layer(m, dir, 0, "{dev}", token);\n'
+        f'let x = accelana_place(ones([1, {N}], "f32"), "{dev}", token);\n'
+        f'let slots = accelana_place(tensor([[1, 0]], dtype: "f32"), "{dev}", token);\n'
+        "let e = qwen_experts(slots, w);\n"
+        "let i = 1;\nwhile (i < 4) { print(to_cpu(qwen_expert_linear(x, e[i], e[0]))); i = i + 1; }\n")
+    assert result.returncode == 0, (dev, result.stderr[-2000:])
+    lines = result.stdout.splitlines()
+    for i, proj in enumerate(["gate", "up", "down"]):
+        want = []
+        for ex in (1, 0):
+            base = f"model.layers.0.mlp.experts.{ex}.{proj}_proj"
+            s = bf16_value(tensors[f"{base}.scales"]["data"][0])
+            b = bf16_value(tensors[f"{base}.biases"]["data"][0])
+            want.append([s * nibble_sum(f"{base}.weight", r) + 64 * b for r in range(M)])
+        got = json.loads(lines[i])
+        assert len(got) == 1 and all(abs(a - w_) <= 1e-4 * max(1.0, abs(w_))
+                                     for g, wr in zip(got[0], want) for a, w_ in zip(g, wr)), (dev, proj, got, want)
+
+# The model's ends: embedding rows decoded from the affine table, and logits through lm_head.
+MODEL_LANA = (ROOT / "tests/qwen/qwen_model.lana").read_text()
+
+
+def affine_rows(table):
+    out = []
+    for r in range(V):
+        s_ = bf16_value(tensors[f"{table}.scales"]["data"][r])
+        b_ = bf16_value(tensors[f"{table}.biases"]["data"][r])
+        w_ = tensors[f"{table}.weight"]["data"][r * N // 8:(r + 1) * N // 8]
+        out.append([s_ * ((x >> (4 * j)) & 15) + b_ for x in w_ for j in range(8)])
+    return out
+
+
+for dev in DEVICES:
+    result = run(
+        LAYER + MODEL_LANA + f"let dir = {lana_string(MODEL)};\n"
+        "let m = accelana_manifest(dir);\n"
+        'let token = grant(capability("gpu"), "use");\n'
+        f'let model = accelana_load_model(m, dir, 1, "{dev}", token);\n'
+        "let top = model[1];\n"
+        f'print(device(top["lm_head"][0]));\n'
+        f'print(to_cpu(qwen_embed([3, 0, 3], top, "{dev}", token)));\n'
+        f'top["norm"] = qwen_place(ones([{N}], "f32"), "{dev}", token);\n'
+        f'print(to_cpu(qwen_logits(qwen_place(ones([1, {N}], "f32"), "{dev}", token), top)));\n')
+    assert result.returncode == 0, (dev, result.stderr[-2000:])
+    lines = result.stdout.splitlines()
+    assert lines[0] == dev, (dev, lines[0])
+    embed = affine_rows("model.embed_tokens")
+    assert json.loads(lines[1]) == [embed[3], embed[0], embed[3]], (dev, lines[1])
+    # rms_norm(ones) with a unit norm is ones (to f32 rounding), so each logit is its row's sum.
+    want = [sum(row) for row in affine_rows("lm_head")]
+    got = json.loads(lines[2])[0]
+    assert all(abs(a - b) <= 1e-5 * max(1.0, abs(b)) for a, b in zip(got, want)) and len(got) == V, (dev, got, want)
 
 # Untrusted entries are refused before any read uses them.
 expert_name = "model.layers.0.mlp.experts.0.up_proj.scales"

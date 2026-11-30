@@ -4,6 +4,25 @@
 // RMSNorm and SiLU times up use the rms_norm and silu_mul built-ins (D046), one kernel each.
 // Each function records its intermediates in `trace`, a map the caller may ignore.
 // `w` maps weight names to tensors; `c` holds heads, kv_heads, head_dim, rope_base, capacity, top_k.
+// Two weight formats share the layer. GPTQ (Lana-layout files): "q_proj.q"/"q_proj.s" and the rest,
+// "router" f16 [experts, hidden]. Accelana (D052, tests/qwen/accelana.lana): "q_proj" and the rest
+// as affine [w, scales, biases], "router_t" f32 [hidden, experts], and "gate", "up", "down" each
+// [ws, scales, biases] arrays of per-expert tensors.
+
+// x times projection `name` of `w`, in whichever format `w` holds it.
+fn qwen_linear(x, w, name) {
+    if (map_has(w, name)) {
+        let p = w[name];
+        return affine_matmul(x, p[0], p[1], p[2]);
+    }
+    return gptq_matmul(x, w[string_concat(name, ".q")], w[string_concat(name, ".s")]);
+}
+
+// Rows of x times the experts in `slots`; `p` is [qweight, scales] (GPTQ) or [w, scales, biases].
+fn qwen_expert_linear(x, p, slots) {
+    if (array_length(p) == 3) { return affine_matmul(x, p[0], p[1], p[2], slots); }
+    return gptq_matmul(x, p[0], p[1], slots);
+}
 
 // The capacity check reads only shapes. The f16 range check reads no device value here: each
 // append records the largest square of its rows per token as a device tensor in `ranges`, and
@@ -64,9 +83,9 @@ fn qwen_attention(x, positions, keys, values, w, c, trace) {
     let t = shape(x)[0];
     let d = c["head_dim"];
     let h = rms_norm(x, w["input_norm"], 0.000001);
-    let q = reshape(gptq_matmul(h, w["q_proj.q"], w["q_proj.s"]), [t, c["heads"], d]);
-    let k = reshape(gptq_matmul(h, w["k_proj.q"], w["k_proj.s"]), [t, c["kv_heads"], d]);
-    let v = reshape(gptq_matmul(h, w["v_proj.q"], w["v_proj.s"]), [t, c["kv_heads"], d]);
+    let q = reshape(qwen_linear(h, w, "q_proj"), [t, c["heads"], d]);
+    let k = reshape(qwen_linear(h, w, "k_proj"), [t, c["kv_heads"], d]);
+    let v = reshape(qwen_linear(h, w, "v_proj"), [t, c["kv_heads"], d]);
     let qn = rms_norm(q, w["q_norm"], 0.000001);
     let kn = rms_norm(k, w["k_norm"], 0.000001);
     let qr = rope(qn, positions, c["rope_base"]);
@@ -79,7 +98,7 @@ fn qwen_attention(x, positions, keys, values, w, c, trace) {
     let next_values = kv_append(values, v, c["capacity"], ranges);
     if (deferred == false) { kv_settle(ranges); }
     let a = attention(qr, next_keys, next_values, positions);
-    let o = gptq_matmul(reshape(a, [t, c["heads"] * d]), w["o_proj.q"], w["o_proj.s"]);
+    let o = qwen_linear(reshape(a, [t, c["heads"] * d]), w, "o_proj");
     let out = x + o;
     trace["h"] = h; trace["q"] = q; trace["k"] = k; trace["v"] = v;
     trace["qn"] = qn; trace["kn"] = kn; trace["qr"] = qr; trace["kr"] = kr;
@@ -88,21 +107,18 @@ fn qwen_attention(x, positions, keys, values, w, c, trace) {
     return [out, next_keys, next_values];
 }
 
-// The expert weights for `slots` (f32 [T, k] expert ids): [slots, gate.q, gate.s, up.q, up.s,
-// down.q, down.s], the layer's own tensors when it holds them (stacked, or arrays of per-expert
-// tensors from a Lana-layout file). A streamed layer (D047) holds
+// The expert weights for `slots` (f32 [T, k] expert ids): [slots, gate, up, down], each projection
+// as qwen_expert_linear's argument list: the layer's own tensors when it holds them (stacked, or
+// arrays of per-expert tensors from a Lana-layout file; Accelana layers hold them this way). A streamed layer (D047) holds
 // w["stream"] = [cache, path, table, dev, token, log, experts] instead, where table[e] holds expert
 // e's six [dtype, shape, byte offset] entries in path (D050), and log collects each call's picks
 // (CPU tensors, for checking the cache totals). It reads the picks (one wait per layer), fetches
 // each distinct picked expert's slice through the cache, and returns arrays of those tensors with
 // slots renumbered into them, which gptq_matmul's array form multiplies identically.
 fn qwen_experts(slots, w) {
-    let names = ["gate.q", "gate.s", "up.q", "up.s", "down.q", "down.s"];
+    if (map_has(w, "gate")) { return [slots, w["gate"], w["up"], w["down"]]; }
     if (map_has(w, "stream") == false) {
-        let stacked = [slots];
-        let n = 0;
-        while (n < 6) { array_push(stacked, w[names[n]]); n = n + 1; }
-        return stacked;
+        return [slots, [w["gate.q"], w["gate.s"]], [w["up.q"], w["up.s"]], [w["down.q"], w["down.s"]]];
     }
     let stream = w["stream"];
     let picks = to_cpu(slots);
@@ -152,7 +168,7 @@ fn qwen_experts(slots, w) {
     }
     let placed = reshape(tensor(renumbered, dtype: "f32"), s);
     if (stream[3] == "metal") { placed = to_device(placed, "metal", stream[4]); }
-    return [placed, lists[0], lists[1], lists[2], lists[3], lists[4], lists[5]];
+    return [placed, [lists[0], lists[1]], [lists[2], lists[3]], [lists[4], lists[5]]];
 }
 
 // Empties the arrays qwen_experts fetched into. Lana frees arrays only when it collects cycles,
@@ -160,27 +176,37 @@ fn qwen_experts(slots, w) {
 // until then; replacing its items releases them now. Queued work keeps its own references (D047).
 fn qwen_release(e) {
     let n = 1;
-    while (n < 7) {
-        let list = e[n];
-        if (type_of(list) == "array") {
-            let i = 0;
-            while (i < array_length(list)) { list[i] = 0; i = i + 1; }
+    while (n < 4) {
+        let p = 0;
+        while (p < array_length(e[n])) {
+            let list = e[n][p];
+            if (type_of(list) == "array") {
+                let i = 0;
+                while (i < array_length(list)) { list[i] = 0; i = i + 1; }
+            }
+            p = p + 1;
         }
         n = n + 1;
     }
 }
 
+// Accelana's router is stored transposed: a transposed f32 view would be read back to the CPU.
+fn qwen_router(h, w) {
+    if (map_has(w, "router_t")) { return matmul(h, w["router_t"]); }
+    return matmul(h, transpose(w["router"]));
+}
+
 fn qwen_moe(x, w, c, trace) {
     let h = rms_norm(x, w["post_norm"], 0.000001);
-    let logits = matmul(h, transpose(w["router"]));
+    let logits = qwen_router(h, w);
     let top = topk(logits, c["top_k"]);
     let weights = softmax(top[0], -1);
     let slots = top[1];
     let e = qwen_experts(slots, w);
-    let g = gptq_matmul(h, e[1], e[2], e[0]);
-    let u = gptq_matmul(h, e[3], e[4], e[0]);
+    let g = qwen_expert_linear(h, e[1], e[0]);
+    let u = qwen_expert_linear(h, e[2], e[0]);
     let act = silu_mul(g, u);
-    let y = gptq_matmul(act, e[5], e[6], e[0]);
+    let y = qwen_expert_linear(act, e[3], e[0]);
     // Only fetched arrays are emptied; a resident layer's arrays are its weights.
     if (map_has(w, "stream")) { qwen_release(e); }
     let s = shape(weights);
