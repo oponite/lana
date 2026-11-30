@@ -2,7 +2,7 @@
 // outside effect queues more than the memory limit; a refused allocation finishes the queued work
 // and retries instead of failing.
 let token = grant(capability("gpu"), "use");
-let x = to_device(cast(ones([1024, 1024]), "f32"), "metal", token);
+let x = to_device(cast(ones([1024, 1024]), "f32"), "gpu", token);
 let y = x * 1;
 let step = 0;
 while (step < 200) {

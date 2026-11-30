@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 import numpy as np
+from gpu import BACKEND, GPU
 
 CLI, HEADER, CACHE = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
 URL = (
@@ -64,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="lana-gptq-sample-") as directory:
     (work / "data.json").write_text(
         json.dumps({"x": x.tolist(), "q": qweight.tolist(), "s": scales.astype(np.float64).tolist()})
     )
-    metal = sys.platform == "darwin"
+    metal = GPU
     program = (
         f'let d = result_value(json_parse(read_text("{work / "data.json"}")));\n'
         'let x = tensor(d["x"], dtype: "f32");\n'
@@ -75,8 +76,8 @@ with tempfile.TemporaryDirectory(prefix="lana-gptq-sample-") as directory:
     if metal:
         program += (
             'let token = grant(capability("gpu"), "use");\n'
-            'print(to_cpu(gptq_matmul(to_device(x, "metal", token), to_device(q, "metal", token), '
-            'to_device(s, "metal", token))));\n'
+            'print(to_cpu(gptq_matmul(to_device(x, "gpu", token), to_device(q, "gpu", token), '
+            'to_device(s, "gpu", token))));\n'
         )
     (work / "sample.lana").write_text(program)
     result = subprocess.run([CLI, "run", str(work / "sample.lana")], capture_output=True, text=True, timeout=600)
@@ -89,7 +90,7 @@ terms = np.abs(x64) @ np.abs(weights)
 U = 2.0**-24
 bounds = [("cpu", U * np.abs(reference) + 2.0**-50 * terms + 2.0**-149)]
 if metal:
-    bounds.append(("metal", (N + 1) * U * terms + 2 * float(np.finfo(np.float32).tiny)))
+    bounds.append((BACKEND, (N + 1) * U * terms + 2 * float(np.finfo(np.float32).tiny)))
 for (name, bound), actual in zip(bounds, outputs):
     assert actual.shape == reference.shape, (name, actual.shape)
     ratio = np.abs(actual - reference) / bound

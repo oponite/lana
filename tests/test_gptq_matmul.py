@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-gptq-"))
@@ -53,9 +54,9 @@ FAILURES = [
     (f'gptq_matmul(zeros([1, 1, 1, 128], "f32"), qs, ss, {SLOTS.format("[[0]]")})', "LANA_ERR_INVALID_PARAMETERS"),
     (f'gptq_matmul(zeros([1, 1, 128], "f32"), qs, ss, {SLOTS.format("[[1]]")})', "LANA_ERR_KEY"),
 ]
-if sys.platform == "darwin":
+if GPU:
     FAILURES.append(
-        ('gptq_matmul(to_device(x, "metal", grant(capability("gpu"), "use")), q, s)', "LANA_ERR_INVALID_PARAMETERS")
+        ('gptq_matmul(to_device(x, "gpu", grant(capability("gpu"), "use")), q, s)', "LANA_ERR_INVALID_PARAMETERS")
     )
 for expression, error in FAILURES:
     result = run(PRELUDE + f"print({expression});\n")
@@ -74,10 +75,10 @@ assert result.returncode == 0 and result.stdout.strip() == "[[0, 0, 0], [0, 0, 0
 # No selected experts (k = 0): an empty [T, 0, m] result on both devices.
 EMPTY = PRELUDE + 'let none = reshape(tensor([], dtype: "f32"), [2, 0]);\nlet x2 = zeros([2, 0, 128], "f32");\n'
 program = EMPTY + "print(shape(gptq_matmul(x2, qs, ss, none)));\n"
-if sys.platform == "darwin":
+if GPU:
     program += ('let token = grant(capability("gpu"), "use");\n'
-                'print(shape(gptq_matmul(to_device(x2, "metal", token), to_device(qs, "metal", token), '
-                'to_device(ss, "metal", token), to_device(none, "metal", token))));\n')
+                'print(shape(gptq_matmul(to_device(x2, "gpu", token), to_device(qs, "gpu", token), '
+                'to_device(ss, "gpu", token), to_device(none, "gpu", token))));\n')
 result = run(program)
 assert result.returncode == 0 and set(result.stdout.split("\n")[:-1]) == {"[2, 0, 1]"}, (result.stdout, result.stderr)
 
@@ -133,29 +134,29 @@ result = run(
 assert result.returncode == 0, result.stderr
 dense, experts, routed, per_slot = (np.array(json.loads(line), dtype=np.float64) for line in result.stdout.splitlines())
 metal = []
-if sys.platform == "darwin":
+if GPU:
     result = run(
         f'let d = result_value(json_parse(read_text("{WORK / "data.json"}")));\n'
         'let token = grant(capability("gpu"), "use");\n'
         'let x = tensor(d["x"], dtype: "f32");\n'
-        'let q = to_device(tensor(d["q0"], dtype: "u32"), "metal", token);\n'
-        'let s = to_device(tensor(d["s0"], dtype: "f16"), "metal", token);\n'
-        'let y = gptq_matmul(to_device(x, "metal", token), q, s);\n'
+        'let q = to_device(tensor(d["q0"], dtype: "u32"), "gpu", token);\n'
+        'let s = to_device(tensor(d["s0"], dtype: "f16"), "gpu", token);\n'
+        'let y = gptq_matmul(to_device(x, "gpu", token), q, s);\n'
         'print(device(y));\n'
         'print(to_cpu(y));\n'
-        'print(to_cpu(gptq_matmul(to_device(x[1:2], "metal", token), q, s)));\n'
-        'let qs = to_device(tensor(d["qs"], dtype: "u32"), "metal", token);\n'
-        'let ss = to_device(tensor(d["ss"], dtype: "f16"), "metal", token);\n'
-        'let slots = to_device(tensor(d["slots"], dtype: "f32"), "metal", token);\n'
-        'print(to_cpu(gptq_matmul(to_device(x, "metal", token), qs, ss, slots)));\n'
-        'let w = to_device(tensor(d["router"], dtype: "f16"), "metal", token);\n'
-        'print(to_cpu(matmul(to_device(x, "metal", token), transpose(w))));\n'
-        'let y3 = gptq_matmul(to_device(tensor(d["x3"], dtype: "f32"), "metal", token), qs, ss, slots);\n'
+        'print(to_cpu(gptq_matmul(to_device(x[1:2], "gpu", token), q, s)));\n'
+        'let qs = to_device(tensor(d["qs"], dtype: "u32"), "gpu", token);\n'
+        'let ss = to_device(tensor(d["ss"], dtype: "f16"), "gpu", token);\n'
+        'let slots = to_device(tensor(d["slots"], dtype: "f32"), "gpu", token);\n'
+        'print(to_cpu(gptq_matmul(to_device(x, "gpu", token), qs, ss, slots)));\n'
+        'let w = to_device(tensor(d["router"], dtype: "f16"), "gpu", token);\n'
+        'print(to_cpu(matmul(to_device(x, "gpu", token), transpose(w))));\n'
+        'let y3 = gptq_matmul(to_device(tensor(d["x3"], dtype: "f32"), "gpu", token), qs, ss, slots);\n'
         'print(device(y3));\nprint(to_cpu(y3));\n'
     )
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
-    assert lines[0] == "metal" and lines[5] == "metal", (lines[0], lines[5])
+    assert lines[0] == BACKEND and lines[5] == BACKEND, (lines[0], lines[5])
     metal = [np.array(json.loads(line), dtype=np.float64) for line in lines[1:5] + lines[6:]]
 
 x64 = x.astype(np.float64)
@@ -190,7 +191,7 @@ if metal:
     # Metal sums in f32: the frozen sum bound, one rounding per product plus one per addition.
     tiny = 2 * float(np.finfo(np.float32).tiny)
     checks += [
-        ("metal", metal[0], dense_ref, (N + 1) * U * dense_terms + tiny),
+        (BACKEND, metal[0], dense_ref, (N + 1) * U * dense_terms + tiny),
         ("metal one token", metal[1], dense_ref[1:2], (N + 1) * U * dense_terms[1:2] + tiny),
         ("metal experts", metal[2], expert_ref, (N + 1) * U * expert_terms + tiny),
         ("metal router", metal[3], router_ref, (N + 1) * U * router_terms + tiny),

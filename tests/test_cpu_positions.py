@@ -12,8 +12,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
-if sys.platform != "darwin":
+if not GPU:
     print("CPU_POSITIONS_SKIP: Metal only")
     sys.exit(0)
 
@@ -30,7 +31,7 @@ def rows(n, seed):
 
 (WORK / "data.json").write_text(json.dumps({"q": q, "a": rows(256, 1), "b": rows(4, 2), "c": rows(5, 3)}))
 PRELUDE = f"""let token = grant(capability("gpu"), "use");
-fn dev(t, token) {{ return to_device(t, "metal", token); }}
+fn dev(t, token) {{ return to_device(t, "gpu", token); }}
 let d = result_value(json_parse(read_text({json.dumps(str(WORK / "data.json"))})));
 let q = dev(tensor(d["q"], dtype: "f32"), token);
 let a = dev(cast(tensor(d["a"], dtype: "f32"), "f16"), token);
@@ -72,14 +73,14 @@ def run(source):
 
 cpu, _ = run(program("cpu", True))
 assert cpu.returncode == 0, cpu.stderr[-2000:]
-device, _ = run(program("metal", True))
+device, _ = run(program(BACKEND, True))
 assert device.returncode == 0, device.stderr[-2000:]
 assert cpu.stdout.splitlines() == device.stdout.splitlines(), "CPU and device positions differ"
 assert len(cpu.stdout.splitlines()) == len(OPS)
 silent, stats = run(program("cpu", False))
 assert silent.returncode == 0, silent.stderr[-2000:]
 assert stats["reads"] == 0, stats
-_, device_stats = run(program("metal", False))
+_, device_stats = run(program(BACKEND, False))
 assert device_stats["reads"] > 0, device_stats  # the host checks read device positions back
 
 # Device positions with CPU operands are refused, as is a non-f32 host positions tensor.

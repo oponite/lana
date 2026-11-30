@@ -89,7 +89,7 @@ fn accelana_experts(m, dir, l) {
 }
 
 fn accelana_place(x, dev, token) {
-    if (dev == "metal") { return to_device(x, "metal", token); }
+    if (dev != "cpu") { return to_device(x, dev, token); }
     return x;
 }
 

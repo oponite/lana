@@ -4,9 +4,10 @@ queued work and retries. Metal only; elsewhere the program has no device to queu
 import pathlib
 import subprocess
 import sys
+from gpu import GPU
 
 CLI = sys.argv[1]
-if sys.platform != "darwin":
+if not GPU:
     print("QUEUED_PRESSURE_SKIP (no Metal)")
     sys.exit(0)
 source = pathlib.Path(__file__).resolve().parent / "regression/gc_queued_device_pass.lana"

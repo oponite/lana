@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from gpu import GPU
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-device-stats-"))
@@ -47,10 +48,10 @@ plain, _, none = run(source, stats=False)
 assert none is None and plain == out, "--stats changed the program output"
 print(f"cache stats: {cache}")
 
-if sys.platform == "darwin":
+if GPU:
     source = (
         'let token = grant(capability("gpu"), "use");\n'
-        'let x = to_device(tensor([[1, 2, 3], [4, 5, 6]], dtype: "f32"), "metal", token);\n'  # 1 upload, 24 bytes
+        'let x = to_device(tensor([[1, 2, 3], [4, 5, 6]], dtype: "f32"), "gpu", token);\n'  # 1 upload, 24 bytes
         "let y = x + x;\n"  # 1 dispatch
         "let z = sum(y, 0);\n"  # 1 dispatch, queued with the first (D046)
         "print(to_cpu(y));\n"  # 6 reads; one wait for both dispatches

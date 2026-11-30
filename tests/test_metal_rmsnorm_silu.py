@@ -9,13 +9,14 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 try:
     import numpy as np
 except ImportError:
     np = None
 
-if sys.platform != "darwin" or np is None:
+if not GPU or np is None:
     print("METAL_RMSNORM_SILU_SKIP: requires macOS Metal and numpy")
     sys.exit(0)
 
@@ -69,7 +70,7 @@ for name, (rows, cols, salt, scale, shift, dtype) in inputs.items():
     values.append((a[0] if index else a).astype(np.float16 if dtype == "f16" else np.float32))
     program += (
         f"let {name} = to_device(tensor(table({rows}, {cols}, {salt}, {scale}, {shift}){index}, "
-        f'dtype: "{dtype}"), "metal", token);\n'
+        f'dtype: "{dtype}"), "gpu", token);\n'
     )
 x, w, gate, up, q, k, qw, kw = values
 for name, (*_, dtype) in inputs.items():
@@ -128,7 +129,7 @@ checks = [
     ("q norm", q_normed, head_norm(q, HEADS, qw), (D / 2 + 6) * U),
     ("k norm", k_normed, head_norm(k, KV_HEADS, kw), (D / 2 + 6) * U),
 ]
-for offset, device in [(0, "metal"), (4, "cpu")]:
+for offset, device in [(0, BACKEND), (4, "cpu")]:
     checks += [
         (f"rms_norm {device}", builtins[offset], reference, (K / 2 + 6) * U),
         (f"silu_mul {device}", builtins[offset + 1], silu_reference, 8 * U),

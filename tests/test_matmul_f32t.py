@@ -8,8 +8,9 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import GPU
 
-if sys.platform != "darwin":
+if not GPU:
     print("MATMUL_F32T_SKIP: Metal only")
     sys.exit(0)
 try:
@@ -30,10 +31,10 @@ for k, n in [(2048, 128), (37, 9)]:
     source = (
         'let token = grant(capability("gpu"), "use");\n'
         f'let d = result_value(json_parse(read_text({json.dumps(str(WORK / "data.json"))})));\n'
-        'let x = to_device(tensor(d["x"], dtype: "f32"), "metal", token);\n'
-        'let w = to_device(tensor(d["w"], dtype: "f32"), "metal", token);\n'
+        'let x = to_device(tensor(d["x"], dtype: "f32"), "gpu", token);\n'
+        'let w = to_device(tensor(d["w"], dtype: "f32"), "gpu", token);\n'
         "print(to_cpu(matmul(x, transpose(w))));\n"
-        'print(to_cpu(matmul(to_device(tensor([d["x"][1]], dtype: "f32"), "metal", token), transpose(w))));\n'
+        'print(to_cpu(matmul(to_device(tensor([d["x"][1]], dtype: "f32"), "gpu", token), transpose(w))));\n'
     )
     path = WORK / "program.lana"
     path.write_text(source)

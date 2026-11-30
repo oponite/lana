@@ -7,10 +7,11 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-kv-cache-"))
-METAL = sys.platform == "darwin"
+METAL = GPU
 STEPS, HEADS, KV_HEADS, D = 6, 32, 4, 128
 
 # Harness functions: Qwen's policy lives here, in source, outside the backend.
@@ -36,7 +37,7 @@ def run(source):
 
 def program(device):
     """Decode STEPS tokens one at a time into a growing cache, then run the whole sequence once."""
-    to = (lambda e: f'to_device({e}, "metal", token)') if device == "metal" else (lambda e: e)
+    to = (lambda e: f'to_device({e}, "gpu", token)') if device == BACKEND else (lambda e: e)
     return HARNESS + (
         'let token = grant(capability("gpu"), "use");\n'
         f'let d = result_value(json_parse(read_text("{WORK / "kv.json"}")));\n'
@@ -78,7 +79,7 @@ rows = (lambda shape, salt: [[[((t * 131 + h * 17 + e + salt) % 97) / 24.0 - 2.0
                               for h in range(shape)] for t in range(STEPS)])
 data = {"q": rows(HEADS, 1), "k": rows(KV_HEADS, 2), "v": rows(KV_HEADS, 3), "p": list(range(STEPS))}
 (WORK / "kv.json").write_text(json.dumps(data))
-for device in ["cpu", "metal"] if METAL else ["cpu"]:
+for device in ["cpu", BACKEND] if METAL else ["cpu"]:
     result = run(program(device))
     assert result.returncode == 0, (device, result.stderr)
     lines = result.stdout.strip().splitlines()

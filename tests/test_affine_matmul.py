@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-affine-"))
@@ -48,9 +49,9 @@ FAILURES = [
     (f"affine_matmul(x, [w], [s], [b, b], {SLOTS.format('[[0]]')})", "LANA_ERR_INVALID_PARAMETERS"),
     (f"affine_matmul(x, [w], [s], [], {SLOTS.format('[[0]]')})", "LANA_ERR_INVALID_PARAMETERS"),
 ]
-if sys.platform == "darwin":
+if GPU:
     FAILURES.append(
-        ('affine_matmul(to_device(x, "metal", grant(capability("gpu"), "use")), w, s, b)', "LANA_ERR_INVALID_PARAMETERS")
+        ('affine_matmul(to_device(x, "gpu", grant(capability("gpu"), "use")), w, s, b)', "LANA_ERR_INVALID_PARAMETERS")
     )
 for expression, error in FAILURES:
     result = run(PRELUDE + f"print({expression});\n")
@@ -144,7 +145,7 @@ dense, stacked, listed, per_slot = (np.array(json.loads(line), dtype=np.float64)
 assert np.array_equal(stacked, listed), "array form differs from the stacked form"
 
 metal = []
-if sys.platform == "darwin":
+if GPU:
     # cache_get reads bf16 straight into device memory; the array form reads an expert at once.
     GETS = "".join(
         f'let m{e} = cache_get(cache, path, ["u32", "bf16", "bf16"], '
@@ -154,21 +155,21 @@ if sys.platform == "darwin":
     result = run(
         HEAD +
         'let token = grant(capability("gpu"), "use");\n'
-        'let cache = tensor_cache(100000000, "metal", token);\n' + GETS +
-        'let gx = to_device(x, "metal", token);\n'
-        'let gslots = to_device(slots, "metal", token);\n'
+        'let cache = tensor_cache(100000000, "gpu", token);\n' + GETS +
+        'let gx = to_device(x, "gpu", token);\n'
+        'let gslots = to_device(slots, "gpu", token);\n'
         'let y = affine_matmul(gx, m0[0], m0[1], m0[2]);\n'
         'print(device(y));\n'
         'print(to_cpu(y));\n'
-        'print(to_cpu(affine_matmul(to_device(x[1:2], "metal", token), m0[0], m0[1], m0[2])));\n'
+        'print(to_cpu(affine_matmul(to_device(x[1:2], "gpu", token), m0[0], m0[1], m0[2])));\n'
         'print(to_cpu(affine_matmul(gx, [m0[0], m1[0], m2[0]], [m0[1], m1[1], m2[1]], '
         '[m0[2], m1[2], m2[2]], gslots)));\n'
-        'print(to_cpu(affine_matmul(to_device(x3, "metal", token), [m0[0], m1[0], m2[0]], '
+        'print(to_cpu(affine_matmul(to_device(x3, "gpu", token), [m0[0], m1[0], m2[0]], '
         '[m0[1], m1[1], m2[1]], [m0[2], m1[2], m2[2]], gslots)));\n'
     )
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
-    assert lines[0] == "metal", lines[0]
+    assert lines[0] == BACKEND, lines[0]
     metal = [np.array(json.loads(line), dtype=np.float64) for line in lines[1:]]
     # Row independence (D046): one row alone is that row of the three-row call, bit for bit.
     assert np.array_equal(metal[1], metal[0][1:2]), "one-row result differs"
@@ -177,8 +178,8 @@ if sys.platform == "darwin":
     path.write_text(
         HEAD + READS +
         'let token = grant(capability("gpu"), "use");\n'
-        'let w = to_device(w0, "metal", token);\nlet s = to_device(s0, "metal", token);\n'
-        'let b = to_device(b0, "metal", token);\nlet gx = to_device(x, "metal", token);\n'
+        'let w = to_device(w0, "gpu", token);\nlet s = to_device(s0, "gpu", token);\n'
+        'let b = to_device(b0, "gpu", token);\nlet gx = to_device(x, "gpu", token);\n'
         'let i = 0;\nlet y = gx;\n'
         'while (i < 20) { y = affine_matmul(gx, w, s, b); i = i + 1; }\n'
         'print(shape(to_cpu(y)));\n'
@@ -207,7 +208,7 @@ if metal:
     # Metal sums in f32 per group as scale * sum(x q) + bias * sum(x): the frozen sum bound.
     tiny = 2 * float(np.finfo(np.float32).tiny)
     checks += [
-        ("metal", metal[0], dense_ref, (N + 4) * U * dense_terms + tiny),
+        (BACKEND, metal[0], dense_ref, (N + 4) * U * dense_terms + tiny),
         ("metal experts", metal[2], expert_ref, (N + 4) * U * expert_terms + tiny),
         ("metal per-slot", metal[3], per_slot_ref, (N + 4) * U * per_slot_terms + tiny),
     ]

@@ -305,56 +305,11 @@ impl ResidentBuffer {
         outcome
     }
 
-    /// Queues one dispatch (D046) writing a new buffer; `None` when the operation is not
-    /// supported on CUDA or its sizes do not fit the kernel.
+    /// Queues one dispatch (D046) writing a new buffer; `None` when the operation is refused
+    /// (the checks shared with Metal in metal.rs) or the device cannot run it.
     pub(crate) fn compute(a: &Self, op: Op<'_>, keep: Vec<Keep>) -> Option<Self> {
         let d = current()?;
-        let (name, count, unit) = match op {
-            Op::Matmul(b, m, k, n) => {
-                if [m, k, n].iter().any(|v| *v > u32::MAX as usize)
-                    || a.len != m.checked_mul(k)?.checked_mul(4)?
-                    || b.len != k.checked_mul(n)?.checked_mul(4)?
-                {
-                    return None;
-                }
-                ("sgemm", m.checked_mul(n)?, 4)
-            }
-            Op::Unary(code, n) => {
-                if !matches!(code, 0 | 2 | 3) || a.len != n.checked_mul(4)? {
-                    return None;
-                }
-                ("resident_unary", n, 4)
-            }
-            Op::Binary(b, p) => {
-                let ndim = *p.get(1)? as usize;
-                if p.len() != 4 + 3 * ndim || p[0] > 3 || p.len() > 100 {
-                    return None;
-                }
-                // The kernel indexes raw buffers; prove every view stays inside its buffer.
-                for (buffer, offset, strides) in [
-                    (a, p[2], &p[4 + ndim..4 + 2 * ndim]),
-                    (b, p[3], &p[4 + 2 * ndim..]),
-                ] {
-                    let last = p[4..4 + ndim].iter().zip(strides).try_fold(
-                        offset as u64,
-                        |end, (&s, &stride)| {
-                            end.checked_add((s as u64).checked_sub(1)? * stride as u64)
-                        },
-                    )?;
-                    if last.checked_add(1)?.checked_mul(4)? > buffer.len as u64 {
-                        return None;
-                    }
-                }
-                let count = p[4..4 + ndim]
-                    .iter()
-                    .try_fold(1usize, |total, &s| total.checked_mul(s as usize))?;
-                ("resident_binary", count, 4)
-            }
-            _ => return None,
-        };
-        if count > u32::MAX as usize {
-            return None;
-        }
+        let (count, unit) = super::op_count(&op)?;
         let bytes = count.checked_mul(unit)?;
         let output = d.alloc(bytes)?;
         let mut out = ResidentBuffer {
@@ -364,7 +319,7 @@ impl ResidentBuffer {
             ready: OnceLock::new(),
         };
         let mut checks: Vec<(Arc<Fence>, usize)> = Vec::new();
-        for input in op_inputs(a, &op) {
+        for input in super::op_inputs(a, &op) {
             for (fence, slot) in &input.checks {
                 merge_check(&mut checks, fence, *slot);
             }
@@ -373,65 +328,295 @@ impl ResidentBuffer {
             out.checks = checks;
             return Some(out);
         }
-        let function = d.function(name)?;
-        let n = count as u32;
-        let linear = (count.div_ceil(256) as u32, 1, 256);
-        let (fence, slot) = enqueue(d, keep, |status| {
-            let mut a_ptr = a.ptr;
-            let mut out_ptr = output;
-            let mut status_ptr = status;
-            let mut n = n;
-            match op {
-                Op::Matmul(b, m, k, nn) => {
-                    let mut b_ptr = b.ptr;
-                    let (mut m, mut k, mut nn) = (m as u32, k as u32, nn as u32);
-                    let mut args: [*mut c_void; 6] = [
-                        &mut a_ptr as *mut _ as *mut c_void,
-                        &mut b_ptr as *mut _ as *mut c_void,
-                        &mut out_ptr as *mut _ as *mut c_void,
-                        &mut m as *mut _ as *mut c_void,
-                        &mut k as *mut _ as *mut c_void,
-                        &mut nn as *mut _ as *mut c_void,
-                    ];
-                    launch(
-                        d,
-                        function,
-                        (m.div_ceil(16), nn.div_ceil(16), 1),
-                        (16, 16, 1),
-                        &mut args,
-                    )
-                }
-                Op::Unary(code, _) => {
-                    let mut code = code;
-                    let mut args: [*mut c_void; 5] = [
-                        &mut a_ptr as *mut _ as *mut c_void,
-                        &mut out_ptr as *mut _ as *mut c_void,
-                        &mut n as *mut _ as *mut c_void,
-                        &mut status_ptr as *mut _ as *mut c_void,
-                        &mut code as *mut _ as *mut c_void,
-                    ];
-                    launch(d, function, (linear.0, 1, 1), (linear.2, 1, 1), &mut args)
-                }
-                Op::Binary(b, p) => {
-                    let mut b_ptr = b.ptr;
-                    let mut params = [0u32; 100];
-                    params[..p.len()].copy_from_slice(p);
-                    let mut args: [*mut c_void; 6] = [
-                        &mut a_ptr as *mut _ as *mut c_void,
-                        &mut b_ptr as *mut _ as *mut c_void,
-                        &mut out_ptr as *mut _ as *mut c_void,
-                        &mut params as *mut _ as *mut c_void,
-                        &mut status_ptr as *mut _ as *mut c_void,
-                        &mut n as *mut _ as *mut c_void,
-                    ];
-                    launch(d, function, (linear.0, 1, 1), (linear.2, 1, 1), &mut args)
-                }
-                _ => false,
-            }
-        })?;
+        if count > u32::MAX as usize {
+            return None;
+        }
+        let name = super::op_kernel(a, &op, count)?;
+        // Split attention's partials and the D047/D049 address tables: device memory freed once
+        // the batch completes.
+        let scratch = op.scratch_bytes();
+        let partial = if scratch > 0 {
+            Some(d.alloc(scratch)?)
+        } else {
+            None
+        };
+        let table = address_table(d, &op);
+        let result =
+            launches(d, name, a, &op, output, count as u32, partial, table).and_then(|launches| {
+                enqueue(d, keep, |status| {
+                    launches
+                        .into_iter()
+                        .all(|(function, mut args, grid, block)| {
+                            if let Some(at) = args.status {
+                                args.values[at] = Box::new([status]);
+                            }
+                            launch(d, function, grid, block, &mut args.pointers())
+                        })
+                })
+            });
+        for ptr in partial.into_iter().chain(table.flatten()) {
+            release(d, ptr);
+        }
+        let (fence, slot) = result?;
         merge_check(&mut checks, &fence, slot);
         out.checks = checks;
         Some(out)
+    }
+}
+
+/// Kernel arguments, each in its own allocation so its address is stable until the launch. A
+/// value is stored in 8-byte words, little-endian, so pointers, u32s and `Params` all fit.
+#[derive(Default)]
+struct Args {
+    values: Vec<Box<[u64]>>,
+    /// Where the batch's status word goes, filled in when the dispatch is queued.
+    status: Option<usize>,
+}
+
+impl Args {
+    fn ptr(mut self, p: CuPtr) -> Self {
+        self.values.push(Box::new([p]));
+        self
+    }
+
+    fn u32(mut self, v: u32) -> Self {
+        self.values.push(Box::new([v as u64]));
+        self
+    }
+
+    fn status(mut self) -> Self {
+        self.status = Some(self.values.len());
+        self.ptr(0)
+    }
+
+    /// The kernels' `Params`: 100 u32 words by value.
+    fn params(mut self, p: &[u32]) -> Option<Self> {
+        if p.len() > 100 {
+            return None;
+        }
+        let mut words = [0u64; 50];
+        for (i, v) in p.iter().enumerate() {
+            words[i / 2] |= (*v as u64) << (32 * (i % 2));
+        }
+        self.values.push(Box::new(words));
+        Some(self)
+    }
+
+    fn pointers(&mut self) -> Vec<*mut c_void> {
+        self.values
+            .iter_mut()
+            .map(|b| b.as_mut_ptr() as *mut c_void)
+            .collect()
+    }
+}
+
+/// D047/D049: the device addresses the kernel reaches listed buffers through, in a new
+/// allocation. `None` when the operation needs no table; `Some(None)` when it could not be
+/// allocated.
+fn address_table(d: &Driver, op: &Op<'_>) -> Option<Option<CuPtr>> {
+    let addresses: Vec<u64> = match *op {
+        Op::Attention(_, _, _, half, p, blocks) if !blocks.is_empty() => {
+            // Each 256-key slice's first key and value row.
+            let row_bytes = (p[2] * p[3] * if half { 2 } else { 4 }) as u64;
+            let mut table = Vec::new();
+            for (bk, bv) in blocks {
+                let rows = bk.len as u64 / row_bytes;
+                for start in (0..rows).step_by(256) {
+                    table.push(bk.ptr + start * row_bytes);
+                    table.push(bv.ptr + start * row_bytes);
+                }
+            }
+            table
+        }
+        Op::Gptq(.., list) if !list.is_empty() => list
+            .iter()
+            .flat_map(|(q, s, b)| [q.ptr, s.ptr].into_iter().chain(b.map(|b| b.ptr)))
+            .collect(),
+        _ => return None,
+    };
+    let Some(ptr) = d.alloc(addresses.len() * 8) else {
+        return Some(None);
+    };
+    // No work has seen this allocation yet.
+    unsafe { std::ptr::copy_nonoverlapping(addresses.as_ptr(), ptr as *mut u64, addresses.len()) };
+    Some(Some(ptr))
+}
+
+type Launch = (Handle, Args, (u32, u32, u32), (u32, u32, u32));
+
+/// The kernel launches of one dispatch, in Metal's buffer order; `None` when a table it needs
+/// was not allocated or its parameters do not fit.
+#[allow(clippy::too_many_arguments)]
+fn launches(
+    d: &Driver,
+    name: &'static str,
+    a: &ResidentBuffer,
+    op: &Op<'_>,
+    output: CuPtr,
+    n: u32,
+    partial: Option<CuPtr>,
+    table: Option<Option<CuPtr>>,
+) -> Option<Vec<Launch>> {
+    let function = d.function(name)?;
+    let table = match table {
+        Some(table) => table?,
+        None => 0,
+    };
+    // 256-thread groups over `groups`, or one thread per output element.
+    let groups = |args: Args, groups: usize, threads: u32| -> Option<Vec<Launch>> {
+        Some(vec![(
+            function,
+            args,
+            (u32::try_from(groups).ok()?, 1, 1),
+            (threads, 1, 1),
+        )])
+    };
+    let linear = |args: Args| groups(args, (n as usize).div_ceil(256), 256);
+    let base = Args::default().ptr(a.ptr);
+    match *op {
+        Op::Matmul(b, m, k, nn) => {
+            let args = base
+                .ptr(b.ptr)
+                .ptr(output)
+                .u32(m as u32)
+                .u32(k as u32)
+                .u32(nn as u32);
+            let grid = (
+                u32::try_from(m.div_ceil(16)).ok()?,
+                u32::try_from(nn.div_ceil(16)).ok()?,
+                1,
+            );
+            Some(vec![(function, args, grid, (16, 16, 1))])
+        }
+        Op::Unary(code, _) => linear(base.ptr(output).u32(n).status().u32(code)),
+        Op::Reduce(code, rows, k, inner) => {
+            let args = base
+                .ptr(output)
+                .params(&[code, k as u32, inner as u32])?
+                .status();
+            if name == "resident_reduce_narrow" {
+                groups(args.u32(rows as u32), rows.div_ceil(256), 256)
+            } else {
+                // The group reduction assumes exactly 256 threads per row.
+                groups(args, rows, 256)
+            }
+        }
+        Op::Binary(b, p) => linear(base.ptr(b.ptr).ptr(output).params(p)?.status().u32(n)),
+        Op::Gather(ids, rows, words) => linear(
+            base.ptr(ids.ptr)
+                .ptr(output)
+                .params(&[rows as u32, words as u32])?
+                .status()
+                .u32(n),
+        ),
+        Op::CastF16(_) | Op::CastF32F16(_) => linear(base.ptr(output).u32(n)),
+        Op::Attention(k, v, positions, _, p, blocks) => {
+            let params = [
+                p[0],
+                p[1],
+                p[2],
+                p[3],
+                p[4],
+                usize::from(!blocks.is_empty()),
+            ]
+            .map(|value| value as u32);
+            let args = base
+                .ptr(k.ptr)
+                .ptr(v.ptr)
+                .ptr(positions.ptr)
+                .ptr(partial.unwrap_or(output))
+                .params(&params)?
+                .ptr(table);
+            // One group per (query, head, slice) when split, per (query, KV head) for grouped
+            // heads, otherwise per (query, head).
+            let count = if partial.is_some() {
+                p[0] * p[1] * p[4].div_ceil(256)
+            } else if p[1] / p[2] <= 8 {
+                p[0] * p[2]
+            } else {
+                p[0] * p[1]
+            };
+            let mut all = groups(args, count, 256)?;
+            if let Some(partial) = partial {
+                // The stream runs the combine after the split.
+                let combine = Args::default()
+                    .ptr(partial)
+                    .ptr(positions.ptr)
+                    .ptr(output)
+                    .params(&params)?;
+                all.push((
+                    d.function("resident_attention_combine")?,
+                    combine,
+                    (n.div_ceil(256), 1, 1),
+                    (256, 1, 1),
+                ));
+            }
+            Some(all)
+        }
+        Op::Rope(t, tokens, heads, pairs) => linear(base.ptr(t.ptr).ptr(output).params(&[
+            tokens as u32,
+            heads as u32,
+            pairs as u32,
+        ])?),
+        Op::Strided(p) => linear(base.ptr(output).params(p)?.u32(n)),
+        Op::Concat(b, outer, a_words, b_words) => linear(
+            base.ptr(b.ptr)
+                .ptr(output)
+                .params(&[outer as u32, a_words as u32, b_words as u32])?
+                .u32(n),
+        ),
+        // One warp per output, eight per 256-thread group.
+        Op::MatmulF16T(w, tokens, k, nn) | Op::MatmulF32T(w, tokens, k, nn) => groups(
+            base.ptr(w.ptr)
+                .ptr(output)
+                .params(&[tokens as u32, k as u32, nn as u32])?,
+            (tokens * nn).div_ceil(8),
+            256,
+        ),
+        Op::Gptq(qweight, scales, biases, slots, p, list) => {
+            let mut params = [0u32; 7];
+            for (param, v) in params.iter_mut().zip(p) {
+                *param = v as u32;
+            }
+            params[6] = u32::from(!list.is_empty());
+            let args = base
+                .ptr(qweight.ptr)
+                .ptr(scales.ptr)
+                .ptr(output)
+                .params(&params)?
+                // The dense form never reads slots.
+                .ptr(slots.unwrap_or(a).ptr)
+                .status()
+                .ptr(table);
+            let args = match biases {
+                Some(b) => args.ptr(b.ptr),
+                None => args,
+            };
+            // GPTQ: 16 outputs per 256-thread group when m is a multiple of 4, otherwise 32.
+            // Affine (D052): 8 outputs per 64-thread group.
+            let (per_group, threads) = match (biases.is_some(), p[2] % 4 == 0) {
+                (true, _) => (8, 64),
+                (false, true) => (16, 256),
+                (false, false) => (32, 256),
+            };
+            groups(args, p[0] * p[3].max(1) * p[2].div_ceil(per_group), threads)
+        }
+        // One warp per row up to 4,096 wide; otherwise 256 threads per row.
+        Op::Topk(rows, width, k, indices) => groups(
+            base.ptr(output)
+                .params(&[rows as u32, width as u32, k as u32, u32::from(indices)])?
+                .status(),
+            rows,
+            if width <= 4096 { 32 } else { 256 },
+        ),
+        Op::RmsNorm(w, rows, nn, eps, half) => groups(
+            base.ptr(w.ptr)
+                .ptr(output)
+                .params(&[nn as u32, eps, u32::from(half)])?,
+            rows,
+            256,
+        ),
+        Op::SiluMul(u, _) => linear(base.ptr(u.ptr).ptr(output).u32(n)),
     }
 }
 
@@ -458,15 +643,6 @@ fn launch(
         )
     };
     status == SUCCESS
-}
-
-/// The inputs a dispatch reads.
-fn op_inputs<'a>(a: &'a ResidentBuffer, op: &Op<'a>) -> Vec<&'a ResidentBuffer> {
-    let mut inputs = vec![a];
-    if let Op::Matmul(b, ..) | Op::Binary(b, _) = *op {
-        inputs.push(b);
-    }
-    inputs
 }
 
 /// One batch of up to 64 dispatches: their status words, the event recorded after the last one

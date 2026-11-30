@@ -54,7 +54,7 @@ def program(max_new):
     source = (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (ROOT / "tests/qwen/qwen_model.lana").read_text()
     return source + (
         'let token = grant(capability("gpu"), "use");\n'
-        'let dev = "metal";\n'
+        'let dev = "gpu";\n'
         f"let loaded = qwen_load_model({json.dumps(str(PATH))}, {LAYERS}, dev, token, {STREAM});\n"
         "let layers = loaded[0];\n"
         "let m = loaded[1];\n"

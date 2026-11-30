@@ -31,11 +31,12 @@ except ImportError:
     sys.exit(0)
 
 from qwen import reference
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-qwen-layer-"))
-METAL = sys.platform == "darwin"
+METAL = GPU
 MODE = sys.argv[2] if len(sys.argv) > 2 else "small"
 assert MODE in ("small", "full", "real"), MODE
 FULL, REAL = MODE != "small", MODE == "real"  # real runs at full size
@@ -92,7 +93,7 @@ TRACE = ["h", "q", "k", "v", "qn", "kn", "qr", "kr", "keys", "values", "attentio
 
 
 def putter(device):
-    return (lambda e: f'to_device({e}, "metal", token)') if device == "metal" else (lambda e: e)
+    return (lambda e: f'to_device({e}, "gpu", token)') if device == BACKEND else (lambda e: e)
 
 
 def preamble(device):
@@ -212,7 +213,7 @@ W, F, expert = LAYER.W, LAYER.F, LAYER.expert
 
 
 finals = {}
-for device in ["cpu", "metal"] if METAL else ["cpu"]:
+for device in ["cpu", BACKEND] if METAL else ["cpu"]:
     lines = run(program(device)).stdout.strip().splitlines()
     calls = ["prefill"] + [f"decode{i}" for i in range(DECODE)] + ["whole"]
     assert len(lines) == len(calls) * len(TRACE) + 1 and lines[-1] == device, (device, len(lines), lines[-1])
@@ -242,7 +243,7 @@ for device in ["cpu", "metal"] if METAL else ["cpu"]:
     cached = np.concatenate([traces["prefill"]["out"]] + [traces[f"decode{i}"]["out"] for i in range(DECODE)])
     same = np.array_equal(cached, whole)
     assert np.array_equal(traces[f"decode{DECODE - 1}"]["keys"], whole_keys := traces["whole"]["keys"]), device
-    if device == "metal":
+    if device == BACKEND:
         # Every Metal kernel computes each row on its own, so cached decoding is bit-identical.
         assert same, "metal: cached decoding differs from the whole sequence"
     else:
@@ -259,7 +260,7 @@ for device in ["cpu", "metal"] if METAL else ["cpu"]:
 
 if METAL:
     # Residency: prefill and three decode steps, printing only the final output.
-    stats = run(program("metal", trace=False), "--stats")
+    stats = run(program(BACKEND, trace=False), "--stats")
     device_totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", stats.stderr).group(1))["device"]
     weight_bytes = sum(a.nbytes for a in weights.values())
     # Reads: the KV range check reads back each token's largest square for each of the two
@@ -268,15 +269,16 @@ if METAL:
     printed = (PREFILL + DECODE) * H
     assert device_totals["reads"] == 2 * (PREFILL + DECODE) + 3 * (PREFILL + DECODE) + printed, device_totals
     # Waits: a direct qwen_layer call (no trace["ranges"]) checks the KV range after attention,
-    # then the print waits for the MoE half: two per call, 1 + DECODE calls.
-    assert device_totals["waits"] == 2 * (1 + DECODE), device_totals
+    # then the print waits for the MoE half: at most two per call, 1 + DECODE calls. A wait counts
+    # only when the device has not finished yet, so a fast device waits fewer times.
+    assert 0 < device_totals["waits"] <= 2 * (1 + DECODE), device_totals
     # Uploads beyond the weights: inputs, positions, rope tables and scalar operands only.
     extra = device_totals["upload_bytes"] - weight_bytes
     assert 0 <= extra < 0.01 * weight_bytes, (device_totals, weight_bytes)
-    print(f"qwen layer metal residency: {device_totals}; {extra} bytes uploaded beyond {weight_bytes} of weights")
+    print(f"qwen layer {BACKEND} residency: {device_totals}; {extra} bytes uploaded beyond {weight_bytes} of weights")
     peak = re.search(r"(\d+)\s+maximum resident set size", stats.stderr)
     if peak:
-        print(f"qwen layer metal peak resident set: {int(peak.group(1)) / 2**20:.0f} MiB "
+        print(f"qwen layer {BACKEND} peak resident set: {int(peak.group(1)) / 2**20:.0f} MiB "
               f"under --memory-limit-mib 1024 (weights {weight_bytes / 2**20:.0f} MiB)")
 if not FULL:
     # Repeated execution: work per step is constant, and memory is bounded. The long run must fit
@@ -294,17 +296,21 @@ if not FULL:
     def resident_set(device, steps):
         path = WORK / "layer.lana"
         path.write_text(repeat_program(device, steps, 1))
-        result = subprocess.run(["/usr/bin/time", "-l", CLI, "run", str(path)], capture_output=True, text=True,
+        # macOS time -l reports bytes; GNU time -v reports kilobytes.
+        flag = "-l" if sys.platform == "darwin" else "-v"
+        result = subprocess.run(["/usr/bin/time", flag, CLI, "run", str(path)], capture_output=True, text=True,
                                 timeout=900)
         assert result.returncode == 0, result.stderr[-400:]
-        return int(re.search(r"(\d+)\s+maximum resident set size", result.stderr).group(1))
+        if sys.platform == "darwin":
+            return int(re.search(r"(\d+)\s+maximum resident set size", result.stderr).group(1))
+        return 1024 * int(re.search(r"Maximum resident set size \(kbytes\): (\d+)", result.stderr).group(1))
 
-    for device in ["cpu", "metal"] if METAL else ["cpu"]:
+    for device in ["cpu", BACKEND] if METAL else ["cpu"]:
         measured = {n: stats_of(run(repeat_program(device, n, 1), "--stats")) for n in (8, 16, 64)}
         (_, d8), (_, d16), (_, d64) = measured[8], measured[16], measured[64]
         for key in ("dispatches", "reads", "uploads", "upload_bytes"):
             assert d64[key] - d16[key] == 6 * (d16[key] - d8[key]), (device, key, d8, d16, d64)
-        short, long = (32, 128) if device == "metal" else (128, 512)
+        short, long = (32, 128) if device == BACKEND else (128, 512)
         low, high = 4, 64  # binary search: the smallest cap that fits the short run
         while low < high:
             mid = (low + high) // 2
@@ -312,10 +318,10 @@ if not FULL:
         assert fits(device, long, low), f"{device}: {long} steps need more than the {low} MiB that {short} need"
         print(f"qwen layer {device} repeat: {short} and {long} decode steps both fit in {low} MiB; "
               f"{d16['dispatches'] - d8['dispatches']} dispatches per 8 steps, constant")
-        if device == "metal":
+        if device == BACKEND:
             growth = resident_set(device, 128) - resident_set(device, 32)
-            assert growth < 16 * 2**20, f"metal: peak resident set grew {growth} bytes from 32 to 128 steps"
-            print(f"qwen layer metal repeat: peak resident set +{growth / 2**20:.1f} MiB from 32 to 128 steps")
+            assert growth < 16 * 2**20, f"{device}: peak resident set grew {growth} bytes from 32 to 128 steps"
+            print(f"qwen layer {device} repeat: peak resident set +{growth / 2**20:.1f} MiB from 32 to 128 steps")
 if FULL and not REAL:
     # The cap is enforced: a limit below the weights fails cleanly with LANA_ERR_OOM, not a crash.
     path = WORK / "layer.lana"
@@ -328,12 +334,12 @@ if FULL and not REAL:
         # through the prefill and DECODE one-token steps. Measures time, peak memory and the
         # smallest whole-MiB cap that fits; the full-model budget multiplies the weights by 48.
         import time
-        path.write_text(repeat_program("metal", DECODE, 48))
+        path.write_text(repeat_program(BACKEND, DECODE, 48))
         began = time.monotonic()
         depth = subprocess.run(["/usr/bin/time", "-l", CLI, "run", str(path), "--memory-limit-mib", "1024", "--stats"],
                                capture_output=True, text=True, timeout=3600)
         seconds = time.monotonic() - began
-        assert depth.returncode == 0 and depth.stdout.strip().splitlines()[-1] == "metal", depth.stderr[-600:]
+        assert depth.returncode == 0 and depth.stdout.strip().splitlines()[-1] == BACKEND, depth.stderr[-600:]
         out = np.array(json.loads(depth.stdout.strip().splitlines()[0]))
         assert out.shape == (1, H) and np.isfinite(out).all(), out.shape
         live, totals = stats_of(depth)

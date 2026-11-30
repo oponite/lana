@@ -50,7 +50,7 @@ mod imp {
     use metal::objc::{msg_send, sel, sel_impl};
     use metal::*;
 
-    use super::{attention_tile, Keep, Op};
+    use super::{attention_tile, op_count, op_inputs, op_kernel, Keep, Op};
 
     // The binding's non-null return type aborts on allocation failure.
     #[allow(unexpected_cfgs)]
@@ -246,61 +246,7 @@ mod imp {
         #[allow(unexpected_cfgs)]
         fn compute_in_pool(a: &Self, op: Op<'_>, keep: Vec<Keep>) -> Option<Self> {
             let (device, _) = pipeline()?;
-            let count = match op {
-                Op::Matmul(_, m, _, n) => m.checked_mul(n)?,
-                Op::Unary(_, n) => n,
-                Op::Reduce(code, rows, k, _) => {
-                    if code == 4 {
-                        rows.checked_mul(k)?
-                    } else {
-                        rows
-                    }
-                }
-                Op::Binary(_, p) => {
-                    let ndim = *p.get(1)? as usize;
-                    p.get(4..4 + ndim)?
-                        .iter()
-                        .try_fold(1usize, |total, &s| total.checked_mul(s as usize))?
-                }
-                Op::Gather(ids, _, words) => (ids.len / 4).checked_mul(words)?,
-                Op::CastF16(n) | Op::CastF32F16(n) => n,
-                Op::Attention(_, _, _, _, [tokens, heads, _, d, _], _) => {
-                    tokens.checked_mul(heads)?.checked_mul(d)?
-                }
-                Op::Rope(_, tokens, heads, pairs) => tokens
-                    .checked_mul(heads)?
-                    .checked_mul(pairs)?
-                    .checked_mul(2)?,
-                Op::Concat(_, outer, a_words, b_words) => {
-                    outer.checked_mul(a_words.checked_add(b_words)?)?
-                }
-                Op::MatmulF16T(_, tokens, _, n) | Op::MatmulF32T(_, tokens, _, n) => {
-                    tokens.checked_mul(n)?
-                }
-                Op::Gptq(_, _, _, _, [tokens, _, m, k, _, _], _) => {
-                    tokens.checked_mul(k.max(1))?.checked_mul(m)?
-                }
-                Op::Topk(rows, _, k, _) => rows.checked_mul(k)?,
-                Op::RmsNorm(_, rows, n, _, _) => rows.checked_mul(n)?,
-                Op::SiluMul(_, n) => n,
-                Op::Strided(p) => {
-                    let ndim = *p.get(1)? as usize;
-                    p.get(3..3 + ndim)?
-                        .iter()
-                        .try_fold(*p.first()? as usize, |total, &s| {
-                            total.checked_mul(s as usize)
-                        })?
-                }
-            };
-            // Gather, concat and the strided copy count 16-bit words; every other output is f32.
-            let unit = if matches!(
-                op,
-                Op::Gather(..) | Op::CastF32F16(_) | Op::Concat(..) | Op::Strided(_)
-            ) {
-                2
-            } else {
-                4
-            };
+            let (count, unit) = op_count(&op)?;
             let bytes = count.checked_mul(unit)?;
             let output = unsafe { checked_buffer(device, bytes.max(4) as u64, std::ptr::null()) }?;
             #[cfg(test)]
@@ -324,318 +270,8 @@ mod imp {
             if count > u32::MAX as usize {
                 return None;
             }
-            let (name, b) = match op {
-                Op::Matmul(b, m, k, n) => {
-                    if [m, k, n].iter().any(|v| *v > u32::MAX as usize)
-                        || a.len != m.checked_mul(k)?.checked_mul(4)?
-                        || b.len != k.checked_mul(n)?.checked_mul(4)?
-                    {
-                        return None;
-                    }
-                    ("sgemm", Some(b))
-                }
-                Op::Unary(code, n) => {
-                    if !matches!(code, 0 | 2 | 3) || a.len != n.checked_mul(4)? {
-                        return None;
-                    }
-                    ("resident_unary", None)
-                }
-                Op::Reduce(code, rows, k, inner) => {
-                    // Softmax writes rows in place, so it reduces only the last axis.
-                    if code > 4
-                        || inner == 0
-                        || (code == 4 && inner != 1)
-                        || rows % inner != 0
-                        || k > u32::MAX as usize
-                        || inner > u32::MAX as usize
-                        || a.len != rows.checked_mul(k)?.checked_mul(4)?
-                    {
-                        return None;
-                    }
-                    // Short rows take one thread per output (the MoE combine has k = 8).
-                    if k <= 32 && code != 4 {
-                        ("resident_reduce_narrow", None)
-                    } else {
-                        ("resident_reduce", None)
-                    }
-                }
-                Op::Binary(b, p) => {
-                    // The kernel indexes raw buffers; prove every view stays inside its buffer.
-                    let ndim = p[1] as usize;
-                    if p.len() != 4 + 3 * ndim || p[0] > 3 {
-                        return None;
-                    }
-                    for (buffer, offset, strides) in [
-                        (a, p[2], &p[4 + ndim..4 + 2 * ndim]),
-                        (b, p[3], &p[4 + 2 * ndim..]),
-                    ] {
-                        let last = p[4..4 + ndim]
-                            .iter()
-                            .zip(strides)
-                            .try_fold(offset as u64, |end, (&s, &stride)| {
-                                end.checked_add((s as u64 - 1) * stride as u64)
-                            })?;
-                        if last.checked_add(1)?.checked_mul(4)? > buffer.len as u64 {
-                            return None;
-                        }
-                    }
-                    ("resident_binary", Some(b))
-                }
-                Op::Gather(ids, rows, words) => {
-                    if rows > 1 << 24
-                        || ids.len / 4 >= 1 << 30
-                        || a.len != rows.checked_mul(words)?.checked_mul(2)?
-                    {
-                        return None;
-                    }
-                    ("resident_gather", Some(ids))
-                }
-                Op::CastF16(n) => {
-                    if a.len != n.checked_mul(2)? {
-                        return None;
-                    }
-                    ("resident_cast_f16_f32", None)
-                }
-                Op::CastF32F16(n) => {
-                    if a.len != n.checked_mul(4)? {
-                        return None;
-                    }
-                    ("resident_cast_f32_f16", None)
-                }
-                Op::Attention(
-                    k,
-                    v,
-                    positions,
-                    half,
-                    [tokens, heads, kv_heads, d, keys],
-                    blocks,
-                ) => {
-                    // The kernel holds one output dimension per thread and indexes groups with u32.
-                    let row_bytes =
-                        kv_heads
-                            .checked_mul(d)?
-                            .checked_mul(if half { 2 } else { 4 })?;
-                    // D049: blocks hold the keys in order; each slice of 256 keys lies in one
-                    // block, so every block but the last holds a multiple of 256 rows.
-                    let rows_ok = if blocks.is_empty() {
-                        k.len == keys.checked_mul(row_bytes)? && v.len == k.len
-                    } else {
-                        let mut total = 0usize;
-                        let mut ok = true;
-                        for (i, (bk, bv)) in blocks.iter().enumerate() {
-                            let rows = bk.len / row_bytes.max(1);
-                            ok &= bk.len == bv.len
-                                && bk.len == rows * row_bytes
-                                && (i + 1 == blocks.len() || rows % 256 == 0);
-                            total = total.checked_add(rows)?;
-                        }
-                        ok && total == keys
-                            && std::ptr::eq(k, blocks[0].0)
-                            && std::ptr::eq(v, blocks[0].1)
-                    };
-                    if d > 256
-                        || kv_heads == 0
-                        || heads % kv_heads != 0
-                        || tokens
-                            .checked_mul(heads)?
-                            .checked_mul(keys.div_ceil(256).max(1))?
-                            > u32::MAX as usize
-                        || keys.checked_mul(kv_heads)?.checked_mul(d)? > u32::MAX as usize
-                        || a.len != count.checked_mul(4)?
-                        || !rows_ok
-                        || positions.len != tokens.checked_mul(4)?
-                    {
-                        return None;
-                    }
-                    // D051: head sizes 64, 128 and 256 use the matrix units. Otherwise unsplit calls
-                    // take all query heads of a KV head in one group when they fit. The choice
-                    // depends only on the shape and the split, never on the token count.
-                    let split = op.scratch_bytes() > 0;
-                    let grouped = heads / kv_heads <= 8;
-                    let name = match (attention_tile(d), split, grouped, half) {
-                        (true, true, _, true) => match d {
-                            64 => "resident_attention_tile_split_f16_64",
-                            128 => "resident_attention_tile_split_f16_128",
-                            _ => "resident_attention_tile_split_f16_256",
-                        },
-                        (true, true, _, false) => match d {
-                            64 => "resident_attention_tile_split_f32_64",
-                            128 => "resident_attention_tile_split_f32_128",
-                            _ => "resident_attention_tile_split_f32_256",
-                        },
-                        (true, false, _, true) => match d {
-                            64 => "resident_attention_tile_f16_64",
-                            128 => "resident_attention_tile_f16_128",
-                            _ => "resident_attention_tile_f16_256",
-                        },
-                        (true, false, _, false) => match d {
-                            64 => "resident_attention_tile_f32_64",
-                            128 => "resident_attention_tile_f32_128",
-                            _ => "resident_attention_tile_f32_256",
-                        },
-                        (false, true, _, true) => "resident_attention_split_f16",
-                        (false, true, _, false) => "resident_attention_split_f32",
-                        (false, false, true, true) => "resident_attention_heads_f16",
-                        (false, false, true, false) => "resident_attention_heads_f32",
-                        (false, false, false, true) => "resident_attention_f16",
-                        (false, false, false, false) => "resident_attention_f32",
-                    };
-                    (name, Some(k))
-                }
-                Op::Rope(table, tokens, _, pairs) => {
-                    if a.len != count.checked_mul(4)?
-                        || table.len != tokens.checked_mul(pairs)?.checked_mul(8)?
-                    {
-                        return None;
-                    }
-                    ("resident_rope", Some(table))
-                }
-                Op::Strided(p) => {
-                    // The kernel indexes the raw buffer in u32 words; prove the view stays inside it.
-                    let ndim = *p.get(1)? as usize;
-                    if p.len() != 3 + 2 * ndim
-                        || !matches!(p[0], 1 | 2)
-                        || a.len / 2 > u32::MAX as usize
-                    {
-                        return None;
-                    }
-                    let last = p[3..3 + ndim].iter().zip(&p[3 + ndim..]).try_fold(
-                        p[2] as u64,
-                        |end, (&s, &stride)| {
-                            end.checked_add((s as u64).checked_sub(1)? * stride as u64)
-                        },
-                    )?;
-                    if last.checked_add(1)?.checked_mul(2 * p[0] as u64)? > a.len as u64 {
-                        return None;
-                    }
-                    ("resident_strided", None)
-                }
-                Op::Concat(b, outer, a_words, b_words) => {
-                    if a.len != outer.checked_mul(a_words)?.checked_mul(2)?
-                        || b.len != outer.checked_mul(b_words)?.checked_mul(2)?
-                    {
-                        return None;
-                    }
-                    ("resident_concat", Some(b))
-                }
-                Op::MatmulF16T(w, tokens, k, n) => {
-                    // The kernel indexes with u32.
-                    if tokens.checked_mul(k)? > u32::MAX as usize
-                        || n.checked_mul(k)? > u32::MAX as usize
-                        || a.len != tokens.checked_mul(k)?.checked_mul(4)?
-                        || w.len != n.checked_mul(k)?.checked_mul(2)?
-                    {
-                        return None;
-                    }
-                    ("resident_matmul_f16t", Some(w))
-                }
-                Op::MatmulF32T(w, tokens, k, n) => {
-                    // The kernel indexes with u32.
-                    if tokens.checked_mul(k)? > u32::MAX as usize
-                        || n.checked_mul(k)? > u32::MAX as usize
-                        || a.len != tokens.checked_mul(k)?.checked_mul(4)?
-                        || w.len != n.checked_mul(k)?.checked_mul(4)?
-                    {
-                        return None;
-                    }
-                    ("resident_matmul_f32t", Some(w))
-                }
-                Op::Gptq(
-                    qweight,
-                    scales,
-                    biases,
-                    slots,
-                    [tokens, n, m, k, experts, per_slot],
-                    list,
-                ) => {
-                    // The kernel indexes with u32, so every buffer stays below 2^32 elements;
-                    // slot rows stay below 2^30 for the status priority, experts exact in f32.
-                    // D047: a list holds one [n/8, m] and one [n/128, m] buffer per expert, and
-                    // qweight and scales are its first entry. D052: with biases, the weights are
-                    // affine ([m, n/8], scales and biases [m, n/64]) and each entry has biases.
-                    let group = if biases.is_some() { 64 } else { 128 };
-                    let stacked = if list.is_empty() { experts } else { 1 };
-                    let words = stacked.checked_mul(n / 8)?.checked_mul(m)?;
-                    if !list.is_empty()
-                        && (list.len() != experts
-                            || k == 0
-                            || list.iter().any(|(q, s, b)| {
-                                q.len != qweight.len
-                                    || s.len != scales.len
-                                    || b.map(|b| b.len) != biases.map(|b| b.len)
-                            }))
-                    {
-                        return None;
-                    }
-                    let x_rows = if per_slot == 1 {
-                        tokens.checked_mul(k)?
-                    } else {
-                        tokens
-                    };
-                    if n % group != 0
-                        || biases.is_some_and(|b| b.len != scales.len)
-                        || (k == 0) != slots.is_none()
-                        || (k == 0 && experts != 1)
-                        || experts > 1 << 24
-                        || tokens.checked_mul(k)? >= 1 << 30
-                        || per_slot > 1
-                        || (per_slot == 1 && k == 0)
-                        || x_rows.checked_mul(n)? > u32::MAX as usize
-                        || words > u32::MAX as usize
-                        || a.len != x_rows.checked_mul(n)?.checked_mul(4)?
-                        || qweight.len != words.checked_mul(4)?
-                        || scales.len
-                            != stacked
-                                .checked_mul(n / group)?
-                                .checked_mul(m)?
-                                .checked_mul(2)?
-                        || slots.is_some_and(|s| {
-                            Some(s.len) != tokens.checked_mul(k).and_then(|v| v.checked_mul(4))
-                        })
-                    {
-                        return None;
-                    }
-                    if biases.is_some() {
-                        ("resident_affine", Some(qweight))
-                    } else if m % 4 == 0 {
-                        ("resident_gptq4", Some(qweight))
-                    } else {
-                        ("resident_gptq", Some(qweight))
-                    }
-                }
-                Op::Topk(rows, width, k, _) => {
-                    // The kernel indexes rows with u32; positions stay exact in f32.
-                    if width > 1 << 24
-                        || k > width
-                        || rows.checked_mul(width)? > u32::MAX as usize
-                        || a.len != rows.checked_mul(width)?.checked_mul(4)?
-                    {
-                        return None;
-                    }
-                    if width <= 4096 {
-                        ("resident_topk_simd", None)
-                    } else {
-                        ("resident_topk", None)
-                    }
-                }
-                Op::RmsNorm(w, rows, n, _, half) => {
-                    if n == 0
-                        || n > u32::MAX as usize
-                        || rows > u32::MAX as usize
-                        || a.len != count.checked_mul(4)?
-                        || w.len != n.checked_mul(if half { 2 } else { 4 })?
-                    {
-                        return None;
-                    }
-                    ("resident_rms_norm", Some(w))
-                }
-                Op::SiluMul(u, n) => {
-                    if a.len != n.checked_mul(4)? || u.len != a.len {
-                        return None;
-                    }
-                    ("resident_silu_mul", Some(u))
-                }
-            };
+            let name = op_kernel(a, &op, count)?;
+            let b = op_inputs(a, &op).get(1).copied();
             let pipeline = kernel(device, name)?;
             // Split attention's partials: a scratch buffer the queued work keeps until it completes.
             let mut keep = keep;
@@ -1240,42 +876,6 @@ mod imp {
         }
     }
 
-    /// The inputs a dispatch reads.
-    fn op_inputs<'a>(a: &'a ResidentBuffer, op: &Op<'a>) -> Vec<&'a ResidentBuffer> {
-        let mut inputs = vec![a];
-        match *op {
-            Op::Matmul(b, ..)
-            | Op::Binary(b, _)
-            | Op::Gather(b, ..)
-            | Op::Rope(b, ..)
-            | Op::Concat(b, ..)
-            | Op::MatmulF16T(b, ..)
-            | Op::MatmulF32T(b, ..)
-            | Op::RmsNorm(b, ..)
-            | Op::SiluMul(b, _) => inputs.push(b),
-            Op::Attention(k, v, positions, .., blocks) => {
-                inputs.extend([k, v, positions]);
-                inputs.extend(blocks.iter().skip(1).flat_map(|&(bk, bv)| [bk, bv]));
-            }
-            Op::Gptq(qweight, scales, biases, slots, _, list) => {
-                inputs.extend([qweight, scales]);
-                inputs.extend(biases);
-                inputs.extend(slots);
-                for &(q, s, b) in list.iter().skip(1) {
-                    inputs.extend([q, s]);
-                    inputs.extend(b);
-                }
-            }
-            Op::Unary(..)
-            | Op::Reduce(..)
-            | Op::CastF16(_)
-            | Op::CastF32F16(_)
-            | Op::Topk(..)
-            | Op::Strided(_) => {}
-        }
-        inputs
-    }
-
     const SHADER: &str = include_str!("../../../metal/matmul.metal");
 
     // The only shader compile site: fast math off keeps NaN/Inf and rounding per the batch-2 contract.
@@ -1504,6 +1104,401 @@ pub(crate) enum Op<'a> {
     Strided(&'a [u32]),
 }
 
+/// The element count and element size in bytes of an operation's output.
+fn op_count(op: &Op<'_>) -> Option<(usize, usize)> {
+    let count = match *op {
+        Op::Matmul(_, m, _, n) => m.checked_mul(n)?,
+        Op::Unary(_, n) => n,
+        Op::Reduce(code, rows, k, _) => {
+            if code == 4 {
+                rows.checked_mul(k)?
+            } else {
+                rows
+            }
+        }
+        Op::Binary(_, p) => {
+            let ndim = *p.get(1)? as usize;
+            p.get(4..4 + ndim)?
+                .iter()
+                .try_fold(1usize, |total, &s| total.checked_mul(s as usize))?
+        }
+        Op::Gather(ids, _, words) => (ids.len() / 4).checked_mul(words)?,
+        Op::CastF16(n) | Op::CastF32F16(n) => n,
+        Op::Attention(_, _, _, _, [tokens, heads, _, d, _], _) => {
+            tokens.checked_mul(heads)?.checked_mul(d)?
+        }
+        Op::Rope(_, tokens, heads, pairs) => tokens
+            .checked_mul(heads)?
+            .checked_mul(pairs)?
+            .checked_mul(2)?,
+        Op::Concat(_, outer, a_words, b_words) => {
+            outer.checked_mul(a_words.checked_add(b_words)?)?
+        }
+        Op::MatmulF16T(_, tokens, _, n) | Op::MatmulF32T(_, tokens, _, n) => {
+            tokens.checked_mul(n)?
+        }
+        Op::Gptq(_, _, _, _, [tokens, _, m, k, _, _], _) => {
+            tokens.checked_mul(k.max(1))?.checked_mul(m)?
+        }
+        Op::Topk(rows, _, k, _) => rows.checked_mul(k)?,
+        Op::RmsNorm(_, rows, n, _, _) => rows.checked_mul(n)?,
+        Op::SiluMul(_, n) => n,
+        Op::Strided(p) => {
+            let ndim = *p.get(1)? as usize;
+            p.get(3..3 + ndim)?
+                .iter()
+                .try_fold(*p.first()? as usize, |total, &s| {
+                    total.checked_mul(s as usize)
+                })?
+        }
+    };
+    // Gather, concat and the strided copy count 16-bit words; every other output is f32.
+    let unit = if matches!(
+        op,
+        Op::Gather(..) | Op::CastF32F16(_) | Op::Concat(..) | Op::Strided(_)
+    ) {
+        2
+    } else {
+        4
+    };
+    Some((count, unit))
+}
+
+/// D058: an operation's kernel, once its shapes are proven to fit its buffers and the kernel's
+/// u32 indexing; `None` refuses it. Both backends check the same rules; CUDA has no tile kernels.
+fn op_kernel(a: &ResidentBuffer, op: &Op<'_>, count: usize) -> Option<&'static str> {
+    let name = match *op {
+        Op::Matmul(b, m, k, n) => {
+            if [m, k, n].iter().any(|v| *v > u32::MAX as usize)
+                || a.len() != m.checked_mul(k)?.checked_mul(4)?
+                || b.len() != k.checked_mul(n)?.checked_mul(4)?
+            {
+                return None;
+            }
+            "sgemm"
+        }
+        Op::Unary(code, n) => {
+            if !matches!(code, 0 | 2 | 3) || a.len() != n.checked_mul(4)? {
+                return None;
+            }
+            "resident_unary"
+        }
+        Op::Reduce(code, rows, k, inner) => {
+            // Softmax writes rows in place, so it reduces only the last axis.
+            if code > 4
+                || inner == 0
+                || (code == 4 && inner != 1)
+                || rows % inner != 0
+                || k > u32::MAX as usize
+                || inner > u32::MAX as usize
+                || a.len() != rows.checked_mul(k)?.checked_mul(4)?
+            {
+                return None;
+            }
+            // Short rows take one thread per output (the MoE combine has k = 8).
+            if k <= 32 && code != 4 {
+                "resident_reduce_narrow"
+            } else {
+                "resident_reduce"
+            }
+        }
+        Op::Binary(b, p) => {
+            // The kernel indexes raw buffers; prove every view stays inside its buffer.
+            let ndim = p[1] as usize;
+            if p.len() != 4 + 3 * ndim || p[0] > 3 {
+                return None;
+            }
+            for (buffer, offset, strides) in [
+                (a, p[2], &p[4 + ndim..4 + 2 * ndim]),
+                (b, p[3], &p[4 + 2 * ndim..]),
+            ] {
+                let last = p[4..4 + ndim]
+                    .iter()
+                    .zip(strides)
+                    .try_fold(offset as u64, |end, (&s, &stride)| {
+                        end.checked_add((s as u64 - 1) * stride as u64)
+                    })?;
+                if last.checked_add(1)?.checked_mul(4)? > buffer.len() as u64 {
+                    return None;
+                }
+            }
+            "resident_binary"
+        }
+        Op::Gather(ids, rows, words) => {
+            if rows > 1 << 24
+                || ids.len() / 4 >= 1 << 30
+                || a.len() != rows.checked_mul(words)?.checked_mul(2)?
+            {
+                return None;
+            }
+            "resident_gather"
+        }
+        Op::CastF16(n) => {
+            if a.len() != n.checked_mul(2)? {
+                return None;
+            }
+            "resident_cast_f16_f32"
+        }
+        Op::CastF32F16(n) => {
+            if a.len() != n.checked_mul(4)? {
+                return None;
+            }
+            "resident_cast_f32_f16"
+        }
+        Op::Attention(k, v, positions, half, [tokens, heads, kv_heads, d, keys], blocks) => {
+            // The kernel holds one output dimension per thread and indexes groups with u32.
+            let row_bytes = kv_heads
+                .checked_mul(d)?
+                .checked_mul(if half { 2 } else { 4 })?;
+            // D049: blocks hold the keys in order; each slice of 256 keys lies in one
+            // block, so every block but the last holds a multiple of 256 rows.
+            let rows_ok = if blocks.is_empty() {
+                k.len() == keys.checked_mul(row_bytes)? && v.len() == k.len()
+            } else {
+                let mut total = 0usize;
+                let mut ok = true;
+                for (i, (bk, bv)) in blocks.iter().enumerate() {
+                    let rows = bk.len() / row_bytes.max(1);
+                    ok &= bk.len() == bv.len()
+                        && bk.len() == rows * row_bytes
+                        && (i + 1 == blocks.len() || rows % 256 == 0);
+                    total = total.checked_add(rows)?;
+                }
+                ok && total == keys && std::ptr::eq(k, blocks[0].0) && std::ptr::eq(v, blocks[0].1)
+            };
+            if d > 256
+                || kv_heads == 0
+                || heads % kv_heads != 0
+                || tokens
+                    .checked_mul(heads)?
+                    .checked_mul(keys.div_ceil(256).max(1))?
+                    > u32::MAX as usize
+                || keys.checked_mul(kv_heads)?.checked_mul(d)? > u32::MAX as usize
+                || a.len() != count.checked_mul(4)?
+                || !rows_ok
+                || positions.len() != tokens.checked_mul(4)?
+            {
+                return None;
+            }
+            // D051: head sizes 64, 128 and 256 use the matrix units. Otherwise unsplit calls
+            // take all query heads of a KV head in one group when they fit. The choice
+            // depends only on the shape and the split, never on the token count.
+            let split = op.scratch_bytes() > 0;
+            let grouped = heads / kv_heads <= 8;
+            let name = match (attention_tile(d), split, grouped, half) {
+                (true, true, _, true) => match d {
+                    64 => "resident_attention_tile_split_f16_64",
+                    128 => "resident_attention_tile_split_f16_128",
+                    _ => "resident_attention_tile_split_f16_256",
+                },
+                (true, true, _, false) => match d {
+                    64 => "resident_attention_tile_split_f32_64",
+                    128 => "resident_attention_tile_split_f32_128",
+                    _ => "resident_attention_tile_split_f32_256",
+                },
+                (true, false, _, true) => match d {
+                    64 => "resident_attention_tile_f16_64",
+                    128 => "resident_attention_tile_f16_128",
+                    _ => "resident_attention_tile_f16_256",
+                },
+                (true, false, _, false) => match d {
+                    64 => "resident_attention_tile_f32_64",
+                    128 => "resident_attention_tile_f32_128",
+                    _ => "resident_attention_tile_f32_256",
+                },
+                (false, true, _, true) => "resident_attention_split_f16",
+                (false, true, _, false) => "resident_attention_split_f32",
+                (false, false, true, true) => "resident_attention_heads_f16",
+                (false, false, true, false) => "resident_attention_heads_f32",
+                (false, false, false, true) => "resident_attention_f16",
+                (false, false, false, false) => "resident_attention_f32",
+            };
+            name
+        }
+        Op::Rope(table, tokens, _, pairs) => {
+            if a.len() != count.checked_mul(4)?
+                || table.len() != tokens.checked_mul(pairs)?.checked_mul(8)?
+            {
+                return None;
+            }
+            "resident_rope"
+        }
+        Op::Strided(p) => {
+            // The kernel indexes the raw buffer in u32 words; prove the view stays inside it.
+            let ndim = *p.get(1)? as usize;
+            if p.len() != 3 + 2 * ndim || !matches!(p[0], 1 | 2) || a.len() / 2 > u32::MAX as usize
+            {
+                return None;
+            }
+            let last = p[3..3 + ndim]
+                .iter()
+                .zip(&p[3 + ndim..])
+                .try_fold(p[2] as u64, |end, (&s, &stride)| {
+                    end.checked_add((s as u64).checked_sub(1)? * stride as u64)
+                })?;
+            if last.checked_add(1)?.checked_mul(2 * p[0] as u64)? > a.len() as u64 {
+                return None;
+            }
+            "resident_strided"
+        }
+        Op::Concat(b, outer, a_words, b_words) => {
+            if a.len() != outer.checked_mul(a_words)?.checked_mul(2)?
+                || b.len() != outer.checked_mul(b_words)?.checked_mul(2)?
+            {
+                return None;
+            }
+            "resident_concat"
+        }
+        Op::MatmulF16T(w, tokens, k, n) => {
+            // The kernel indexes with u32.
+            if tokens.checked_mul(k)? > u32::MAX as usize
+                || n.checked_mul(k)? > u32::MAX as usize
+                || a.len() != tokens.checked_mul(k)?.checked_mul(4)?
+                || w.len() != n.checked_mul(k)?.checked_mul(2)?
+            {
+                return None;
+            }
+            "resident_matmul_f16t"
+        }
+        Op::MatmulF32T(w, tokens, k, n) => {
+            // The kernel indexes with u32.
+            if tokens.checked_mul(k)? > u32::MAX as usize
+                || n.checked_mul(k)? > u32::MAX as usize
+                || a.len() != tokens.checked_mul(k)?.checked_mul(4)?
+                || w.len() != n.checked_mul(k)?.checked_mul(4)?
+            {
+                return None;
+            }
+            "resident_matmul_f32t"
+        }
+        Op::Gptq(qweight, scales, biases, slots, [tokens, n, m, k, experts, per_slot], list) => {
+            // The kernel indexes with u32, so every buffer stays below 2^32 elements;
+            // slot rows stay below 2^30 for the status priority, experts exact in f32.
+            // D047: a list holds one [n/8, m] and one [n/128, m] buffer per expert, and
+            // qweight and scales are its first entry. D052: with biases, the weights are
+            // affine ([m, n/8], scales and biases [m, n/64]) and each entry has biases.
+            let group = if biases.is_some() { 64 } else { 128 };
+            let stacked = if list.is_empty() { experts } else { 1 };
+            let words = stacked.checked_mul(n / 8)?.checked_mul(m)?;
+            if !list.is_empty()
+                && (list.len() != experts
+                    || k == 0
+                    || list.iter().any(|(q, s, b)| {
+                        q.len() != qweight.len()
+                            || s.len() != scales.len()
+                            || b.map(|b| b.len()) != biases.map(|b| b.len())
+                    }))
+            {
+                return None;
+            }
+            let x_rows = if per_slot == 1 {
+                tokens.checked_mul(k)?
+            } else {
+                tokens
+            };
+            if n % group != 0
+                || biases.is_some_and(|b| b.len() != scales.len())
+                || (k == 0) != slots.is_none()
+                || (k == 0 && experts != 1)
+                || experts > 1 << 24
+                || tokens.checked_mul(k)? >= 1 << 30
+                || per_slot > 1
+                || (per_slot == 1 && k == 0)
+                || x_rows.checked_mul(n)? > u32::MAX as usize
+                || words > u32::MAX as usize
+                || a.len() != x_rows.checked_mul(n)?.checked_mul(4)?
+                || qweight.len() != words.checked_mul(4)?
+                || scales.len()
+                    != stacked
+                        .checked_mul(n / group)?
+                        .checked_mul(m)?
+                        .checked_mul(2)?
+                || slots.is_some_and(|s| {
+                    Some(s.len()) != tokens.checked_mul(k).and_then(|v| v.checked_mul(4))
+                })
+            {
+                return None;
+            }
+            if biases.is_some() {
+                "resident_affine"
+            } else if m % 4 == 0 {
+                "resident_gptq4"
+            } else {
+                "resident_gptq"
+            }
+        }
+        Op::Topk(rows, width, k, _) => {
+            // The kernel indexes rows with u32; positions stay exact in f32.
+            if width > 1 << 24
+                || k > width
+                || rows.checked_mul(width)? > u32::MAX as usize
+                || a.len() != rows.checked_mul(width)?.checked_mul(4)?
+            {
+                return None;
+            }
+            if width <= 4096 {
+                "resident_topk_simd"
+            } else {
+                "resident_topk"
+            }
+        }
+        Op::RmsNorm(w, rows, n, _, half) => {
+            if n == 0
+                || n > u32::MAX as usize
+                || rows > u32::MAX as usize
+                || a.len() != count.checked_mul(4)?
+                || w.len() != n.checked_mul(if half { 2 } else { 4 })?
+            {
+                return None;
+            }
+            "resident_rms_norm"
+        }
+        Op::SiluMul(u, n) => {
+            if a.len() != n.checked_mul(4)? || u.len() != a.len() {
+                return None;
+            }
+            "resident_silu_mul"
+        }
+    };
+    Some(name)
+}
+
+/// The inputs a dispatch reads.
+pub(crate) fn op_inputs<'a>(a: &'a ResidentBuffer, op: &Op<'a>) -> Vec<&'a ResidentBuffer> {
+    let mut inputs = vec![a];
+    match *op {
+        Op::Matmul(b, ..)
+        | Op::Binary(b, _)
+        | Op::Gather(b, ..)
+        | Op::Rope(b, ..)
+        | Op::Concat(b, ..)
+        | Op::MatmulF16T(b, ..)
+        | Op::MatmulF32T(b, ..)
+        | Op::RmsNorm(b, ..)
+        | Op::SiluMul(b, _) => inputs.push(b),
+        Op::Attention(k, v, positions, .., blocks) => {
+            inputs.extend([k, v, positions]);
+            inputs.extend(blocks.iter().skip(1).flat_map(|&(bk, bv)| [bk, bv]));
+        }
+        Op::Gptq(qweight, scales, biases, slots, _, list) => {
+            inputs.extend([qweight, scales]);
+            inputs.extend(biases);
+            inputs.extend(slots);
+            for &(q, s, b) in list.iter().skip(1) {
+                inputs.extend([q, s]);
+                inputs.extend(b);
+            }
+        }
+        Op::Unary(..)
+        | Op::Reduce(..)
+        | Op::CastF16(_)
+        | Op::CastF32F16(_)
+        | Op::Topk(..)
+        | Op::Strided(_) => {}
+    }
+    inputs
+}
+
 /// Largest split-attention partial buffer: calls whose partials would exceed it (long prompts,
 /// which already have many rows to run in parallel) walk the slices in one group per row.
 const ATTENTION_SPLIT_BYTES: usize = 16 << 20;
@@ -1511,7 +1506,7 @@ const ATTENTION_SPLIT_BYTES: usize = 16 << 20;
 /// D051: head sizes the matrix-unit attention kernels are built for.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn attention_tile(d: usize) -> bool {
-    matches!(d, 64 | 128 | 256)
+    cfg!(target_os = "macos") && matches!(d, 64 | 128 | 256)
 }
 
 impl Op<'_> {

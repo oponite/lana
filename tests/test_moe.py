@@ -11,6 +11,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 try:
     import numpy as np
@@ -20,7 +21,7 @@ except ImportError:
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-moe-"))
-METAL = sys.platform == "darwin"
+METAL = GPU
 T, N, I, E, K = 4, 256, 128, 128, 8
 U = 2.0**-24
 TINY = 2 * float(np.finfo(np.float32).tiny)
@@ -67,7 +68,7 @@ DTYPES = {"x": "f32", "router": "f16", **{f"{n}_q": "u32" for n in weights}, **{
 
 
 def program(device):
-    to = (lambda e: f'to_device({e}, "metal", token)') if device == "metal" else (lambda e: e)
+    to = (lambda e: f'to_device({e}, "gpu", token)') if device == BACKEND else (lambda e: e)
     source = HARNESS + 'let token = grant(capability("gpu"), "use");\n'
     for name, dtype in DTYPES.items():
         loaded = f"reshape(load_{dtype}({json.dumps(str(WORK / (name + '.json')))}), {list(files[name].shape)})"
@@ -112,7 +113,7 @@ def per_slot(matrix_name, inputs, slots):
 
 
 results = {}
-for device in ["cpu", "metal"] if METAL else ["cpu"]:
+for device in ["cpu", BACKEND] if METAL else ["cpu"]:
     (WORK / "moe.lana").write_text(program(device))
     result = subprocess.run([CLI, "run", str(WORK / "moe.lana")], capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, (device, result.stderr[-500:])
@@ -170,5 +171,5 @@ for device in ["cpu", "metal"] if METAL else ["cpu"]:
 
 if METAL:
     # Logits have clear gaps here, so both devices select the same experts.
-    assert np.array_equal(results["cpu"][0], results["metal"][0]), "CPU and Metal selected different experts"
+    assert np.array_equal(results["cpu"][0], results[BACKEND][0]), "CPU and Metal selected different experts"
 print("MOE_PASS")

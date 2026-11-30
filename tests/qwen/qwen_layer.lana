@@ -167,7 +167,7 @@ fn qwen_experts(slots, w) {
         i = i + 6;
     }
     let placed = reshape(tensor(renumbered, dtype: "f32"), s);
-    if (stream[3] == "metal") { placed = to_device(placed, "metal", stream[4]); }
+    if (stream[3] != "cpu") { placed = to_device(placed, stream[3], stream[4]); }
     return [placed, [lists[0], lists[1]], [lists[2], lists[3]], [lists[4], lists[5]]];
 }
 

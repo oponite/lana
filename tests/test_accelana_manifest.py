@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 REAL = sys.argv[2:] == ["real"]
@@ -46,7 +47,7 @@ if REAL:
         "while (l < 48) { array_push(counts, array_length(accelana_experts(m, dir, l))); l = l + 1; }\n"
         "print(counts);\n"
         + 'let token = grant(capability("gpu"), "use");\n'
-        'let w = accelana_load_layer(m, dir, 47, "metal", token);\n'
+        'let w = accelana_load_layer(m, dir, 47, "gpu", token);\n'
         'print([shape(w["router"]), shape(w["q_proj"][0]), device(w["o_proj"][2])]);\n'
         + "".join(f"let e = accelana_entry(m, dir, {lana_string(n)});\n"
                   "print(to_cpu(read_tensor(e[0], e[1], e[2], e[3])));\n" for n in samples),
@@ -200,7 +201,7 @@ want = [s * sum((w >> (4 * j)) & 15 for w in w1[r * N // 8:(r + 1) * N // 8] for
 assert json.loads(lines[6]) == [want], (lines[6], want)
 
 # bf16 norms and router converted to f32 at load, on both devices (the router transposed).
-DEVICES = ["cpu", "metal"] if sys.platform == "darwin" else ["cpu"]
+DEVICES = ["cpu", BACKEND] if GPU else ["cpu"]
 for dev in DEVICES:
     result = run(
         f"let dir = {lana_string(MODEL)};\n"
@@ -238,7 +239,7 @@ for dev in DEVICES:
     assert json.loads(lines[11]) == [want], (dev, lines[11], want)
     r = [bf16_value(v) for v in tensors["model.layers.0.mlp.gate.weight"]["data"]]
     assert json.loads(lines[12]) == [[r[0] + 10 * r[1] + 100 * r[2], r[3] + 10 * r[4] + 100 * r[5]]], lines[12]
-    if dev == "metal":
+    if dev == BACKEND:
         # Every weight stayed on the GPU: the CPU read only the printed values.
         totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", result.stderr).group(1))["device"]
         printed = 4 + 4 + 2 + 2 + 6 + M + 2
@@ -312,14 +313,14 @@ for dev in DEVICES:
     assert all(abs(a - b) <= 1e-5 * max(1.0, abs(b)) for a, b in zip(got, want)) and len(got) == V, (dev, got, want)
 
 # D053: the embedding lookup stays on the device; the CPU reads none of its values.
-if "metal" in DEVICES:
+if BACKEND in DEVICES:
     result = run(
         LAYER + MODEL_LANA + f"let dir = {lana_string(MODEL)};\n"
         "let m = accelana_manifest(dir);\n"
         'let token = grant(capability("gpu"), "use");\n'
-        'let model = accelana_load_model(m, dir, 1, "metal", token);\n'
-        'let x = rms_norm(qwen_embed([3, 0, 3, 4], model[1], "metal", token), '
-        f'qwen_place(ones([{N}], "f32"), "metal", token), 0.000001);\n',
+        'let model = accelana_load_model(m, dir, 1, "gpu", token);\n'
+        'let x = rms_norm(qwen_embed([3, 0, 3, 4], model[1], "gpu", token), '
+        f'qwen_place(ones([{N}], "f32"), "gpu", token), 0.000001);\n',
         "--stats")
     assert result.returncode == 0, result.stderr[-2000:]
     totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", result.stderr).group(1))["device"]

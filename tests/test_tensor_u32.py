@@ -4,6 +4,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 
@@ -31,17 +32,17 @@ SUPPORTED_EXPECTED = [
     "[[2004318071, 7], [0, 4294967295], [2004318071, 7]]",
     "[[0, 4294967295], [2004318071, 7], [0, 4294967295]]",
 ]
-if sys.platform == "darwin":
+if GPU:
     SUPPORTED += """let token = grant(capability("gpu"), "use");
-let g = to_device(w, "metal", token);
+let g = to_device(w, "gpu", token);
 print(device(g));
 print(g[1, 0]);
 print(to_cpu(reshape(g, [1, 4])));
-print(to_cpu(gather(g, to_device(tensor([1, -2, 1], dtype: "f32"), "metal", token), 0)));
+print(to_cpu(gather(g, to_device(tensor([1, -2, 1], dtype: "f32"), "gpu", token), 0)));
 print(to_cpu(concat(g, g[1:2, 0:2], 0)));
 print(to_cpu(reshape(g[1], [1, 2])));
 """
-    SUPPORTED_EXPECTED += ["metal", "2004318071", "[[0, 4294967295, 2004318071, 7]]",
+    SUPPORTED_EXPECTED += [BACKEND, "2004318071", "[[0, 4294967295, 2004318071, 7]]",
                            "[[2004318071, 7], [0, 4294967295], [2004318071, 7]]",
                            "[[0, 4294967295], [2004318071, 7], [2004318071, 7]]",
                            "[[2004318071, 7]]"]

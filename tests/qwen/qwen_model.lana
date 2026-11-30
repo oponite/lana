@@ -2,10 +2,10 @@
 // and greedy decoding with its stopping rule. Requires tests/qwen/qwen_layer.lana before it.
 // `layers` is an array of weight maps; `m` maps "embed", "lm_head" and "norm" to tensors (embed and
 // lm_head may instead be affine [w, scales, biases] triples, as Accelana stores them, D052); `c` is
-// qwen_layer's config; `dev` is "cpu" or "metal" and `token` the gpu grant used to place inputs.
+// qwen_layer's config; `dev` is "cpu" or a GPU name ("gpu", "metal", "cuda") and `token` the gpu grant used to place inputs.
 
 fn qwen_place(x, dev, token) {
-    if (dev == "metal") { return to_device(x, "metal", token); }
+    if (dev != "cpu") { return to_device(x, dev, token); }
     return x;
 }
 

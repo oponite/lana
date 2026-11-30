@@ -3,8 +3,9 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import GPU
 
-if sys.platform != "darwin":
+if not GPU:
     print("METAL_RESIDENT_SKIP: requires macOS Metal")
 else:
     source = pathlib.Path(__file__).parent / "regression" / "metal_resident_chain.lana"

@@ -31,12 +31,13 @@ except ImportError:
     print("QWEN_MODEL_SKIP: numpy reference requires numpy")
     sys.exit(0)
 from qwen import checkpoint, reference
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 REAL = sys.argv[2:] == ["real"]
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-qwen-model-"))
-METAL = sys.platform == "darwin"
+METAL = GPU
 U = reference.U
 TRACE = ["h", "q", "k", "v", "qn", "kn", "qr", "kr", "keys", "values", "attention", "o", "residual",
          "h2", "logits", "slots", "weights", "gate", "up", "act", "down", "combined", "out"]
@@ -47,14 +48,14 @@ if REAL:
     CONFIG = {"heads": 32, "kv_heads": 4, "head_dim": 128, "rope_base": 1000000, "capacity": 16, "top_k": 8}
     WORDS = ["The", "Ġcapital", "Ġof", "ĠFrance", "Ġis"]
     PROMPT, STOPS, VOCAB_IDS = checkpoint.prompt_ids(WORDS)
-    MAX_NEW, DEVICES, LIMIT = 4, ["metal"], ["--memory-limit-mib", "17408"]
+    MAX_NEW, DEVICES, LIMIT = 4, [BACKEND], ["--memory-limit-mib", "17408"]
     PATH = checkpoint.LANA
     assert PATH.exists(), f"convert first: {PATH} is missing"
 else:
     H, HEADS, KV, D, E, I, TOPK, VOCAB, LAYERS = 256, 4, 2, 64, 16, 128, 4, 512, 2
     CONFIG = {"heads": HEADS, "kv_heads": KV, "head_dim": D, "rope_base": 1000000, "capacity": 16, "top_k": TOPK}
     PROMPT, STOPS, MAX_NEW = [3, 141, 59, 265, 35], [], 4
-    DEVICES, LIMIT, PATH = ["cpu", "metal"] if METAL else ["cpu"], [], WORK / "model.safetensors"
+    DEVICES, LIMIT, PATH = ["cpu", BACKEND] if METAL else ["cpu"], [], WORK / "model.safetensors"
     rng = np.random.default_rng(10)
 
     def gptq(experts, n, m, scale):
@@ -166,7 +167,7 @@ for dev in DEVICES:
     # Cached decoding against the whole sequence.
     cached = np.concatenate(rows)
     assert whole.shape == cached.shape == (len(tokens), MODEL["lm_head"].shape[0]), (whole.shape, cached.shape)
-    if dev == "metal":
+    if dev == BACKEND:
         assert np.array_equal(cached, whole), "metal: cached decoding differs from the whole sequence"
     else:
         # The CPU's f16 matmuls use BLAS, whose blocking may depend on the token count.

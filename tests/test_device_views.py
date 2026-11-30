@@ -11,8 +11,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from gpu import GPU
 
-if sys.platform != "darwin":
+if not GPU:
     print("DEVICE_VIEWS_SKIP: Metal only")
     sys.exit(0)
 
@@ -25,7 +26,7 @@ B = [[((r * 3 + c) % 7 - 3) / 8 for c in range(5)] for r in range(8)]
 W = [1 + i / 8 for i in range(8)]
 (WORK / "data.json").write_text(json.dumps({"x": X, "b": B, "w": W}))
 PRELUDE = f"""let token = grant(capability("gpu"), "use");
-fn dev(t, token) {{ return to_device(t, "metal", token); }}
+fn dev(t, token) {{ return to_device(t, "gpu", token); }}
 let d = result_value(json_parse(read_text({json.dumps(str(WORK / "data.json"))})));
 let xc = tensor(d["x"], dtype: "f32");
 let x = dev(xc, token);

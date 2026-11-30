@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-tensor-cache-"))
@@ -50,7 +51,7 @@ def program(dev):
         f'let dev = "{dev}";\n'
         f"let w = {P};\n"
         "fn place(x, dev, token) {\n"
-        '    if (dev == "metal") { return to_device(x, "metal", token); }\n'
+        '    if (dev != "cpu") { return to_device(x, dev, token); }\n'
         "    return x;\n"
         "}\n"
         # Exact inputs: small integers, so every product and sum is exact on every device.
@@ -79,7 +80,7 @@ def program(dev):
     )
 
 
-devices = ["cpu"] + (["metal"] if sys.platform == "darwin" else [])
+devices = ["cpu"] + ([BACKEND] if GPU else [])
 for dev in devices:
     result = run(program(dev), "--stats")
     assert result.returncode == 0, result.stderr
@@ -100,7 +101,7 @@ for dev in devices:
         f'let dev = "{dev}";\n'
         f"let w = {P};\n"
         "fn place(x, dev, token) {\n"
-        '    if (dev == "metal") { return to_device(x, "metal", token); }\n'
+        '    if (dev != "cpu") { return to_device(x, dev, token); }\n'
         "    return x;\n"
         "}\n"
         "let values = [];\n"
@@ -162,11 +163,11 @@ for call, code in cases:
     got = error(head + f"let x = {call};\n")
     assert got == code, f"{call}: {got}, expected {code}"
     print(f"{call} -> {got}")
-if sys.platform == "darwin":
+if GPU:
     # After revocation a hit is allowed and a miss is refused.
     source = (
         'let token = grant(capability("gpu"), "use");\n'
-        'let c = tensor_cache(64, "metal", token);\n'
+        'let c = tensor_cache(64, "gpu", token);\n'
         f"let w = {P};\n"
         'let a = cache_get(c, w, "u32", [4], 0);\n'
         "revoke(token);\n"

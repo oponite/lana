@@ -7,10 +7,11 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-rope-"))
-METAL = sys.platform == "darwin"
+METAL = GPU
 
 
 def run(source):
@@ -37,7 +38,7 @@ FAILURES = [
 if METAL:
     FAILURES.append(
         # D054 allows CPU positions with a device x; device positions with a CPU x stay refused.
-        (f'rope(x, to_device({P.format("[0, 1]")}, "metal", grant(capability("gpu"), "use")), 10000)',
+        (f'rope(x, to_device({P.format("[0, 1]")}, "gpu", grant(capability("gpu"), "use")), 10000)',
          "LANA_ERR_INVALID_PARAMETERS")
     )
 A = PRELUDE + (
@@ -59,7 +60,7 @@ FAILURES += [
 ]
 if METAL:
     FAILURES.append(
-        (f'attention(to_device(q, "metal", grant(capability("gpu"), "use")), k, v, {P.format("[0, 1]")})',
+        (f'attention(to_device(q, "gpu", grant(capability("gpu"), "use")), k, v, {P.format("[0, 1]")})',
          "LANA_ERR_INVALID_PARAMETERS")
     )
 for expression, error in FAILURES:
@@ -91,7 +92,7 @@ for name, x, positions, base in cases:
     if METAL:
         program += (
             'let token = grant(capability("gpu"), "use");\n'
-            f'print(to_cpu(rope(to_device(x, "metal", token), to_device(p, "metal", token), {base:.1f})));\n'
+            f'print(to_cpu(rope(to_device(x, "gpu", token), to_device(p, "gpu", token), {base:.1f})));\n'
         )
     result = run(program)
     assert result.returncode == 0, result.stderr
@@ -104,7 +105,7 @@ for name, x, positions, base in cases:
     terms = np.concatenate([np.abs(x1 * cos) + np.abs(x2 * sin), np.abs(x2 * cos) + np.abs(x1 * sin)], axis=-1)
     # Table rounding (u each), two products and one sum (u each): 4u of the term sizes.
     bound = 4 * U * terms + TINY
-    for device, actual in zip(["cpu", "metal"], outputs):
+    for device, actual in zip(["cpu", BACKEND], outputs):
         assert actual.shape == reference.shape, (name, device, actual.shape)
         ratio = np.abs(actual - reference) / bound
         assert ratio.max() <= 1, (name, device, ratio.max())
@@ -155,14 +156,14 @@ for name, tokens, keys, positions, kv_dtype, (heads, kv_heads, width) in [
     if METAL:
         program += (
             'let token = grant(capability("gpu"), "use");\n'
-            'print(to_cpu(attention(to_device(q, "metal", token), to_device(k, "metal", token), '
-            'to_device(v, "metal", token), to_device(p, "metal", token))));\n'
+            'print(to_cpu(attention(to_device(q, "gpu", token), to_device(k, "gpu", token), '
+            'to_device(v, "gpu", token), to_device(p, "gpu", token))));\n'
         )
     result = run(program)
     assert result.returncode == 0, (name, result.stderr)
     outputs = [np.array(json.loads(line), dtype=np.float64) for line in result.stdout.splitlines()]
     reference, bound = attention_reference(q.astype(np.float64), k.astype(np.float64), v.astype(np.float64), positions)
-    for device, actual in zip(["cpu", "metal"], outputs):
+    for device, actual in zip(["cpu", BACKEND], outputs):
         assert actual.shape == reference.shape, (name, device, actual.shape)
         ratio = np.abs(actual - reference) / bound
         assert ratio.max() <= 1, (name, device, ratio.max())

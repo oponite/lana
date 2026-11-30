@@ -8,10 +8,11 @@ import random
 import subprocess
 import sys
 import tempfile
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-topk-"))
-METAL = sys.platform == "darwin"
+METAL = GPU
 
 
 def run(source):
@@ -53,13 +54,13 @@ assert nan.returncode != 0 and nan.stdout.strip() == "9" and "LANA_ERR_INVALID_P
 if METAL:
     nan = run('let inf = tensor([100000000000000000000000000000000000000], dtype: "f32") * 10;\n'
               'let x = reshape(concat(tensor([9, 1, 2], dtype: "f32"), inf - inf, 0), [2, 2]);\n'
-              'print(topk(to_device(x, "metal", grant(capability("gpu"), "use")), 1));\n')
+              'print(topk(to_device(x, "gpu", grant(capability("gpu"), "use")), 1));\n')
     assert nan.returncode != 0 and "LANA_ERR_INVALID_PARAMETERS" in nan.stderr, nan.stderr[-300:]
 
 # +0 and -0 are equal, so the lower position comes first whatever its sign.
 signed = run('let x = tensor([0, 0, 1], dtype: "f32") * tensor([-1, 1, 1], dtype: "f32");\n'
              'print(topk(x, 3)[1]);\n'
-             + ('print(to_cpu(topk(to_device(x, "metal", grant(capability("gpu"), "use")), 3)[1]));\n' if METAL else ""))
+             + ('print(to_cpu(topk(to_device(x, "gpu", grant(capability("gpu"), "use")), 3)[1]));\n' if METAL else ""))
 assert signed.returncode == 0 and set(signed.stdout.split("\n")[:-1]) == {"[2, 0, 1]"}, (signed.stdout, signed.stderr)
 
 rng = random.Random(43)
@@ -78,7 +79,7 @@ for name, rows, k in cases:
     if METAL:
         program += (
             'let token = grant(capability("gpu"), "use");\n'
-            f'let g = topk(to_device(x, "metal", token), {k});\n'
+            f'let g = topk(to_device(x, "gpu", token), {k});\n'
             "print(to_cpu(g[0]));\nprint(to_cpu(g[1]));\nprint(device(g[0]));\nprint(device(g[1]));\n"
         )
     result = run(program)
@@ -89,7 +90,7 @@ for name, rows, k in cases:
     assert lines[2:4] == ["f32", "cpu"], (name, lines[2:4])
     if METAL:
         assert lines[4:6] == lines[0:2], f"{name}: Metal differs from the CPU"
-        assert lines[6:8] == ["metal", "metal"], (name, lines[6:8])
+        assert lines[6:8] == [BACKEND, BACKEND], (name, lines[6:8])
     print(f"topk {name}: matches the reference")
 
 # Higher rank: the last axis is selected in every leading position.
@@ -100,7 +101,7 @@ assert result.stdout.strip().splitlines() == ["[2, 2, 2]", "[[[0, 2], [1, 0]], [
 if METAL:
     # D040: revoking gpu stops topk on a Metal tensor.
     result = run('let token = grant(capability("gpu"), "use");\n'
-                 'let x = to_device(tensor([[1, 2, 3]], dtype: "f32"), "metal", token);\n'
+                 'let x = to_device(tensor([[1, 2, 3]], dtype: "f32"), "gpu", token);\n'
                  'revoke(token);\nprint(topk(x, 1));\n')
     assert result.returncode != 0 and "LANA_ERR_CAPABILITY" in result.stderr, result.stderr[-300:]
 print("TOPK_PASS")

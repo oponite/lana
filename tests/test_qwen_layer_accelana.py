@@ -22,6 +22,7 @@ except ImportError:
     sys.exit(0)
 
 from qwen import reference
+from gpu import BACKEND, GPU
 
 CLI = sys.argv[1]
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -90,9 +91,9 @@ x = rng.normal(0, 1, (T, H)).astype(np.float32)
 (WORK / "x.json").write_text(json.dumps(x.tolist()))
 
 LAYER = reference.Layer(weights, CONFIG)
-DEVICES = ["cpu", "metal"] if sys.platform == "darwin" else ["cpu"]
+DEVICES = ["cpu", BACKEND] if GPU else ["cpu"]
 for dev in DEVICES:
-    place = (lambda e: f'to_device({e}, "metal", token)') if dev == "metal" else (lambda e: e)
+    place = (lambda e: f'to_device({e}, "gpu", token)') if dev == BACKEND else (lambda e: e)
     path = json.dumps(str(WORK / "layer.bin"))
     source = (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (
         'let token = grant(capability("gpu"), "use");\n'
