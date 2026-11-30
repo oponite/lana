@@ -18,6 +18,7 @@ fn tensor_optional_dtype(arguments: &[Value], argc: usize) -> Option<TensorDtype
 
 /// D039: a storage-only `u32` tensor reaches only the operations SPEC lists, so
 /// every tensor-computing host call rejects it, and any request for a `u32` result.
+/// `gather` (whose indices reject `u32` themselves) and `concat` copy words exactly (D053).
 pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
     matches!(
         host_id,
@@ -35,7 +36,6 @@ pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
             | LANA_HOST_TENSOR_ARGMAX
             | LANA_HOST_TENSOR_COMPARE
             | LANA_HOST_TENSOR_SELECT
-            | LANA_HOST_TENSOR_GATHER
             | LANA_HOST_CHOLESKY_SOLVE
             | LANA_HOST_RANDOM_UNIFORM
             | LANA_HOST_RANDOM_NORMAL
@@ -75,7 +75,6 @@ pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
             | LANA_HOST_UPDATE
             | LANA_HOST_RESUME
             | LANA_HOST_STATE_TENSOR
-            | LANA_HOST_CONCAT
             | LANA_HOST_ROPE
             | LANA_HOST_ATTENTION
             | LANA_HOST_TOPK

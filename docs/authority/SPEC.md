@@ -1508,8 +1508,8 @@ A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
 value given to `tensor(values, dtype: "u32")` must be an integer from 0 to
 4294967295; otherwise the call returns `LANA_ERR_INVALID_PARAMETERS`. A `u32`
 tensor supports `shape`, `ndim`, `dtype`, `device`, indexing, slicing,
-`reshape`, `to_device`, `to_cpu`, printing, `gptq_matmul`, and `affine_matmul`,
-and an element reads as its exact integer. Every other operation on a `u32`
+`reshape`, `to_device`, `to_cpu`, printing, `gather` (as `source`), `concat`,
+`gptq_matmul`, and `affine_matmul`, and an element reads as its exact integer. Every other operation on a `u32`
 tensor, including `cast`, returns `LANA_ERR_TYPE`.
 
 `gptq_matmul(x, qweight, scales)` multiplies f32 activations by GPTQ 4-bit
@@ -1647,9 +1647,21 @@ of the call's misses are added. Arrays of different lengths, an empty array,
 or a non-array `dtype` or `shape` with an array `offset` return
 `LANA_ERR_INVALID_PARAMETERS`.
 
+`gather(source, indices, axis)` selects slices of `source` along `axis`.
+`indices` is a real tensor of integers on the device of `source`; a negative
+index counts from the end of the axis, and a negative axis counts from the end
+of `source`'s shape. The result has the shape of `source` with `axis` replaced
+by the shape of `indices`, the dtype and device of `source`, and is a new
+contiguous tensor; values are copied exactly. A non-number axis or a complex
+`indices` returns `LANA_ERR_TYPE`. A non-integer or non-finite index or axis, an
+axis outside `[-rank, rank)`, a device mismatch, or a result rank above the
+tensor rank limit returns `LANA_ERR_INVALID_PARAMETERS`; an index outside the
+axis returns `LANA_ERR_KEY`.
+
 `concat(a, b, axis)` joins two tensors along `axis`. Both must have the same
 dtype, device, and rank, and equal sizes on every other axis; a negative axis
-counts from the end. The result is a new contiguous tensor. A dtype mismatch
+counts from the end. The result is a new contiguous tensor; values are copied
+exactly. A dtype mismatch
 returns `LANA_ERR_TYPE`; any other mismatch, or an axis outside
 `[-rank, rank)`, returns `LANA_ERR_INVALID_PARAMETERS`.
 

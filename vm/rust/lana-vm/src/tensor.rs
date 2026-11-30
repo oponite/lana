@@ -12,6 +12,14 @@ use crate::backend;
 use crate::metal;
 use crate::value::{Map, Tensor, TensorDevice, TensorDtype, Value, ValueKind};
 
+/// `t`, or its D053 contiguous device copy when `t` is a device view.
+macro_rules! on_device {
+    ($alloc:expr, $t:ident) => {
+        let copy = device_view_copy($alloc, $t)?;
+        let $t: &Tensor = copy.as_ref().unwrap_or($t);
+    };
+}
+
 pub const TENSOR_MAX_RANK: usize = 32;
 
 pub fn tensor_dimension(n: f64) -> Result<usize, LanaError> {
@@ -466,6 +474,7 @@ pub fn tensor_cast(
         device_grants(&[t])?;
         return t.try_clone(alloc);
     }
+    on_device!(alloc, t);
     if t.device == TensorDevice::Metal && resident_contiguous(t) {
         let n = tensor_element_count(t);
         match (t.dtype, dtype) {
@@ -528,6 +537,8 @@ pub fn tensor_concat(
     shape[axis] = na.checked_add(nb).ok_or(LanaError::Oom)?;
     let outer: usize = a.shape[..axis].iter().product();
     let inner: usize = a.shape[axis + 1..].iter().product();
+    on_device!(alloc, a);
+    on_device!(alloc, b);
     if a.device == TensorDevice::Metal && resident_contiguous(a) && resident_contiguous(b) {
         // Device dtypes are 2 or 4 bytes; the kernel copies 16-bit words.
         let words = inner * tensor_elem_bytes(a) / 2;
@@ -575,6 +586,7 @@ pub fn tensor_topk(
     let rows: usize = x.shape[..x.ndim - 1].iter().product();
     let mut shape = x.shape.clone();
     shape[x.ndim - 1] = k;
+    on_device!(alloc, x);
     if x.device == TensorDevice::Metal && resident_contiguous(x) && rows * k > 0 {
         let values = device_dispatch(alloc, &[x], &shape, metal::Op::Topk(rows, width, k, false))?;
         let indices = device_dispatch(alloc, &[x], &shape, metal::Op::Topk(rows, width, k, true))?;
@@ -843,6 +855,10 @@ pub fn tensor_attention(
     let (tokens, heads, d) = (q.shape[0], q.shape[1], q.shape[2]);
     let (keys, kv_heads) = (k.shape[0], k.shape[1]);
     let last = attention_positions(positions, tokens, keys)?;
+    on_device!(alloc, q);
+    on_device!(alloc, k);
+    on_device!(alloc, v);
+    on_device!(alloc, positions);
     if q.device == TensorDevice::Metal
         && d <= 256
         && [q, k, v, positions].into_iter().all(resident_contiguous)
@@ -936,6 +952,7 @@ pub fn tensor_rope(
             tensor_set_real(&mut table, 2 * (t * pairs + i) + 1, angle.sin());
         }
     }
+    on_device!(alloc, x);
     if x.device == TensorDevice::Metal && resident_contiguous(x) {
         inherit_device(&mut table, &[x, positions])?;
         promote_device(alloc, &mut table)?;
@@ -994,6 +1011,8 @@ pub fn tensor_rms_norm(
     let n = x.shape[x.ndim - 1];
     let rows = tensor_element_count(x) / n;
     let eps = eps as f32;
+    on_device!(alloc, x);
+    on_device!(alloc, weight);
     if x.device == TensorDevice::Metal && resident_contiguous(x) && resident_contiguous(weight) {
         let w = weight
             .device_buffer
@@ -1036,6 +1055,8 @@ pub fn tensor_silu_mul(
         return Err(LanaError::InvalidParameters);
     }
     let count = tensor_element_count(g);
+    on_device!(alloc, g);
+    on_device!(alloc, u);
     if g.device == TensorDevice::Metal && resident_contiguous(g) && resident_contiguous(u) {
         let b = u
             .device_buffer
@@ -1094,6 +1115,7 @@ pub fn tensor_reshape(
         return Err(LanaError::InvalidParameters);
     }
     // Tensors are immutable, so a contiguous Metal tensor reshapes by sharing its buffer.
+    on_device!(alloc, source);
     if source.device == TensorDevice::Metal && resident_contiguous(source) {
         device_grants(&[source])?;
         let mut strides = vec![1; shape.len()];
@@ -1166,6 +1188,47 @@ fn resident_contiguous(t: &Tensor) -> bool {
     t.device_buffer.is_some() && whole_contiguous(t)
 }
 
+/// Each tensor, or its copy where one was made.
+fn copied_or<'t>(copies: &'t [Option<Tensor>], tensors: &[&'t Tensor]) -> Vec<&'t Tensor> {
+    copies
+        .iter()
+        .zip(tensors)
+        .map(|(copy, t)| copy.as_ref().unwrap_or(t))
+        .collect()
+}
+
+/// D053: a view of a device tensor (an indexed row, slice, transpose, offset or stride) copied by
+/// one strided-copy kernel into a new contiguous device tensor, so the caller's device path takes
+/// it instead of reading the view element by element on the host. `None` when `t` needs no copy:
+/// it is not a device view, or its sizes exceed the kernel's u32 indexing.
+fn device_view_copy(alloc: &crate::heap::Heap, t: &Tensor) -> Result<Option<Tensor>, LanaError> {
+    if t.device != TensorDevice::Metal
+        || t.device_buffer.is_none()
+        || t.is_complex
+        || !matches!(
+            t.dtype,
+            TensorDtype::F16 | TensorDtype::F32 | TensorDtype::Bf16 | TensorDtype::U32
+        )
+        || whole_contiguous(t)
+        || tensor_element_count(t) == 0
+    {
+        return Ok(None);
+    }
+    let fits = |v: usize| u32::try_from(v).ok();
+    let mut p = vec![(tensor_elem_bytes(t) / 2) as u32, t.ndim as u32];
+    let Some(offset) = fits(t.offset) else {
+        return Ok(None);
+    };
+    p.push(offset);
+    for v in t.shape.iter().chain(&t.strides) {
+        let Some(v) = fits(*v) else {
+            return Ok(None);
+        };
+        p.push(v);
+    }
+    device_dispatch(alloc, &[t], &t.shape, metal::Op::Strided(&p)).map(Some)
+}
+
 /// The one device dispatch entry point (D040); uploads go through `promote_device`.
 fn device_dispatch(
     alloc: &crate::heap::Heap,
@@ -1176,9 +1239,10 @@ fn device_dispatch(
     // D040: every device operand's capabilities are checked before any device work.
     let grants = device_grants(operands)?;
     let a = operands[0];
-    // Gather and concat keep the input dtype, the f16 cast writes f16, and every other kernel writes f32.
+    // Gather, concat and the strided copy keep the input dtype, the f16 cast writes f16, and every
+    // other kernel writes f32.
     let dtype = match op {
-        metal::Op::Gather(..) | metal::Op::Concat(..) => a.dtype,
+        metal::Op::Gather(..) | metal::Op::Concat(..) | metal::Op::Strided(_) => a.dtype,
         metal::Op::CastF32F16(_) => TensorDtype::F16,
         _ => TensorDtype::F32,
     };
@@ -1265,6 +1329,7 @@ pub fn tensor_unary_math(
         return Err(LanaError::Type);
     }
     // log stays on the host until its error bound is measured.
+    on_device!(alloc, source);
     if operation != 1
         && source.device == TensorDevice::Metal
         && source.dtype == TensorDtype::F32
@@ -1428,6 +1493,24 @@ fn gptq_matmul(
     let k = slots.map_or(1, |s| s.shape[1]);
     // With m = 0 the kernel runs no threads, so the host loop still checks the slots; with
     // k = 0 slots the kernel would read p[3] as the dense form, so the host returns the empty result.
+    // D053: device views among the operands are copied to contiguous device tensors first.
+    on_device!(alloc, x);
+    let slots_copy = slots
+        .map(|s| device_view_copy(alloc, s))
+        .transpose()?
+        .flatten();
+    let slots = slots_copy.as_ref().or(slots);
+    let copies = |ts: &[&Tensor]| -> Result<Vec<Option<Tensor>>, LanaError> {
+        ts.iter().map(|t| device_view_copy(alloc, t)).collect()
+    };
+    let (q_copies, s_copies, b_copies) = (copies(qweights)?, copies(scales_list)?, copies(biases)?);
+    let (q_views, s_views, b_views) = (
+        copied_or(&q_copies, qweights),
+        copied_or(&s_copies, scales_list),
+        copied_or(&b_copies, biases),
+    );
+    let (qweights, scales_list, biases) = (&q_views[..], &s_views[..], &b_views[..]);
+    let (qweight, scales) = (qweights[0], scales_list[0]);
     if x.device == TensorDevice::Metal
         && m > 0
         && k > 0
@@ -1586,6 +1669,7 @@ pub fn tensor_softmax_like(
     }
     let inner = source.shape[axis + 1..].iter().product::<usize>();
     let outer = source.shape[..axis].iter().product::<usize>();
+    on_device!(alloc, source);
     if !logsumexp
         && inner == 1
         && source.device == TensorDevice::Metal
@@ -1860,7 +1944,8 @@ pub fn tensor_gather_values(
     indices: &Tensor,
     axis_value: &Value,
 ) -> Result<Value, LanaError> {
-    if indices.is_complex {
+    // D053: a u32 source is copied exactly; u32 indices are not numbers to select by.
+    if indices.is_complex || indices.dtype == TensorDtype::U32 {
         return Err(LanaError::Type);
     }
     if source.device != indices.device {
@@ -1885,11 +1970,16 @@ pub fn tensor_gather_values(
     let mut shape = source.shape[..axis].to_vec();
     shape.extend_from_slice(&indices.shape);
     shape.extend_from_slice(&source.shape[axis + 1..]);
-    // Embedding lookup: whole rows of an F16 or F32 table selected by F32 ids.
+    // Embedding lookup: whole rows of a table of any device dtype selected by F32 ids (D053).
     let words = source.shape[1..].iter().product::<usize>() * tensor_elem_bytes(source) / 2;
+    on_device!(alloc, source);
+    on_device!(alloc, indices);
     if axis == 0
         && source.device == TensorDevice::Metal
-        && matches!(source.dtype, TensorDtype::F16 | TensorDtype::F32)
+        && matches!(
+            source.dtype,
+            TensorDtype::F16 | TensorDtype::F32 | TensorDtype::Bf16 | TensorDtype::U32
+        )
         && indices.dtype == TensorDtype::F32
         && source.shape[0] <= 1 << 24
         && tensor_element_count(indices) < 1 << 30
@@ -2394,6 +2484,7 @@ pub fn tensor_matmul(
         return Err(LanaError::Type);
     }
     // The router and lm_head: f32 activations times `transpose(w)` for a contiguous f16 `w [n, k]`.
+    on_device!(alloc, a);
     if a.device == TensorDevice::Metal
         && a.dtype == TensorDtype::F32
         && b.dtype == TensorDtype::F16
@@ -2417,6 +2508,7 @@ pub fn tensor_matmul(
             );
         }
     }
+    on_device!(alloc, b);
     if a.device == TensorDevice::Metal
         && a.dtype == TensorDtype::F32
         && b.dtype == TensorDtype::F32
@@ -2758,6 +2850,7 @@ pub fn tensor_reduce(alloc: &crate::heap::Heap, t: &Tensor, op: u32) -> Result<V
     }
     // D044: max and min (exact on both devices) reduce on Metal and read back one value. A
     // revoked tensor takes the host path, since reads into host values stay allowed (D040).
+    on_device!(alloc, t);
     if (op == 2 || op == 3)
         && t.device == TensorDevice::Metal
         && t.dtype == TensorDtype::F32
@@ -2861,6 +2954,7 @@ pub fn tensor_reduce_axis(
     }
     // D044: any axis, as the middle axis of [outer, count, inner].
     let inner: usize = t.shape[axis + 1..t.ndim].iter().product();
+    on_device!(alloc, t);
     if t.device == TensorDevice::Metal
         && t.dtype == TensorDtype::F32
         && count <= u32::MAX as usize

@@ -1,4 +1,5 @@
-"""Storage-only u32 tensors (D039): supported operations and LANA_ERR_TYPE rejections."""
+"""Storage-only u32 tensors (D039): supported operations, including exact gather and concat (D053),
+and LANA_ERR_TYPE rejections."""
 import pathlib
 import subprocess
 import sys
@@ -15,6 +16,8 @@ print(device(w));
 print(w[1, 0]);
 print(w[0:1, 1]);
 print(reshape(w, [4]));
+print(gather(w, tensor([1, -2, 1]), 0));
+print(concat(w, w[0:1, 0:2], 0));
 """
 SUPPORTED_EXPECTED = [
     "[[0, 4294967295], [2004318071, 7]]",
@@ -25,6 +28,8 @@ SUPPORTED_EXPECTED = [
     "2004318071",
     "[4294967295]",
     "[0, 4294967295, 2004318071, 7]",
+    "[[2004318071, 7], [0, 4294967295], [2004318071, 7]]",
+    "[[0, 4294967295], [2004318071, 7], [0, 4294967295]]",
 ]
 if sys.platform == "darwin":
     SUPPORTED += """let token = grant(capability("gpu"), "use");
@@ -32,8 +37,14 @@ let g = to_device(w, "metal", token);
 print(device(g));
 print(g[1, 0]);
 print(to_cpu(reshape(g, [1, 4])));
+print(to_cpu(gather(g, to_device(tensor([1, -2, 1], dtype: "f32"), "metal", token), 0)));
+print(to_cpu(concat(g, g[1:2, 0:2], 0)));
+print(to_cpu(reshape(g[1], [1, 2])));
 """
-    SUPPORTED_EXPECTED += ["metal", "2004318071", "[[0, 4294967295, 2004318071, 7]]"]
+    SUPPORTED_EXPECTED += ["metal", "2004318071", "[[0, 4294967295, 2004318071, 7]]",
+                           "[[2004318071, 7], [0, 4294967295], [2004318071, 7]]",
+                           "[[0, 4294967295], [2004318071, 7], [2004318071, 7]]",
+                           "[[2004318071, 7]]"]
 
 U = 'tensor([[1]], dtype: "u32")'
 FAILURES = [
@@ -47,13 +58,13 @@ FAILURES = [
     (f"exp({U})", "LANA_ERR_TYPE"),
     (f"transpose({U})", "LANA_ERR_TYPE"),
     (f"matmul({U}, {U})", "LANA_ERR_TYPE"),
-    (f"gather({U}, tensor([0]), 0)", "LANA_ERR_TYPE"),
+    (f"gather(tensor([[1]]), {U}, 0)", "LANA_ERR_TYPE"),
     (f'cast({U}, "f64")', "LANA_ERR_TYPE"),
     ('cast(tensor([1]), "u32")', "LANA_ERR_TYPE"),
     ('zeros([2], "u32")', "LANA_ERR_TYPE"),
     ('matmul(tensor([[1]]), tensor([[1]]), out_dtype: "u32")', "LANA_ERR_TYPE"),
     (f"povm([{U}])", "LANA_ERR_TYPE"),
-    (f"concat({U}, {U}, 0)", "LANA_ERR_TYPE"),
+    (f'concat({U}, tensor([[1]], dtype: "f32"), 0)', "LANA_ERR_TYPE"),
 ]
 
 

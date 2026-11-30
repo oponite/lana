@@ -17,26 +17,15 @@ fn qwen_span(start, end) {
 }
 
 // Embedding rows of token ids (numbers) as f32 [T, hidden]. An affine table has no row decode of its
-// own: each token's packed row is decoded by affine_matmul against the identity (exact: one product
-// per output), built once per model in m["embed_eye"]. Lana has no bitwise tensor operators and
-// concat rejects u32, so rows decode one token at a time and join as f32.
+// own: the ids' packed rows, scales and biases are gathered (D053) and decoded by affine_matmul
+// against the identity (exact: one product per output), built once per model in m["embed_eye"].
+// The product is [hidden, T]; its transpose is a view the next device operation copies on the device.
 fn qwen_embed(ids, m, dev, token) {
     let e = m["embed"];
-    if (type_of(e) != "array") { return cast(gather(e, qwen_place(tensor(ids, dtype: "f32"), dev, token), 0), "f32"); }
-    let words = shape(e[0])[1];
-    if (map_has(m, "embed_eye") == false) { m["embed_eye"] = qwen_place(eye(words * 8, "f32"), dev, token); }
-    let out = qwen_embed_row(ids[0], e, words, m["embed_eye"], dev, token);
-    let i = 1;
-    while (i < array_length(ids)) {
-        out = concat(out, qwen_embed_row(ids[i], e, words, m["embed_eye"], dev, token), 0);
-        i = i + 1;
-    }
-    return out;
-}
-
-fn qwen_embed_row(id, e, words, eye_n, dev, token) {
-    let idx = qwen_place(tensor([id], dtype: "f32"), dev, token);
-    return transpose(affine_matmul(eye_n, reshape(e[0][id], [1, words]), gather(e[1], idx, 0), gather(e[2], idx, 0)));
+    let idx = qwen_place(tensor(ids, dtype: "f32"), dev, token);
+    if (type_of(e) != "array") { return cast(gather(e, idx, 0), "f32"); }
+    if (map_has(m, "embed_eye") == false) { m["embed_eye"] = qwen_place(eye(shape(e[0])[1] * 8, "f32"), dev, token); }
+    return transpose(affine_matmul(m["embed_eye"], gather(e[0], idx, 0), gather(e[1], idx, 0), gather(e[2], idx, 0)));
 }
 
 // An empty KV cache: no blocks (kv_append).

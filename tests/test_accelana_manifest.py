@@ -300,6 +300,20 @@ for dev in DEVICES:
     got = json.loads(lines[2])[0]
     assert all(abs(a - b) <= 1e-5 * max(1.0, abs(b)) for a, b in zip(got, want)) and len(got) == V, (dev, got, want)
 
+# D053: the embedding lookup stays on the device; the CPU reads none of its values.
+if "metal" in DEVICES:
+    result = run(
+        LAYER + MODEL_LANA + f"let dir = {lana_string(MODEL)};\n"
+        "let m = accelana_manifest(dir);\n"
+        'let token = grant(capability("gpu"), "use");\n'
+        'let model = accelana_load_model(m, dir, 1, "metal", token);\n'
+        'let x = rms_norm(qwen_embed([3, 0, 3, 4], model[1], "metal", token), '
+        f'qwen_place(ones([{N}], "f32"), "metal", token), 0.000001);\n',
+        "--stats")
+    assert result.returncode == 0, result.stderr[-2000:]
+    totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", result.stderr).group(1))["device"]
+    assert totals["reads"] == 0, totals
+
 # Untrusted entries are refused before any read uses them.
 expert_name = "model.layers.0.mlp.experts.0.up_proj.scales"
 

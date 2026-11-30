@@ -281,9 +281,20 @@ mod imp {
                 Op::Topk(rows, _, k, _) => rows.checked_mul(k)?,
                 Op::RmsNorm(_, rows, n, _, _) => rows.checked_mul(n)?,
                 Op::SiluMul(_, n) => n,
+                Op::Strided(p) => {
+                    let ndim = *p.get(1)? as usize;
+                    p.get(3..3 + ndim)?
+                        .iter()
+                        .try_fold(*p.first()? as usize, |total, &s| {
+                            total.checked_mul(s as usize)
+                        })?
+                }
             };
-            // Gather counts 16-bit words; every other output is f32.
-            let unit = if matches!(op, Op::Gather(..) | Op::CastF32F16(_) | Op::Concat(..)) {
+            // Gather, concat and the strided copy count 16-bit words; every other output is f32.
+            let unit = if matches!(
+                op,
+                Op::Gather(..) | Op::CastF32F16(_) | Op::Concat(..) | Op::Strided(_)
+            ) {
                 2
             } else {
                 4
@@ -476,6 +487,26 @@ mod imp {
                         return None;
                     }
                     ("resident_rope", Some(table))
+                }
+                Op::Strided(p) => {
+                    // The kernel indexes the raw buffer in u32 words; prove the view stays inside it.
+                    let ndim = *p.get(1)? as usize;
+                    if p.len() != 3 + 2 * ndim
+                        || !matches!(p[0], 1 | 2)
+                        || a.len / 2 > u32::MAX as usize
+                    {
+                        return None;
+                    }
+                    let last = p[3..3 + ndim].iter().zip(&p[3 + ndim..]).try_fold(
+                        p[2] as u64,
+                        |end, (&s, &stride)| {
+                            end.checked_add((s as u64).checked_sub(1)? * stride as u64)
+                        },
+                    )?;
+                    if last.checked_add(1)?.checked_mul(2 * p[0] as u64)? > a.len as u64 {
+                        return None;
+                    }
+                    ("resident_strided", None)
                 }
                 Op::Concat(b, outer, a_words, b_words) => {
                     if a.len != outer.checked_mul(a_words)?.checked_mul(2)?
@@ -762,6 +793,12 @@ mod imp {
                             encoder.set_buffer(1, Some(&b?.buffer), 0);
                             encoder.set_buffer(2, Some(&output), 0);
                             encoder.set_bytes(3, 12, params.as_ptr() as *const c_void);
+                            encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
+                        }
+                        Op::Strided(p) => {
+                            encoder.set_buffer(1, Some(&output), 0);
+                            encoder.set_bytes(2, (p.len() * 4) as u64, p.as_ptr() as *const c_void);
+                            encoder.set_bytes(3, 4, &count as *const u32 as *const c_void);
                             encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
                         }
                         Op::Concat(_, outer, a_words, b_words) => {
@@ -1215,7 +1252,12 @@ mod imp {
                     inputs.extend(b);
                 }
             }
-            Op::Unary(..) | Op::Reduce(..) | Op::CastF16(_) | Op::CastF32F16(_) | Op::Topk(..) => {}
+            Op::Unary(..)
+            | Op::Reduce(..)
+            | Op::CastF16(_)
+            | Op::CastF32F16(_)
+            | Op::Topk(..)
+            | Op::Strided(_) => {}
         }
         inputs
     }
@@ -1437,6 +1479,9 @@ pub(crate) enum Op<'a> {
     RmsNorm(&'a ResidentBuffer, usize, usize, u32, bool),
     /// D046 silu_mul: `(u, n)` with `g` the first operand.
     SiluMul(&'a ResidentBuffer, usize),
+    /// D053 strided copy of a view of the first operand into a contiguous buffer:
+    /// `[words per element, ndim, offset, shape.., strides..]` in elements.
+    Strided(&'a [u32]),
 }
 
 /// Largest split-attention partial buffer: calls whose partials would exceed it (long prompts,

@@ -42,6 +42,13 @@ same result. Metal `attention` with head width 64, 128, or 256 uses the GPU
 matrix units, one 32-thread group per token, KV head, and tile of eight query
 heads; other widths use one 256-thread group per row or per KV head. The kernel
 depends only on the shape, so rows keep one result however a call is split.
+On Metal, `gather` and `concat` copy raw 16-bit words, so they run on the
+device for every device dtype. A device operation given a view of a device
+tensor (an indexed row, a slice, a transpose, or any offset or non-unit stride)
+first copies the view into a new contiguous tensor on the device and then runs
+as it would on a contiguous input; the copy is queued device work, checked and
+charged to the memory limit like any other, so a view never sends an operation
+to element-by-element host reads.
 `safetensors_index` reads the header length and the header with
 positioned reads, so its cost does not depend on the size of the tensor data.
 

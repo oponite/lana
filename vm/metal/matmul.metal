@@ -771,6 +771,20 @@ kernel void resident_concat(const device ushort* a [[buffer(0)]], const device u
     y[i] = c < aw ? a[o * aw + c] : b[o * bw + c - aw];
 }
 
+// D053 strided copy: a view of any 2- or 4-byte dtype into a contiguous buffer, as 16-bit words.
+// p = [words per element, ndim, offset, shape.., strides..] in elements. The host proved every
+// element of the view lies inside the buffer.
+kernel void resident_strided(const device ushort* a [[buffer(0)]], device ushort* y [[buffer(1)]], constant uint* p [[buffer(2)]], constant uint& n [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    if (i >= n) { return; }
+    uint words = p[0], ndim = p[1], src = p[2], rem = i / words;
+    for (uint d = ndim; d-- > 0;) {
+        uint x = rem % p[3 + d];
+        rem /= p[3 + d];
+        src += x * p[3 + ndim + d];
+    }
+    y[i] = a[src * words + i % words];
+}
+
 // D042 rope with half-split pairing. p = [tokens, heads, pairs]; table[t * pairs + j] = (cos, sin),
 // computed on the host in f64 and rounded once to f32. One thread per pair; output has 2 * pairs per head.
 kernel void resident_rope(const device float* x [[buffer(0)]], const device float2* table [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint i [[thread_position_in_grid]]) {
