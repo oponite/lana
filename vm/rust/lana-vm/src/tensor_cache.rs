@@ -254,6 +254,7 @@ impl TensorCache {
             let (file, sender, offset, bytes) = (shared.clone(), sender.clone(), *offset, *bytes);
             readers().submit(Box::new(move || {
                 let read = crate::metal::ResidentBuffer::read_file(&file, offset, bytes);
+                forget_file_range(&file, offset, bytes);
                 let _ = sender.send((i, read));
             }));
         }
@@ -323,7 +324,7 @@ fn readers() -> &'static Readers {
 }
 
 /// D047: on macOS a miss reads past the file-system cache, so dropped entries do not stay in
-/// memory outside the memory limit.
+/// memory outside the memory limit (Linux: forget_file_range).
 #[cfg(target_os = "macos")]
 fn bypass_file_cache(file: &std::fs::File) {
     use std::os::unix::io::AsRawFd;
@@ -339,6 +340,29 @@ fn bypass_file_cache(file: &std::fs::File) {
 
 #[cfg(not(target_os = "macos"))]
 fn bypass_file_cache(_: &std::fs::File) {}
+
+/// D047 on Linux, which has no F_NOCACHE: once a miss is read, the file-system cache is told to
+/// drop that range, so the weights stream rather than fill memory outside the memory limit.
+#[cfg(target_os = "linux")]
+fn forget_file_range(file: &std::fs::File, offset: u64, len: usize) {
+    use std::os::unix::io::AsRawFd;
+    extern "C" {
+        fn posix_fadvise(fd: i32, offset: i64, len: i64, advice: i32) -> i32;
+    }
+    const POSIX_FADV_DONTNEED: i32 = 4;
+    // Advisory: a failure only leaves the data cached, never changes what was read.
+    unsafe {
+        posix_fadvise(
+            file.as_raw_fd(),
+            offset as i64,
+            len as i64,
+            POSIX_FADV_DONTNEED,
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn forget_file_range(_: &std::fs::File, _: u64, _: usize) {}
 
 #[cfg(test)]
 mod tests {
