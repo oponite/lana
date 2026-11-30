@@ -740,6 +740,38 @@ fn attention_positions(
     Ok(last)
 }
 
+/// Whether positions may go with a `target` operand: on its device, or on the CPU (D054).
+fn positions_device_ok(positions: &Tensor, target: &Tensor) -> bool {
+    positions.device == target.device || positions.device == TensorDevice::Cpu
+}
+
+/// D054: CPU positions for a device kernel, as a contiguous copy on `target`'s device (an
+/// upload, not a device read). `None` when the positions already share `target`'s device.
+fn positions_on(
+    alloc: &crate::heap::Heap,
+    positions: &Tensor,
+    target: &Tensor,
+) -> Result<Option<Tensor>, LanaError> {
+    if positions.device != TensorDevice::Cpu
+        || target.device == TensorDevice::Cpu
+        || positions.ndim != 1
+        || positions.dtype != TensorDtype::F32
+    {
+        return Ok(None);
+    }
+    let mut copy = tensor_new_dtype(alloc, 1, &positions.shape, TensorDtype::F32)?;
+    for i in 0..positions.shape[0] {
+        tensor_set_real(
+            &mut copy,
+            i,
+            tensor_get_real(positions, logical_index(positions, i)),
+        );
+    }
+    inherit_device(&mut copy, &[target])?;
+    promote_device(alloc, &mut copy)?;
+    Ok(Some(copy))
+}
+
 /// D049: attention over keys and values given as blocks, identical to attention over the blocks
 /// joined along the first axis. On Metal, resident blocks whose rows (all but the last) are
 /// multiples of 256 are read in place through a table; otherwise the blocks are joined first.
@@ -768,9 +800,18 @@ pub fn tensor_attention_blocks(
     if ks.len() == 1 {
         return tensor_attention(alloc, q, ks[0], vs[0], positions);
     }
-    let in_place = q.device == TensorDevice::Metal
+    // D054: CPU positions are checked on the host and uploaded once for the kernel.
+    let host = positions;
+    let uploaded = if positions.ndim == 1 {
+        positions_on(alloc, positions, q)?
+    } else {
+        None
+    };
+    let positions = uploaded.as_ref().unwrap_or(positions);
+    let in_place = positions_device_ok(host, q)
+        && q.device == TensorDevice::Metal
         && q.dtype == TensorDtype::F32
-        && positions.dtype == TensorDtype::F32
+        && host.dtype == TensorDtype::F32
         && matches!(dtype, TensorDtype::F16 | TensorDtype::F32)
         && q.ndim == 3
         && positions.ndim == 1
@@ -794,11 +835,11 @@ pub fn tensor_attention_blocks(
             }
             Ok(joined)
         };
-        return tensor_attention(alloc, q, &join(ks)?, &join(vs)?, positions);
+        return tensor_attention(alloc, q, &join(ks)?, &join(vs)?, host);
     }
     let keys = ks.iter().map(|k| k.shape[0]).sum();
     let (tokens, heads, d) = (q.shape[0], q.shape[1], q.shape[2]);
-    attention_positions(positions, tokens, keys)?;
+    attention_positions(host, tokens, keys)?;
     fn buffer(t: &Tensor) -> Result<&metal::ResidentBuffer, LanaError> {
         t.device_buffer
             .as_deref()
@@ -840,7 +881,8 @@ pub fn tensor_attention(
     {
         return Err(LanaError::Type);
     }
-    if [k, v, positions].iter().any(|t| t.device != q.device)
+    if [k, v].iter().any(|t| t.device != q.device)
+        || !positions_device_ok(positions, q)
         || q.ndim != 3
         || k.ndim != 3
         || k.shape != v.shape
@@ -855,6 +897,8 @@ pub fn tensor_attention(
     let (tokens, heads, d) = (q.shape[0], q.shape[1], q.shape[2]);
     let (keys, kv_heads) = (k.shape[0], k.shape[1]);
     let last = attention_positions(positions, tokens, keys)?;
+    let uploaded = positions_on(alloc, positions, q)?;
+    let positions = uploaded.as_ref().unwrap_or(positions);
     on_device!(alloc, q);
     on_device!(alloc, k);
     on_device!(alloc, v);
@@ -929,7 +973,7 @@ pub fn tensor_rope(
     if x.dtype != TensorDtype::F32 || positions.dtype != TensorDtype::F32 {
         return Err(LanaError::Type);
     }
-    if x.device != positions.device
+    if !positions_device_ok(positions, x)
         || x.ndim != 3
         || !x.shape[2].is_multiple_of(2)
         || positions.ndim != 1
@@ -954,7 +998,7 @@ pub fn tensor_rope(
     }
     on_device!(alloc, x);
     if x.device == TensorDevice::Metal && resident_contiguous(x) {
-        inherit_device(&mut table, &[x, positions])?;
+        inherit_device(&mut table, &[x])?;
         promote_device(alloc, &mut table)?;
         let table_buffer = table
             .device_buffer
@@ -964,7 +1008,7 @@ pub fn tensor_rope(
         return device_dispatch(alloc, &[x, &table], &x.shape, op);
     }
     let mut result = tensor_new_dtype(alloc, 3, &x.shape, TensorDtype::F32)?;
-    inherit_device(&mut result, &[x, positions])?;
+    inherit_device(&mut result, &[x])?;
     for row in 0..tokens * heads {
         let t = row / heads;
         for i in 0..pairs {

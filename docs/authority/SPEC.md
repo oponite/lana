@@ -1672,8 +1672,10 @@ with element `i + D/2`, and the angle is `positions[t] * base^(-2i/D)`. The
 result is `x[i] * cos - x[i + D/2] * sin` at `i`, and
 `x[i + D/2] * cos + x[i] * sin` at `i + D/2`. Angles, cosines, and sines are
 computed in f64 and rounded once to f32. Each position must be an integer from
-0 to 2^24 - 1. A wrong dtype returns `LANA_ERR_TYPE`; any other invalid input
-returns `LANA_ERR_INVALID_PARAMETERS`.
+0 to 2^24 - 1. `positions` is on the device of `x` or on the CPU, and the
+result is on the device of `x`. A wrong dtype returns `LANA_ERR_TYPE`; any other
+invalid input, including `positions` on another device, returns
+`LANA_ERR_INVALID_PARAMETERS`.
 
 `attention(q, k, v, positions)` is causal grouped-query attention. `q` is f32
 `[T, Hq, D]`. `k` and `v` are `[S, Hkv, D]`, both f16 or both f32. `Hq` is a
@@ -1682,9 +1684,11 @@ head `h / (Hq / Hkv)`. Query `t` attends only to keys `j <= positions[t]`;
 later keys are excluded, not masked with infinity. Scores are
 `q . k_j * D^(-1/2)`, and the softmax subtracts the row maximum. The result is
 f32 `[T, Hq, D]`, the weighted sum of `v`. Each position must be an integer
-with `0 <= positions[t] < S`. A wrong dtype returns `LANA_ERR_TYPE`; any other
-invalid input returns `LANA_ERR_INVALID_PARAMETERS`. Non-finite inputs produce
-IEEE results, as in `matmul`.
+with `0 <= positions[t] < S`. `k` and `v` are on the device of `q`;
+`positions` is on the device of `q` or on the CPU, and the result is on the
+device of `q`. A wrong dtype returns `LANA_ERR_TYPE`; any other invalid input,
+including a tensor on another device, returns `LANA_ERR_INVALID_PARAMETERS`.
+Non-finite inputs produce IEEE results, as in `matmul`.
 
 `k` and `v` may instead be arrays of n ≥ 1 tensors, `k[i]` and `v[i]` both
 `[S_i, Hkv, D]`, all f16 or all f32. The result is identical to that of

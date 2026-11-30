@@ -36,7 +36,8 @@ FAILURES = [
 ]
 if METAL:
     FAILURES.append(
-        (f'rope(to_device(x, "metal", grant(capability("gpu"), "use")), {P.format("[0, 1]")}, 10000)',
+        # D054 allows CPU positions with a device x; device positions with a CPU x stay refused.
+        (f'rope(x, to_device({P.format("[0, 1]")}, "metal", grant(capability("gpu"), "use")), 10000)',
          "LANA_ERR_INVALID_PARAMETERS")
     )
 A = PRELUDE + (

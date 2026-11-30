@@ -53,7 +53,8 @@ fn qwen_show(trace) {
 // layer's trace. Each layer's KV range checks go into `ranges` for kv_settle.
 fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show, ranges) {
     let x = qwen_embed(ids, m, dev, token);
-    let positions = qwen_place(tensor(qwen_span(start, start + array_length(ids)), dtype: "f32"), dev, token);
+    // Positions stay on the CPU (D054): rope and attention check them on the host.
+    let positions = tensor(qwen_span(start, start + array_length(ids)), dtype: "f32");
     let trace = map_new();
     trace["ranges"] = ranges;
     let l = 0;

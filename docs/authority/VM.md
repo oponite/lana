@@ -49,6 +49,10 @@ first copies the view into a new contiguous tensor on the device and then runs
 as it would on a contiguous input; the copy is queued device work, checked and
 charged to the memory limit like any other, so a view never sends an operation
 to element-by-element host reads.
+`rope` and `attention` check their positions on the host, and `rope` builds its
+angle table there. CPU positions are read from host memory with no device read
+or wait; the table, and for `attention` a copy of the positions, are uploaded
+for the kernel and charged like any upload.
 `safetensors_index` reads the header length and the header with
 positioned reads, so its cost does not depend on the size of the tensor data.
 
