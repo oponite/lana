@@ -327,6 +327,7 @@ if "metal" in DEVICES:
 
 # Untrusted entries are refused before any read uses them.
 expert_name = "model.layers.0.mlp.experts.0.up_proj.scales"
+plain_name = "model.layers.0.self_attn.q_proj.weight"
 
 
 def changed(edit):
@@ -360,15 +361,17 @@ REFUSALS = [
     (lambda m: m.update(model_type="gpt_oss"), "unsupported model_type"),
     (lambda m: m.update(bits=8), "unsupported bits"),
     (lambda m: m.update(group_size=32), "unsupported group_size"),
-    (lambda m: m["tensors"][expert_name].update(file="../weights-00002.safetensors"), "bad file"),
-    (lambda m: m["tensors"][expert_name].update(file="sub/weights-00002.safetensors"), "bad file"),
-    (lambda m: m["tensors"][expert_name].update(file=".."), "bad file"),
+    # Only listed files are read, and every listed name must be plain.
     (lambda m: m["files"].update({"../escape.safetensors": {"bytes": 0}}), "bad file"),
-    (lambda m: m["tensors"][expert_name].update(file="weights-00009.safetensors"), "unlisted file"),
-    (lambda m: m["tensors"].pop(expert_name), "missing tensor"),
-    (lambda m: m["tensors"][expert_name].update(file="weights-00001.safetensors"), "tensor not in its file"),
+    (lambda m: m["files"].update({"sub/w.safetensors": {"bytes": 0}}), "bad file"),
+    (lambda m: m["files"].update({"..": {"bytes": 0}}), "bad file"),
+    (lambda m: m["tensors"][plain_name].update(file="../weights-00001.safetensors"), "unlisted file"),
+    (lambda m: m["tensors"][plain_name].update(file="weights-00009.safetensors"), "unlisted file"),
+    (lambda m: m["experts"]["0.1"].update(file="weights-00009.safetensors"), "unlisted file"),
+    (lambda m: m["tensors"].pop(plain_name), "missing tensor"),
+    (lambda m: m["tensors"][plain_name].update(file="weights-00002.safetensors"), "tensor not in its file"),
+    (lambda m: m["experts"]["0.0"].update(file="weights-00001.safetensors"), "tensor not in its file"),
     (swap_order, "expert tensor order"),
-    (lambda m: m["experts"]["0.0"].update(file="weights-00001.safetensors"), "outside its expert"),
     # The headers themselves are checked by safetensors_index (D050, D057).
     (header_edit(lambda h: h[expert_name].update(dtype="I8")), "LANA_ERR_INVALID_PARAMETERS"),
     (header_edit(lambda h: h[expert_name].update(shape=[M, 2])), "LANA_ERR_INVALID_PARAMETERS"),
@@ -385,6 +388,7 @@ for i, (edit, message) in enumerate(REFUSALS):
     else:
         (directory / "manifest.json").write_text(json.dumps(changed(edit)))
     result = run(f"let dir = {lana_string(directory)};\nlet m = accelana_manifest(dir);\n"
-                 "print(array_length(accelana_experts(m, dir, 0)));\n")
+                 "print(array_length(accelana_experts(m, dir, 0)));\n"
+                 f"print(accelana_entry(m, dir, {lana_string(plain_name)}));\n")
     assert result.returncode != 0 and message in result.stderr, (message, result.stdout, result.stderr[-500:])
 print("ACCELANA_MANIFEST_PASS")
