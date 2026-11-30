@@ -552,7 +552,10 @@ fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut vm = lana_vm::Vm::new(&chunk);
+    // The process exits when this command returns, and the OS reclaims the VM's memory and device
+    // buffers at once; tearing the VM down first only delays exit (about 0.65 s after a 17 GB
+    // model). Output is flushed as usual, and callers still remove their temporary files.
+    let mut vm = std::mem::ManuallyDrop::new(lana_vm::Vm::new(&chunk));
     vm.seed(seed);
     if let Some(workers) = workers {
         if vm.set_worker_count(workers) != LanaError::Ok {

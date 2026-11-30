@@ -33,9 +33,9 @@ A tensor cache holds a reference to each entry's tensor; removing an entry
 drops only that reference, and the tensor's memory is released when its last
 holder, including queued work, releases it. On macOS a cache miss reads with
 the file-system cache bypassed, so file data does not also stay in memory
-outside the memory limit. An array-form `cache_get` reads its misses on up to
-4 threads into separate buffers, and the calling thread waits for all of them
-before it returns. On Metal, array-form `attention` reads the key and value
+outside the memory limit. An array-form `cache_get` reads its misses into
+separate buffers on a pool of 8 reader threads, started on first use and kept
+for the process, and the calling thread waits for all of them before it returns. On Metal, array-form `attention` reads the key and value
 blocks through a table of addresses without joining them when every block but
 the last holds a multiple of 256 rows; otherwise it joins them first, with the
 same result. Metal `attention` with head width 64, 128, or 256 uses the GPU

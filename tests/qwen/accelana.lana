@@ -145,25 +145,39 @@ fn accelana_load_layer(m, dir, l, dev, token) {
         i = i + 1;
     }
     // Resident experts: "gate", "up", "down" each [ws, scales, biases], arrays of per-expert
-    // tensors in expert order, for affine_matmul's array form. Each expert's nine tensors lie in
-    // one file (accelana_experts checks it) and are read by one array call.
+    // tensors in expert order, for affine_matmul's array form. Every expert of the layer in one
+    // file is read by one array call, so the cache's readers always have work queued.
     let table = accelana_experts(m, dir, l);
     let lists = [[[], [], []], [[], [], []], [[], [], []]];
-    let x = 0;
-    while (x < array_length(table)) {
+    let got = [];
+    let start = 0;
+    while (start < array_length(table)) {
+        let path = table[start][0][0];
         let dtypes = [];
         let shapes = [];
         let offsets = [];
-        let n = 0;
-        while (n < 9) {
-            array_push(dtypes, table[x][n][1]);
-            array_push(shapes, table[x][n][2]);
-            array_push(offsets, table[x][n][3]);
-            n = n + 1;
+        let end = start;
+        let same = true;
+        while (same) {
+            let n = 0;
+            while (n < 9) {
+                array_push(dtypes, table[end][n][1]);
+                array_push(shapes, table[end][n][2]);
+                array_push(offsets, table[end][n][3]);
+                n = n + 1;
+            }
+            end = end + 1;
+            if (end == array_length(table)) { same = false; } else { same = table[end][0][0] == path; }
         }
-        let got = cache_get(cache, table[x][0][0], dtypes, shapes, offsets);
-        n = 0;
-        while (n < 9) { array_push(lists[floor(n / 3)][n - 3 * floor(n / 3)], got[n]); n = n + 1; }
+        let read = cache_get(cache, path, dtypes, shapes, offsets);
+        let n = 0;
+        while (n < array_length(read)) { array_push(got, read[n]); n = n + 1; }
+        start = end;
+    }
+    let x = 0;
+    while (x < array_length(table)) {
+        let n = 0;
+        while (n < 9) { array_push(lists[floor(n / 3)][n - 3 * floor(n / 3)], got[9 * x + n]); n = n + 1; }
         x = x + 1;
     }
     w["gate"] = lists[0];
