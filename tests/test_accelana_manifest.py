@@ -88,55 +88,66 @@ def bf16s(values):
 # bf16 values with full 8-bit significands, tiny and huge exponents: exact in f32, not in f16.
 ODD = [1.0078125, -3.0e-30, 2.5e30, -0.0]
 tensors = {
-    "model.norm.weight": tensor("weights-00002.bin", bf16s([1.0, -2.0, 0.5, 4.0]), "bfloat16", [4]),
-    "model.layers.0.input_layernorm.weight": tensor("weights-00001.bin", bf16s(ODD), "bfloat16", [4]),
-    "model.layers.0.post_attention_layernorm.weight": tensor("weights-00001.bin", bf16s([2.0] * 4), "bfloat16", [4]),
-    "model.layers.0.self_attn.q_norm.weight": tensor("weights-00001.bin", bf16s([3.0] * 2), "bfloat16", [2]),
-    "model.layers.0.self_attn.k_norm.weight": tensor("weights-00001.bin", bf16s([5.0] * 2), "bfloat16", [2]),
+    "model.norm.weight": tensor("weights-00002.safetensors", bf16s([1.0, -2.0, 0.5, 4.0]), "bfloat16", [4]),
+    "model.layers.0.input_layernorm.weight": tensor("weights-00001.safetensors", bf16s(ODD), "bfloat16", [4]),
+    "model.layers.0.post_attention_layernorm.weight": tensor("weights-00001.safetensors", bf16s([2.0] * 4), "bfloat16", [4]),
+    "model.layers.0.self_attn.q_norm.weight": tensor("weights-00001.safetensors", bf16s([3.0] * 2), "bfloat16", [2]),
+    "model.layers.0.self_attn.k_norm.weight": tensor("weights-00001.safetensors", bf16s([5.0] * 2), "bfloat16", [2]),
     # Router [experts = 2, hidden = 3].
-    "model.layers.0.mlp.gate.weight": tensor("weights-00001.bin", bf16s([1, 2, 3, 4, 5, ODD[0]]), "bfloat16", [2, 3]),
+    "model.layers.0.mlp.gate.weight": tensor("weights-00001.safetensors", bf16s([1, 2, 3, 4, 5, ODD[0]]), "bfloat16", [2, 3]),
 }
 for k, proj in enumerate(["q_proj", "k_proj", "v_proj", "o_proj"]):
     base = f"model.layers.0.self_attn.{proj}"
-    tensors[f"{base}.weight"] = tensor("weights-00001.bin", words(1 + k, M * N // 8), "uint32", [M, N // 8])
-    tensors[f"{base}.scales"] = tensor("weights-00001.bin", bf16s([0.5 + k] * M), "bfloat16", [M, 1])
-    tensors[f"{base}.biases"] = tensor("weights-00001.bin", bf16s([-1.0 - k] * M), "bfloat16", [M, 1])
+    tensors[f"{base}.weight"] = tensor("weights-00001.safetensors", words(1 + k, M * N // 8), "uint32", [M, N // 8])
+    tensors[f"{base}.scales"] = tensor("weights-00001.safetensors", bf16s([0.5 + k] * M), "bfloat16", [M, 1])
+    tensors[f"{base}.biases"] = tensor("weights-00001.safetensors", bf16s([-1.0 - k] * M), "bfloat16", [M, 1])
 # Embedding and lm_head: affine [V = 5, N] tables (accelana_load_model, qwen_embed, qwen_logits).
 V = 5
 for k, table in enumerate(["model.embed_tokens", "lm_head"]):
-    tensors[f"{table}.weight"] = tensor("weights-00001.bin", words(30 + k, V * N // 8), "uint32", [V, N // 8])
-    tensors[f"{table}.scales"] = tensor("weights-00001.bin", bf16s([0.25 * (r + 1) + k for r in range(V)]), "bfloat16", [V, 1])
-    tensors[f"{table}.biases"] = tensor("weights-00001.bin", bf16s([-0.5 * r - k for r in range(V)]), "bfloat16", [V, 1])
+    tensors[f"{table}.weight"] = tensor("weights-00001.safetensors", words(30 + k, V * N // 8), "uint32", [V, N // 8])
+    tensors[f"{table}.scales"] = tensor("weights-00001.safetensors", bf16s([0.25 * (r + 1) + k for r in range(V)]), "bfloat16", [V, 1])
+    tensors[f"{table}.biases"] = tensor("weights-00001.safetensors", bf16s([-0.5 * r - k for r in range(V)]), "bfloat16", [V, 1])
 for e in range(2):
     for k, part in enumerate(PARTS):
         name = f"model.layers.0.mlp.experts.{e}.{part}"
         if part.endswith("weight"):
-            tensors[name] = tensor("weights-00002.bin", words(10 * e + k, M * N // 8), "uint32", [M, N // 8])
+            tensors[name] = tensor("weights-00002.safetensors", words(10 * e + k, M * N // 8), "uint32", [M, N // 8])
         else:
-            tensors[name] = tensor("weights-00002.bin", bf16s([e + k / 8] * M), "bfloat16", [M, 1])
+            tensors[name] = tensor("weights-00002.safetensors", bf16s([e + k / 8] * M), "bfloat16", [M, 1])
+
+
+DTYPES = {"uint32": "U32", "bfloat16": "BF16"}
 
 
 def write_model(directory, tensors):
-    """Writes the files and returns the manifest, with each expert's nine tensors adjacent."""
+    """Writes SafeTensors files and returns the manifest (format version 2), with each expert's nine
+    tensors adjacent and offsets counted from the start of each file."""
     directory.mkdir(parents=True, exist_ok=True)
-    blobs, entries, experts = {}, {}, {}
+    blobs, headers, entries, experts = {}, {}, {}, {}
     for name, t in tensors.items():
-        blob = blobs.setdefault(t["file"], bytearray(b"PAD"))  # odd start: offsets are not aligned
+        blob = blobs.setdefault(t["file"], bytearray())
         code = "<I" if t["dtype"] == "uint32" else "<H"
         data = b"".join(struct.pack(code, v) for v in t["data"])
+        headers.setdefault(t["file"], {})[name] = {"dtype": DTYPES[t["dtype"]], "shape": t["shape"],
+                                                   "data_offsets": [len(blob), len(blob) + len(data)]}
         entries[name] = {"file": t["file"], "offset": len(blob), "nbytes": len(data), "dtype": t["dtype"],
                          "shape": t["shape"]}
         blob.extend(data)
+    files = {}
+    for file, blob in blobs.items():
+        header = json.dumps(headers[file]).encode()
+        header += b" " * (-len(header) % 8)
+        (directory / file).write_bytes(struct.pack("<Q", len(header)) + header + blob)
+        files[file] = {"bytes": 8 + len(header) + len(blob), "sha256": "unchecked"}
+        for entry in entries.values():
+            if entry["file"] == file:
+                entry["offset"] += 8 + len(header)
     for e in range(2):
         names = [f"model.layers.0.mlp.experts.{e}.{p}" for p in PARTS]
         first, last = entries[names[0]], entries[names[-1]]
         experts[f"0.{e}"] = {"file": first["file"], "offset": first["offset"],
                              "length": last["offset"] + last["nbytes"] - first["offset"], "tensors": names}
-    files = {}
-    for file, blob in blobs.items():
-        (directory / file).write_bytes(blob)
-        files[file] = {"bytes": len(blob), "sha256": "unchecked"}
-    return {"format": "accelana-weights", "format_version": 1, "converter_version": 1,
+    return {"format": "accelana-weights", "format_version": 2, "converter_version": 2,
             "model_type": "qwen3_moe", "bits": 4, "group_size": 64, "source": {}, "files": files,
             "tensors": entries, "experts": experts}
 
@@ -173,7 +184,7 @@ assert result.returncode == 0, result.stderr[-2000:]
 lines = result.stdout.splitlines()
 assert lines[0] == "2", lines[0]
 last = MANIFEST["tensors"]["model.layers.0.mlp.experts.1.down_proj.biases"]
-assert lines[1] == f"[{MODEL / 'weights-00002.bin'}, bf16, [{M}, 1], {last['offset']}]", lines[1]
+assert lines[1] == f"[{MODEL / 'weights-00002.safetensors'}, bf16, [{M}, 1], {last['offset']}]", lines[1]
 assert json.loads(lines[2]) == [1.0, -2.0, 0.5, 4.0], lines[2]
 q = tensors["model.layers.0.self_attn.q_proj.weight"]["data"]
 assert json.loads(lines[3]) == [q[r * N // 8:(r + 1) * N // 8] for r in range(M)], lines[3]
@@ -329,31 +340,50 @@ def swap_order(m):
     names[0], names[1] = names[1], names[0]
 
 
+def header_edit(edit):
+    """A manifest edit that rewrites weights-00002's SafeTensors header instead."""
+    def apply(m, directory):
+        path = directory / "weights-00002.safetensors"
+        data = path.read_bytes()
+        n = struct.unpack("<Q", data[:8])[0]
+        header = json.loads(data[8:8 + n])
+        edit(header)
+        new = json.dumps(header).encode()
+        new += b" " * (-len(new) % 8)
+        path.write_bytes(struct.pack("<Q", len(new)) + new + data[8 + n:])
+    return apply
+
+
 REFUSALS = [
     (lambda m: m.update(format="other"), "not accelana-weights"),
-    (lambda m: m.update(format_version=2), "unsupported format_version"),
+    (lambda m: m.update(format_version=1), "unsupported format_version"),
     (lambda m: m.update(model_type="gpt_oss"), "unsupported model_type"),
     (lambda m: m.update(bits=8), "unsupported bits"),
     (lambda m: m.update(group_size=32), "unsupported group_size"),
-    (lambda m: m["tensors"][expert_name].update(file="../weights-00002.bin"), "bad file"),
-    (lambda m: m["tensors"][expert_name].update(file="sub/weights-00002.bin"), "bad file"),
+    (lambda m: m["tensors"][expert_name].update(file="../weights-00002.safetensors"), "bad file"),
+    (lambda m: m["tensors"][expert_name].update(file="sub/weights-00002.safetensors"), "bad file"),
     (lambda m: m["tensors"][expert_name].update(file=".."), "bad file"),
-    (lambda m: m["tensors"][expert_name].update(file="weights-00009.bin"), "unlisted file"),
-    (lambda m: m["tensors"][expert_name].update(dtype="int8"), "unsupported dtype"),
-    (lambda m: m["tensors"][expert_name].update(nbytes=6), "nbytes does not match"),
-    (lambda m: m["tensors"][expert_name].update(offset=-2), "negative offset"),
-    (lambda m: m["files"]["weights-00002.bin"].update(bytes=100), "bytes outside the file"),
+    (lambda m: m["files"].update({"../escape.safetensors": {"bytes": 0}}), "bad file"),
+    (lambda m: m["tensors"][expert_name].update(file="weights-00009.safetensors"), "unlisted file"),
     (lambda m: m["tensors"].pop(expert_name), "missing tensor"),
+    (lambda m: m["tensors"][expert_name].update(file="weights-00001.safetensors"), "tensor not in its file"),
     (swap_order, "expert tensor order"),
-    (lambda m: m["experts"]["0.0"].update(length=10), "outside its expert"),
-    (lambda m: m["experts"]["0.0"].update(file="weights-00001.bin"), "outside its expert"),
+    (lambda m: m["experts"]["0.0"].update(file="weights-00001.safetensors"), "outside its expert"),
+    # The headers themselves are checked by safetensors_index (D050, D057).
+    (header_edit(lambda h: h[expert_name].update(dtype="I8")), "LANA_ERR_INVALID_PARAMETERS"),
+    (header_edit(lambda h: h[expert_name].update(shape=[M, 2])), "LANA_ERR_INVALID_PARAMETERS"),
+    (header_edit(lambda h: h[expert_name].update(data_offsets=[0, 8])), "LANA_ERR_INVALID_PARAMETERS"),
 ]
 for i, (edit, message) in enumerate(REFUSALS):
     directory = WORK / f"bad{i}"
     directory.mkdir()
     for file in MANIFEST["files"]:
         (directory / file).write_bytes((MODEL / file).read_bytes())
-    (directory / "manifest.json").write_text(json.dumps(changed(edit)))
+    if edit.__name__ == "apply":
+        edit(MANIFEST, directory)
+        (directory / "manifest.json").write_text(json.dumps(MANIFEST))
+    else:
+        (directory / "manifest.json").write_text(json.dumps(changed(edit)))
     result = run(f"let dir = {lana_string(directory)};\nlet m = accelana_manifest(dir);\n"
                  "print(array_length(accelana_experts(m, dir, 0)));\n")
     assert result.returncode != 0 and message in result.stderr, (message, result.stdout, result.stderr[-500:])

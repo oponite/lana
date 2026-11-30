@@ -19191,6 +19191,7 @@ impl<'a> Vm<'a> {
         };
         let (dtype, width) = match &**dtype {
             "F16" => ("f16", 2u64),
+            "BF16" => ("bf16", 2),
             "F32" => ("f32", 4),
             "U32" => ("u32", 4),
             _ => return Err(bad),

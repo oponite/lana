@@ -1596,7 +1596,7 @@ dtype, or another dtype returns `LANA_ERR_TYPE`.
 
 `safetensors_index(path)` reads the header of a safetensors file and returns a
 map from each tensor name to `[dtype, shape, offset]`: `dtype` is `"f16"`,
-`"f32"`, or `"u32"` (stored as `F16`, `F32`, `U32`), `shape` is an array of
+`"bf16"`, `"f32"`, or `"u32"` (stored as `F16`, `BF16`, `F32`, `U32`), `shape` is an array of
 integers, and `offset` is the tensor's first byte counted from the start of the
 file, so the entry can be passed to `read_tensor` or `cache_get`. The
 `__metadata__` entry, if present, is returned under that key as a map of

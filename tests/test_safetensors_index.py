@@ -36,20 +36,24 @@ def error(path):
 words = [7, 1 << 31, 12345, 4294967295]
 halves = [0.5, -2.0, 65504.0]
 floats = [1.25, -3.5]
-data = struct.pack("<4I", *words) + struct.pack("<3e", *halves) + b"\0" + struct.pack("<2f", *floats)
+# bf16 bit patterns of 1.0078125, -2 and 0.5 (D057).
+brains = [0x3F81, 0xC000, 0x3F00]
+data = (struct.pack("<4I", *words) + struct.pack("<3e", *halves) + b"\0" + struct.pack("<2f", *floats)
+        + struct.pack("<3H", *brains))
 header = {
     "__metadata__": {"format": "lana", "layout": "1"},
     "b.half": {"dtype": "F16", "shape": [3], "data_offsets": [16, 22]},
     "a.words": {"dtype": "U32", "shape": [2, 2], "data_offsets": [0, 16]},
     "c.float": {"dtype": "F32", "shape": [1, 2], "data_offsets": [23, 31]},
+    "d.brain": {"dtype": "BF16", "shape": [3], "data_offsets": [31, 37]},
 }
 good = WORK / "good.safetensors"
 start = safetensors(good, header, data, pad=5)
 source = (
     f"let index = safetensors_index({json.dumps(str(good))});\n"
-    'let names = ["a.words", "b.half", "c.float"];\n'
+    'let names = ["a.words", "b.half", "c.float", "d.brain"];\n'
     "let i = 0;\n"
-    "while (i < 3) {\n"
+    "while (i < 4) {\n"
     "    let e = index[names[i]];\n"
     '    print(json_stringify([e[0], e[1], e[2]]));\n'
     f"    print(to_cpu(read_tensor({json.dumps(str(good))}, e[0], e[1], e[2])));\n"
@@ -61,14 +65,15 @@ source = (
 result = run(source)
 assert result.returncode == 0, result.stderr
 lines = result.stdout.splitlines()
-expected = [("u32", [2, 2], 0), ("f16", [3], 16), ("f32", [1, 2], 23)]
+expected = [("u32", [2, 2], 0), ("f16", [3], 16), ("f32", [1, 2], 23), ("bf16", [3], 31)]
 for i, (dtype, shape, offset) in enumerate(expected):
     assert json.loads(lines[2 * i]) == [dtype, shape, start + offset], lines[2 * i]
 assert lines[1] == "[[7, 2147483648], [12345, 4294967295]]", lines[1]
 assert lines[3] == "[0.5, -2, 65504]", lines[3]
 assert lines[5] == "[[1.25, -3.5]]", lines[5]
-assert lines[6] == "lana" and lines[7] == "4", lines[6:]
-print(f"valid file: 3 entries at file offsets from {start}, read back exactly; metadata kept")
+assert lines[7] == "[1.0078125, -2, 0.5]", lines[7]
+assert lines[8] == "lana" and lines[9] == "5", lines[8:]
+print(f"valid file: 4 entries at file offsets from {start}, read back exactly; metadata kept")
 
 # The error contract.
 cases = []
@@ -90,7 +95,7 @@ case("header not an object", [entry])
 case("not JSON", None, raw=struct.pack("<Q", 5) + b"{bad}")
 case("not UTF-8", None, raw=struct.pack("<Q", 4) + b'{"\xff"')
 case("trailing text", None, raw=struct.pack("<Q", 4) + b"{} x")
-case("other dtype", {"t": {"dtype": "BF16", "shape": [8], "data_offsets": [0, 16]}})
+case("other dtype", {"t": {"dtype": "F64", "shape": [2], "data_offsets": [0, 16]}})
 case("negative shape", {"t": {"dtype": "U32", "shape": [-4], "data_offsets": [0, 16]}})
 case("fractional offset", {"t": {"dtype": "U32", "shape": [4], "data_offsets": [0.5, 16]}})
 case("three offsets", {"t": {"dtype": "U32", "shape": [4], "data_offsets": [0, 16, 16]}})
