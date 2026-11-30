@@ -96,14 +96,12 @@ fn accelana_place(x, dev, token) {
 }
 
 // A bf16 tensor as f32 on `dev` (exact: every bf16 value is an f32 value), since rms_norm and the
-// router's matmul take f16 or f32. With `transposed`, it is stored as its transpose, contiguous,
-// so matmul(x, w) runs as a plain f32 product on Metal (a transposed f32 view would be read back).
-fn accelana_f32(m, dir, name, transposed, dev, token) {
+// router's matmul take f16 or f32. The router keeps its [experts, hidden] layout: matmul(h,
+// transpose(router)) runs one SIMD group per output on Metal (D056).
+fn accelana_f32(m, dir, name, dev, token) {
     let e = accelana_entry(m, dir, name);
     assert(e[1] == "bf16", string_concat("manifest: expected bf16 for ", name));
-    let w = cast(read_tensor(e[0], e[1], e[2], e[3]), "f32");
-    if (transposed) { w = transpose(w); }
-    return accelana_place(w, dev, token);
+    return accelana_place(cast(read_tensor(e[0], e[1], e[2], e[3]), "f32"), dev, token);
 }
 
 // The bulk weights load through a tensor cache: cache_get reads a region from the file straight
@@ -128,16 +126,16 @@ fn accelana_affine(cache, m, dir, name) {
 }
 
 // Layer `l`'s weights for qwen_layer: the four norms as f32, the router as f32 [hidden, experts]
-// ("router_t", already transposed), the attention projections as affine triples, and the experts.
+// ("router", [experts, hidden]), the attention projections as affine triples, and the experts.
 fn accelana_load_layer(m, dir, l, dev, token) {
     let p = string_concat("model.layers.", string_concat(number_to_string(l), "."));
     let cache = accelana_cache(dev, token);
     let w = map_new();
-    w["input_norm"] = accelana_f32(m, dir, string_concat(p, "input_layernorm.weight"), false, dev, token);
-    w["post_norm"] = accelana_f32(m, dir, string_concat(p, "post_attention_layernorm.weight"), false, dev, token);
-    w["q_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.q_norm.weight"), false, dev, token);
-    w["k_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.k_norm.weight"), false, dev, token);
-    w["router_t"] = accelana_f32(m, dir, string_concat(p, "mlp.gate.weight"), true, dev, token);
+    w["input_norm"] = accelana_f32(m, dir, string_concat(p, "input_layernorm.weight"), dev, token);
+    w["post_norm"] = accelana_f32(m, dir, string_concat(p, "post_attention_layernorm.weight"), dev, token);
+    w["q_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.q_norm.weight"), dev, token);
+    w["k_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.k_norm.weight"), dev, token);
+    w["router"] = accelana_f32(m, dir, string_concat(p, "mlp.gate.weight"), dev, token);
     let names = ["q_proj", "k_proj", "v_proj", "o_proj"];
     let i = 0;
     while (i < 4) {
@@ -196,7 +194,7 @@ fn accelana_load_model(m, dir, count, dev, token) {
         l = l + 1;
     }
     let top = map_new();
-    top["norm"] = accelana_f32(m, dir, "model.norm.weight", false, dev, token);
+    top["norm"] = accelana_f32(m, dir, "model.norm.weight", dev, token);
     let cache = accelana_cache(dev, token);
     top["embed"] = accelana_affine(cache, m, dir, "model.embed_tokens");
     top["lm_head"] = accelana_affine(cache, m, dir, "lm_head");

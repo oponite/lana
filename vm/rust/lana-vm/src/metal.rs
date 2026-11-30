@@ -274,7 +274,9 @@ mod imp {
                 Op::Concat(_, outer, a_words, b_words) => {
                     outer.checked_mul(a_words.checked_add(b_words)?)?
                 }
-                Op::MatmulF16T(_, tokens, _, n) => tokens.checked_mul(n)?,
+                Op::MatmulF16T(_, tokens, _, n) | Op::MatmulF32T(_, tokens, _, n) => {
+                    tokens.checked_mul(n)?
+                }
                 Op::Gptq(_, _, _, _, [tokens, _, m, k, _, _], _) => {
                     tokens.checked_mul(k.max(1))?.checked_mul(m)?
                 }
@@ -526,6 +528,17 @@ mod imp {
                         return None;
                     }
                     ("resident_matmul_f16t", Some(w))
+                }
+                Op::MatmulF32T(w, tokens, k, n) => {
+                    // The kernel indexes with u32.
+                    if tokens.checked_mul(k)? > u32::MAX as usize
+                        || n.checked_mul(k)? > u32::MAX as usize
+                        || a.len != tokens.checked_mul(k)?.checked_mul(4)?
+                        || w.len != n.checked_mul(k)?.checked_mul(4)?
+                    {
+                        return None;
+                    }
+                    ("resident_matmul_f32t", Some(w))
                 }
                 Op::Gptq(
                     qweight,
@@ -809,7 +822,7 @@ mod imp {
                             encoder.set_bytes(4, 4, &count as *const u32 as *const c_void);
                             encoder.dispatch_thread_groups(linear, MTLSize::new(256, 1, 1));
                         }
-                        Op::MatmulF16T(_, tokens, k, n) => {
+                        Op::MatmulF16T(_, tokens, k, n) | Op::MatmulF32T(_, tokens, k, n) => {
                             let params = [tokens as u32, k as u32, n as u32];
                             encoder.set_buffer(1, Some(&b?.buffer), 0);
                             encoder.set_buffer(2, Some(&output), 0);
@@ -1237,6 +1250,7 @@ mod imp {
             | Op::Rope(b, ..)
             | Op::Concat(b, ..)
             | Op::MatmulF16T(b, ..)
+            | Op::MatmulF32T(b, ..)
             | Op::RmsNorm(b, ..)
             | Op::SiluMul(b, _) => inputs.push(b),
             Op::Attention(k, v, positions, .., blocks) => {
@@ -1452,6 +1466,8 @@ pub(crate) enum Op<'a> {
     Concat(&'a ResidentBuffer, usize, usize, usize),
     /// f32 `[tokens, k]` times the transpose of a row-major f16 `[n, k]` weight: `(weight, tokens, k, n)`.
     MatmulF16T(&'a ResidentBuffer, usize, usize, usize),
+    /// D056: the same with a row-major f32 `[n, k]` weight.
+    MatmulF32T(&'a ResidentBuffer, usize, usize, usize),
     /// D039 GPTQ matmul of f32 `[tokens, n]` by `qweight` u32 `[experts, n/8, m]` and `scales`
     /// f16 `[experts, n/128, m]`, with `[tokens, n, m, k, experts, per_slot]`. `k = 0` is the dense
     /// form (one expert, no slots); otherwise f32 `slots` `[tokens, k]` pick the expert of each row.

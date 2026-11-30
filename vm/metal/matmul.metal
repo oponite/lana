@@ -561,6 +561,33 @@ kernel void resident_matmul_f16t(const device float* x [[buffer(0)]], const devi
     if (lane == 0) { y[i] = acc; }
 }
 
+// D056: the same product with an f32 weight [n, k], for an exact f32 router (Accelana stores bf16).
+kernel void resident_matmul_f32t(const device float* x [[buffer(0)]], const device float* w [[buffer(1)]], device float* y [[buffer(2)]], constant uint* p [[buffer(3)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint part [[simdgroup_index_in_threadgroup]]) {
+    uint k = p[1], n = p[2];
+    uint i = group * 8u + part;
+    if (i >= p[0] * n) { return; }
+    const device float* row = x + (i / n) * k;
+    const device float* column = w + (i % n) * k;
+    float acc = 0.0f;
+    if (k % 4u == 0u) {
+        const device float4* row4 = (const device float4*)row;
+        const device float4* column4 = (const device float4*)column;
+        for (uint b = lane; b < k / 4u; b += 32u) {
+            float4 a = row4[b], c = column4[b];
+            acc += a.x * c.x;
+            acc += a.y * c.y;
+            acc += a.z * c.z;
+            acc += a.w * c.w;
+        }
+    } else {
+        for (uint j = lane; j < k; j += 32u) {
+            acc += row[j] * column[j];
+        }
+    }
+    acc = simd_sum(acc);
+    if (lane == 0) { y[i] = acc; }
+}
+
 // D039 GPTQ 4-bit matmul, decoded while summing. One 256-thread group computes 32 adjacent outputs
 // of one row: lane l of SIMD group g sums words r = g, g + 8, ... of output o = tile * 32 + l (so a
 // SIMD group reads 32 adjacent words), then the 8 partial sums are added in order g = 0..7. Each

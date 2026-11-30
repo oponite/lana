@@ -2527,29 +2527,31 @@ pub fn tensor_matmul(
     if complex != (out_dtype == TensorDtype::Complex) {
         return Err(LanaError::Type);
     }
-    // The router and lm_head: f32 activations times `transpose(w)` for a contiguous f16 `w [n, k]`.
+    // The router and lm_head: f32 activations times `transpose(w)` for a contiguous f16 or f32
+    // (D056) `w [n, k]`, one SIMD group per output instead of sgemm's 16x16 tiles.
     on_device!(alloc, a);
     if a.device == TensorDevice::Metal
         && a.dtype == TensorDtype::F32
-        && b.dtype == TensorDtype::F16
+        && matches!(b.dtype, TensorDtype::F16 | TensorDtype::F32)
         && out_dtype == TensorDtype::F32
         && a.ndim == 2
         && b.ndim == 2
         && resident_contiguous(a)
         && b.strides == [1, b.shape[0]]
         && b.offset == 0
-        && b.data.len() == b.shape[0] * b.shape[1] * 2
+        && b.data.len() == b.shape[0] * b.shape[1] * tensor_elem_bytes(b)
     {
         if let Some(weight) = b.device_buffer.as_deref() {
             if a.shape[1] != b.shape[0] {
                 return Err(LanaError::InvalidParameters);
             }
-            return device_dispatch(
-                alloc,
-                &[a, b],
-                &[a.shape[0], b.shape[1]],
-                metal::Op::MatmulF16T(weight, a.shape[0], a.shape[1], b.shape[1]),
-            );
+            let (m, k, n) = (a.shape[0], a.shape[1], b.shape[1]);
+            let op = if b.dtype == TensorDtype::F16 {
+                metal::Op::MatmulF16T(weight, m, k, n)
+            } else {
+                metal::Op::MatmulF32T(weight, m, k, n)
+            };
+            return device_dispatch(alloc, &[a, b], &[m, n], op);
         }
     }
     on_device!(alloc, b);

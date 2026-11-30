@@ -3,7 +3,7 @@
 The weights are GPTQ weights rewritten in MLX's affine layout so both decode to identical matrices:
 GPTQ words [in/8, out] transpose to affine words [out, in/8]; each 128-row GPTQ scale becomes two
 64-column affine scales, with bias -8 * scale. Scales have 8 significant bits, exact in f16 and bf16,
-so s * nibble + b equals s * (nibble - 8) exactly. Norms are f32 and the router is f32 [hidden, experts],
+so s * nibble + b equals s * (nibble - 8) exactly. Norms are f32 and the router is f32 [experts, hidden],
 as accelana_load_layer returns them. The layer's output is checked against reference.Layer.forward
 in f64 on the GPTQ weights, following Lana's own expert picks so routing ties cannot flip the check.
 
@@ -78,7 +78,7 @@ def put(array, dtype):
 
 for name in ["input_norm", "post_norm", "q_norm", "k_norm"]:
     index[name] = put(weights[name].astype(np.float32), "f32")
-index["router_t"] = put(np.ascontiguousarray(weights["router"].astype(np.float32).T), "f32")
+index["router"] = put(weights["router"].astype(np.float32), "f32")
 for name in ["q_proj", "k_proj", "v_proj", "o_proj"]:
     index[name] = [put(a, d) for a, d in zip(affine(weights[f"{name}.q"], weights[f"{name}.s"]), ["u32", "bf16", "bf16"])]
 for name in ["gate", "up", "down"]:
@@ -104,7 +104,7 @@ for dev in DEVICES:
         "    while (i < array_length(entries)) { array_push(out, load(entries[i], token)); i = i + 1; }\n"
         "    return out;\n}\n"
         "let w = map_new();\n"
-        'let plain = ["input_norm", "post_norm", "q_norm", "k_norm", "router_t"];\n'
+        'let plain = ["input_norm", "post_norm", "q_norm", "k_norm", "router"];\n'
         "let i = 0;\nwhile (i < 5) { w[plain[i]] = load(index[plain[i]], token); i = i + 1; }\n"
         'let proj = ["q_proj", "k_proj", "v_proj", "o_proj"];\n'
         "i = 0;\nwhile (i < 4) { w[proj[i]] = load_all(index[proj[i]], token); i = i + 1; }\n"

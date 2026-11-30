@@ -6,7 +6,7 @@
 // `w` maps weight names to tensors; `c` holds heads, kv_heads, head_dim, rope_base, capacity, top_k.
 // Two weight formats share the layer. GPTQ (Lana-layout files): "q_proj.q"/"q_proj.s" and the rest,
 // "router" f16 [experts, hidden]. Accelana (D052, tests/qwen/accelana.lana): "q_proj" and the rest
-// as affine [w, scales, biases], "router_t" f32 [hidden, experts], and "gate", "up", "down" each
+// as affine [w, scales, biases], "router" f32 [experts, hidden], and "gate", "up", "down" each
 // [ws, scales, biases] arrays of per-expert tensors.
 
 // x times projection `name` of `w`, in whichever format `w` holds it.
@@ -192,7 +192,6 @@ fn qwen_release(e) {
 
 // Accelana's router is stored transposed: a transposed f32 view would be read back to the CPU.
 fn qwen_router(h, w) {
-    if (map_has(w, "router_t")) { return matmul(h, w["router_t"]); }
     return matmul(h, transpose(w["router"]));
 }
 

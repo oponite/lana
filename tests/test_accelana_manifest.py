@@ -47,7 +47,7 @@ if REAL:
         "print(counts);\n"
         + 'let token = grant(capability("gpu"), "use");\n'
         'let w = accelana_load_layer(m, dir, 47, "metal", token);\n'
-        'print([shape(w["router_t"]), shape(w["q_proj"][0]), device(w["o_proj"][2])]);\n'
+        'print([shape(w["router"]), shape(w["q_proj"][0]), device(w["o_proj"][2])]);\n'
         + "".join(f"let e = accelana_entry(m, dir, {lana_string(n)});\n"
                   "print(to_cpu(read_tensor(e[0], e[1], e[2], e[3])));\n" for n in samples),
         "--memory-limit-mib", "2048")
@@ -55,7 +55,7 @@ if REAL:
     assert result.returncode == 0, result.stderr[-2000:]
     lines = result.stdout.splitlines()
     assert json.loads(lines[0]) == [128] * 48, lines[0]
-    assert lines[1] == "[[2048, 128], [4096, 256], metal]", lines[1]
+    assert lines[1] == "[[128, 2048], [4096, 256], metal]", lines[1]
     for name, line in zip(samples, lines[2:]):
         t = manifest["tensors"][name]
         raw = (model / t["file"]).open("rb")
@@ -196,26 +196,26 @@ for dev in DEVICES:
         "let m = accelana_manifest(dir);\n"
         'let token = grant(capability("gpu"), "use");\n'
         f'let w = accelana_load_layer(m, dir, 0, "{dev}", token);\n'
-        'let names = ["input_norm", "post_norm", "q_norm", "k_norm", "router_t"];\n'
+        'let names = ["input_norm", "post_norm", "q_norm", "k_norm", "router"];\n'
         "let i = 0;\nwhile (i < 5) { let t = w[names[i]]; print([dtype(t), device(t), shape(t)]); "
         "print(to_cpu(t)); i = i + 1; }\n"
         'print([dtype(w["v_proj"][0]), dtype(w["v_proj"][1]), device(w["v_proj"][2])]);\n'
         f'print(to_cpu(affine_matmul(accelana_place(ones([1, {N}], "f32"), "{dev}", token), '
         'w["v_proj"][0], w["v_proj"][1], w["v_proj"][2])));\n'
         # The router as the layer uses it: one plain product.
-        f'print(to_cpu(matmul(accelana_place(tensor([[1, 10, 100]], dtype: "f32"), "{dev}", token), w["router_t"])));\n',
+        f'print(to_cpu(matmul(accelana_place(tensor([[1, 10, 100]], dtype: "f32"), "{dev}", token), transpose(w["router"]))));\n',
         "--stats")
     assert result.returncode == 0, result.stderr[-2000:]
     lines = result.stdout.splitlines()
-    expect = [("input_norm", [4]), ("post_norm", [4]), ("q_norm", [2]), ("k_norm", [2]), ("router_t", [3, 2])]
+    expect = [("input_norm", [4]), ("post_norm", [4]), ("q_norm", [2]), ("k_norm", [2]), ("router", [2, 3])]
     source = ["model.layers.0.input_layernorm.weight", "model.layers.0.post_attention_layernorm.weight",
               "model.layers.0.self_attn.q_norm.weight", "model.layers.0.self_attn.k_norm.weight",
               "model.layers.0.mlp.gate.weight"]
     for i, ((name, shape), tensor_name) in enumerate(zip(expect, source)):
         assert lines[2 * i] == f"[f32, {dev}, {shape}]", (dev, name, lines[2 * i])
         values = [bf16_value(v) for v in tensors[tensor_name]["data"]]
-        if name == "router_t":
-            values = [[values[0], values[3]], [values[1], values[4]], [values[2], values[5]]]
+        if name == "router":
+            values = [values[0:3], values[3:6]]
         got = json.loads(lines[2 * i + 1])
         flat = lambda v: [x for row in v for x in row] if isinstance(v[0], list) else v
         assert all(abs(a - b) <= abs(b) * 1e-11 for a, b in zip(flat(got), flat(values))), (dev, name, got, values)
