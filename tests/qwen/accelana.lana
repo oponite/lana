@@ -106,14 +106,22 @@ fn accelana_f32(m, dir, name, transposed, dev, token) {
     return accelana_place(w, dev, token);
 }
 
-// An affine projection's [w, scales, biases] on `dev`, for affine_matmul.
-fn accelana_affine(m, dir, name, dev, token) {
+// The bulk weights load through a tensor cache: cache_get reads a region from the file straight
+// into the cache's device, with no CPU copy (D047), and an array call reads its regions
+// concurrently (D048). A removed entry's tensor stays valid, so the 1 GiB budget only bounds what
+// the cache itself holds; every tensor here is smaller.
+fn accelana_cache(dev, token) {
+    return tensor_cache(1073741824, dev, token);
+}
+
+// An affine projection's [w, scales, biases] on the cache's device, for affine_matmul.
+fn accelana_affine(cache, m, dir, name) {
     let out = [];
     let parts = [".weight", ".scales", ".biases"];
     let i = 0;
     while (i < 3) {
         let e = accelana_entry(m, dir, string_concat(name, parts[i]));
-        array_push(out, accelana_place(read_tensor(e[0], e[1], e[2], e[3]), dev, token));
+        array_push(out, cache_get(cache, e[0], e[1], e[2], e[3]));
         i = i + 1;
     }
     return out;
@@ -123,6 +131,7 @@ fn accelana_affine(m, dir, name, dev, token) {
 // ("router_t", already transposed), the attention projections as affine triples, and the experts.
 fn accelana_load_layer(m, dir, l, dev, token) {
     let p = string_concat("model.layers.", string_concat(number_to_string(l), "."));
+    let cache = accelana_cache(dev, token);
     let w = map_new();
     w["input_norm"] = accelana_f32(m, dir, string_concat(p, "input_layernorm.weight"), false, dev, token);
     w["post_norm"] = accelana_f32(m, dir, string_concat(p, "post_attention_layernorm.weight"), false, dev, token);
@@ -132,29 +141,34 @@ fn accelana_load_layer(m, dir, l, dev, token) {
     let names = ["q_proj", "k_proj", "v_proj", "o_proj"];
     let i = 0;
     while (i < 4) {
-        w[names[i]] = accelana_affine(m, dir, string_concat(p, string_concat("self_attn.", names[i])), dev, token);
+        w[names[i]] = accelana_affine(cache, m, dir, string_concat(p, string_concat("self_attn.", names[i])));
         i = i + 1;
     }
     // Resident experts: "gate", "up", "down" each [ws, scales, biases], arrays of per-expert
-    // tensors in expert order, for affine_matmul's array form.
+    // tensors in expert order, for affine_matmul's array form. Each expert's nine tensors lie in
+    // one file (accelana_experts checks it) and are read by one array call.
     let table = accelana_experts(m, dir, l);
-    let projections = ["gate", "up", "down"];
-    i = 0;
-    while (i < 3) {
-        let lists = [[], [], []];
-        let x = 0;
-        while (x < array_length(table)) {
-            let k = 0;
-            while (k < 3) {
-                let e = table[x][3 * i + k];
-                array_push(lists[k], accelana_place(read_tensor(e[0], e[1], e[2], e[3]), dev, token));
-                k = k + 1;
-            }
-            x = x + 1;
+    let lists = [[[], [], []], [[], [], []], [[], [], []]];
+    let x = 0;
+    while (x < array_length(table)) {
+        let dtypes = [];
+        let shapes = [];
+        let offsets = [];
+        let n = 0;
+        while (n < 9) {
+            array_push(dtypes, table[x][n][1]);
+            array_push(shapes, table[x][n][2]);
+            array_push(offsets, table[x][n][3]);
+            n = n + 1;
         }
-        w[projections[i]] = lists;
-        i = i + 1;
+        let got = cache_get(cache, table[x][0][0], dtypes, shapes, offsets);
+        n = 0;
+        while (n < 9) { array_push(lists[floor(n / 3)][n - 3 * floor(n / 3)], got[n]); n = n + 1; }
+        x = x + 1;
     }
+    w["gate"] = lists[0];
+    w["up"] = lists[1];
+    w["down"] = lists[2];
     return w;
 }
 
@@ -169,7 +183,8 @@ fn accelana_load_model(m, dir, count, dev, token) {
     }
     let top = map_new();
     top["norm"] = accelana_f32(m, dir, "model.norm.weight", false, dev, token);
-    top["embed"] = accelana_affine(m, dir, "model.embed_tokens", dev, token);
-    top["lm_head"] = accelana_affine(m, dir, "lm_head", dev, token);
+    let cache = accelana_cache(dev, token);
+    top["embed"] = accelana_affine(cache, m, dir, "model.embed_tokens");
+    top["lm_head"] = accelana_affine(cache, m, dir, "lm_head");
     return [layers, top];
 }
