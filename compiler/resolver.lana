@@ -712,7 +712,7 @@ fn symbol_add_reference(environment, name, line, column) {
 // field count] and types maps a type name to its ordered variant names. It is
 // carried inside the environment under a reserved key so it flows through the
 // existing environment threading without changing signatures.
-fn type_registry_new() { return [map_new(), map_new(), map_new(), map_new(), compiler_fast_hosts(), compiler_reserved_calls(), map_new()]; }
+fn type_registry_new() { return [map_new(), map_new(), map_new(), map_new(), compiler_fast_hosts(), compiler_reserved_calls(), map_new(), host_call_registry(), map_new(), map_new()]; }
 
 fn type_registry_of(environment) {
     if (!map_has(environment, "__types__")) { return null; }
@@ -1658,6 +1658,18 @@ fn record_field_name(name) {
     return false;
 }
 
+fn call_name_qualified(name) {
+    let index = 0;
+    while (index < string_length(name)) { if (string_byte_at(name, index) == 46) { return true; } index = index + 1; }
+    return false;
+}
+
+fn call_name_alias(name) {
+    let index = 0;
+    while (index < string_length(name)) { if (string_byte_at(name, index) == 46) { return string_slice(name, 0, index); } index = index + 1; }
+    return name;
+}
+
 fn resolve_call(node, environment) {
     if (map_has(environment, "__oo__")) { let object_call = oo_call(node, environment); if (object_call != null) { return object_call; } }
     let user_function = false;
@@ -1807,6 +1819,14 @@ fn resolve_call(node, environment) {
             return typed(node, host_type(node[1]), effect_value);
         }
     }
+    // Only a known host call reaches here; any other name would fail when the call runs.
+    // A qualified call through an import alias must name one of that module's exports.
+    if (registry != null) { if (call_name_qualified(node[1])) { if (map_has(registry[9], call_name_alias(node[1]))) {
+        if (!map_has(registry[8], node[1])) { type_error(node, string_concat("unknown function ", node[1])); }
+    } } }
+    if (registry != null) { if (!call_name_qualified(node[1])) { if (!map_has(registry[7], node[1])) { if (!map_has(registry[5], node[1])) { if (!map_has(environment, node[1])) {
+        type_error(node, string_concat("unknown function ", node[1]));
+    } } } } }
     effect_value = effects_combine(effect_value, host_effect(node[1]));
     return typed(node, host_type(node[1]), effect_value);
 }
@@ -2619,10 +2639,13 @@ fn resolve_type_declaration(node, environment) {
     return null;
 }
 
-fn resolve_program_with_symbols(program, imported_objects, tracking) {
+fn resolve_program_with_symbols(program, imported_objects, tracking, import_names) {
     let box = symbol_box_new(); box[3] = tracking;
     if (tracking) { if (array_length(program) > 6) { box[1] = program[6]; } }
     let registry = type_registry_new(); registry[2] = imported_objects;
+    // Each import's exports ("alias.name") and the aliases, so a qualified call can be checked.
+    registry[8] = import_names; let alias_index = 0;
+    while (alias_index < array_length(program[3])) { registry[9][program[3][alias_index][1]] = true; alias_index = alias_index + 1; }
     oo_prepare(program, registry);
     let generators = map_new();
     let asyncs = map_new();
@@ -2962,6 +2985,19 @@ fn oo_prepare(program, registry) {
         index = index + 1;
     }
     return null;
+}
+
+fn host_call_registry() {
+    let names = "args,read_text,write_text,now,random,random_seed,floor,string_to_number,type_of,assert,map_new,map_has,map_get,map_set,map_keys,index_get,index_set,json_parse,json_stringify,string_length,string_byte_at,string_slice,string_concat,number_to_string,array_new,array_push,string_hex,string_join,array_length,string_unescape,path_resolve,directory_list,directory_create,path_exists,write_text_atomic,hash_update,hash_xor,store_open,store_put,store_get,store_delete,store_commit,store_scan,store_current_revision,future_message,policy_evaluate,policy_store_decision,ledger_append,ledger_query,csv_read,csv_write,lazy_bound,surprisal,tensor,tensor_complex,zeros,ones,eye,shape,ndim,dtype,cast,reshape,transpose,exp,log,sqrt,relu,softmax,logsumexp,argmax,tensor_compare,tensor_select,gather,cholesky_solve,random_uniform,random_normal,device,to_device,to_cpu,matmul,sum,mean,max,min,set_new,set_add,set_contains,set_union,set_intersect,set_difference,getenv,format,format_number,char_length,string_codepoint_slice,to_upper,to_lower,regex_compile,regex_match,regex_search,regex_replace,gptq_matmul,concat,rope,attention,topk,read_tensor,rms_norm,silu_mul,tensor_cache,cache_get,safetensors_index,affine_matmul,density_operator,povm,channel,observable,tensor_product,partial_trace,measure_with,apply_to,is_separable,to_state,grad,vjp,sgd,adam,train,update,resume,mcmc,vi,smc,infer,state_tensor,append,measure,transform,run_async,future_all,future_race,sleep,dataset,select,limit,sort,group_by,aggregate,join,materialize,explain,dataset_map,dataset_filter,dataset_explain,http_get,http_post,execution_capability,execution_authorize,execution_execute,socket_connect,socket_send,socket_recv,socket_close,dataset_materialize,core_entropy,core_conditional_entropy,core_mutual_information,core_forget_weights,core_assign_weights,core_identity_kernel,core_compose_kernels,core_kernel,core_network,core_infer,core_broja,dataset_source,dataset_query,dataset_apply,dataset_snapshot,dataset_values,dataset_evidence,dataset_exclusions,document_extract,snapshot,live_register,dataset_sqlite,rules_learn,rules_predict,rules_save,rules_add_counterexample,rules_inspect,rules_rollback,trees_fit,trees_predict,trees_explain,trees_save,trees_load,evaluation_walk_forward,";
+    let calls = map_new(); let start = 0; let index = 0;
+    while (index < string_length(names)) {
+        if (string_byte_at(names, index) == 44) {
+            map_set(calls, string_slice(names, start, index), true);
+            start = index + 1;
+        }
+        index = index + 1;
+    }
+    return calls;
 }
 
 fn compiler_fast_hosts() {

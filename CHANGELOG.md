@@ -42,6 +42,11 @@ Autodiff and tensor correctness.
   Gradients and trained parameters stay on the GPU and match the CPU within
   `1e-4`. Several reverse rules previously failed with
   `LANA_ERR_INVALID_PARAMETERS`, and `train` failed with `LANA_ERR_CAPABILITY`.
+- A call to an undefined function is a compile error (`unknown function foo`).
+  It previously compiled and failed with `LANA_ERR_FORMAT` only when the call
+  ran, so a call on a path that never ran went unnoticed; such programs no longer
+  compile. A qualified call through an import alias (`mod.name`) must name one
+  of that module's exports.
 - Calling a field name as a function, such as `params(r)` or `p(s)`, is a
   compile error that names the field form (`r.params`). It previously compiled
   and failed at run time with `LANA_ERR_FORMAT`. A program's own function with
