@@ -1725,13 +1725,16 @@ every cotangent has the dtype of the value it differentiates, a contribution to
 an operation input is converted to that input's dtype, and the result of `grad`
 or `vjp` has the dtype of its input. `cast` is differentiable; its cotangent
 passes through converted to the input dtype. Inputs of other dtypes fail with
-`LANA_ERR_UNSUPPORTED_OPERATION`. STATE-tensor operations preserve density validity and
+`LANA_ERR_UNSUPPORTED_OPERATION`. `train`, `update`, and `resume` keep
+parameters, gradients, and optimizer state in the dtype of the initial
+parameters. STATE-tensor operations preserve density validity and
 differentiate through tensor product, channel application, expectation,
 mixture, and the supported measurement path: `measure_with(s, povm)` on a STATE
 tensor `s` returns real outcome probabilities `Tr(rho E_i)` that are
 differentiable in `s`.
 
-`sgd` and `adam` create explicit optimizer values. `train(model, data, loss,
+`sgd` and `adam` create explicit optimizer values. `sgd(learning_rate, momentum)`
+defaults to learning rate `0.01` and momentum `0`. `train(model, data, loss,
 optimizer, initial_params, epochs:, batch_size:)` starts only from the supplied
 parameters and returns parameters plus ordered step history and replay data.
 `resume` continues from recorded optimizer, dataset, seed, and step state.

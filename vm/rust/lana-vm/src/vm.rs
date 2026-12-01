@@ -4316,7 +4316,8 @@ impl<'a> Vm<'a> {
     /// `sgd(learning_rate, momentum)`, mirroring `host_sgd` in `6aacbde2f67f:vm/c/vm.c`.
     fn host_sgd(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         let mut learning_rate = 0.01;
-        let mut momentum = 0.9;
+        // D060: plain gradient descent unless momentum is asked for, as in PyTorch.
+        let mut momentum = 0.0;
         if arguments.len() > 2 {
             return LanaError::Type;
         }
@@ -4531,23 +4532,23 @@ impl<'a> Vm<'a> {
         let mut velocity: Option<Arc<Tensor>> = None;
         if is_adam {
             let alloc = self.heap.clone();
-            let m_t = tensor::tensor_new(&alloc, params.ndim, &params.shape, params.is_complex)?;
-            let v_t = tensor::tensor_new(&alloc, params.ndim, &params.shape, params.is_complex)?;
+            let m_t = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
+            let v_t = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
             m = Some(Arc::new(m_t));
             v = Some(Arc::new(v_t));
         } else if optimizer.momentum != 0.0 {
             let alloc = self.heap.clone();
-            let vel = tensor::tensor_new(&alloc, params.ndim, &params.shape, params.is_complex)?;
+            let vel = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
             velocity = Some(Arc::new(vel));
         }
 
         let mut batch_grad = {
             let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new(
+            Arc::new(tensor::tensor_new_dtype(
                 &alloc,
                 params.ndim,
                 &params.shape,
-                params.is_complex,
+                params.dtype,
             )?)
         };
 
@@ -4665,11 +4666,11 @@ impl<'a> Vm<'a> {
                             t.try_clone(&self.heap)?
                         } else {
                             let alloc = self.heap.clone();
-                            tensor::tensor_new(
+                            tensor::tensor_new_dtype(
                                 &alloc,
                                 params.ndim,
                                 &params.shape,
-                                params.is_complex,
+                                params.dtype,
                             )?
                         }
                     };
@@ -4689,11 +4690,11 @@ impl<'a> Vm<'a> {
 
                 let mut new_params = {
                     let alloc = self.heap.clone();
-                    Arc::new(tensor::tensor_new(
+                    Arc::new(tensor::tensor_new_dtype(
                         &alloc,
                         params.ndim,
                         &params.shape,
-                        params.is_complex,
+                        params.dtype,
                     )?)
                 };
                 Arc::get_mut(&mut new_params).unwrap().is_state = params.is_state;
@@ -4979,13 +4980,40 @@ impl<'a> Vm<'a> {
             params_deriv = params_value.derivation.clone();
         } else if is_adam {
             let alloc = self.heap.clone();
-            let m_t = tensor::tensor_new(&alloc, prior.params.ndim, &prior.params.shape, false)?;
-            let v_t = tensor::tensor_new(&alloc, prior.params.ndim, &prior.params.shape, false)?;
+            let m_t = tensor::tensor_new_dtype(
+                &alloc,
+                prior.params.ndim,
+                &prior.params.shape,
+                if prior.params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    prior.params.dtype
+                },
+            )?;
+            let v_t = tensor::tensor_new_dtype(
+                &alloc,
+                prior.params.ndim,
+                &prior.params.shape,
+                if prior.params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    prior.params.dtype
+                },
+            )?;
             m = Some(Arc::new(m_t));
             v = Some(Arc::new(v_t));
         } else if optimizer.momentum != 0.0 {
             let alloc = self.heap.clone();
-            let vel = tensor::tensor_new(&alloc, prior.params.ndim, &prior.params.shape, false)?;
+            let vel = tensor::tensor_new_dtype(
+                &alloc,
+                prior.params.ndim,
+                &prior.params.shape,
+                if prior.params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    prior.params.dtype
+                },
+            )?;
             velocity = Some(Arc::new(vel));
         }
 
@@ -4994,11 +5022,15 @@ impl<'a> Vm<'a> {
 
         let mut batch_grad = {
             let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new(
+            Arc::new(tensor::tensor_new_dtype(
                 &alloc,
                 params.ndim,
                 &params.shape,
-                false,
+                if params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    params.dtype
+                },
             )?)
         };
 
@@ -5115,7 +5147,16 @@ impl<'a> Vm<'a> {
                         t.try_clone(&self.heap)?
                     } else {
                         let alloc = self.heap.clone();
-                        tensor::tensor_new(&alloc, params.ndim, &params.shape, false)?
+                        tensor::tensor_new_dtype(
+                            &alloc,
+                            params.ndim,
+                            &params.shape,
+                            if params.dtype == TensorDtype::Complex {
+                                TensorDtype::F64
+                            } else {
+                                params.dtype
+                            },
+                        )?
                     }
                 };
                 {
@@ -5134,11 +5175,15 @@ impl<'a> Vm<'a> {
 
             let mut new_params = {
                 let alloc = self.heap.clone();
-                Arc::new(tensor::tensor_new(
+                Arc::new(tensor::tensor_new_dtype(
                     &alloc,
                     params.ndim,
                     &params.shape,
-                    false,
+                    if params.dtype == TensorDtype::Complex {
+                        TensorDtype::F64
+                    } else {
+                        params.dtype
+                    },
                 )?)
             };
             if is_adam {
@@ -5528,11 +5573,15 @@ impl<'a> Vm<'a> {
 
         let mut batch_grad = {
             let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new(
+            Arc::new(tensor::tensor_new_dtype(
                 &alloc,
                 params.ndim,
                 &params.shape,
-                false,
+                if params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    params.dtype
+                },
             )?)
         };
 
@@ -5659,7 +5708,16 @@ impl<'a> Vm<'a> {
                         t.try_clone(&self.heap)?
                     } else {
                         let alloc = self.heap.clone();
-                        tensor::tensor_new(&alloc, params.ndim, &params.shape, false)?
+                        tensor::tensor_new_dtype(
+                            &alloc,
+                            params.ndim,
+                            &params.shape,
+                            if params.dtype == TensorDtype::Complex {
+                                TensorDtype::F64
+                            } else {
+                                params.dtype
+                            },
+                        )?
                     }
                 };
                 {
@@ -5678,11 +5736,15 @@ impl<'a> Vm<'a> {
 
             let mut new_params = {
                 let alloc = self.heap.clone();
-                Arc::new(tensor::tensor_new(
+                Arc::new(tensor::tensor_new_dtype(
                     &alloc,
                     params.ndim,
                     &params.shape,
-                    false,
+                    if params.dtype == TensorDtype::Complex {
+                        TensorDtype::F64
+                    } else {
+                        params.dtype
+                    },
                 )?)
             };
             if is_adam {
@@ -26211,7 +26273,7 @@ mod tests {
         assert_eq!(error, LanaError::Ok);
         assert_eq!(
             result,
-            "optimizer(name=sgd, learning_rate=0.01, momentum=0.9, beta1=0, beta2=0, epsilon=0)"
+            "optimizer(name=sgd, learning_rate=0.01, momentum=0, beta1=0, beta2=0, epsilon=0)"
         );
     }
 

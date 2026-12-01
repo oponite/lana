@@ -29,6 +29,12 @@ Autodiff and tensor correctness.
   These previously failed with `LANA_ERR_TYPE` or returned `f64`. `cast` is now
   differentiable. `f16` and `bf16` inputs fail with
   `LANA_ERR_UNSUPPORTED_OPERATION`.
+- `train`, `update`, and `resume` accept `f32` parameters and keep them `f32`.
+  These previously wrote `f64` parameters after the first step and then failed
+  with `LANA_ERR_TYPE`.
+- `sgd(learning_rate)` defaults to momentum `0` (plain gradient descent), as in
+  PyTorch. The unspecified default was `0.9`. Programs that relied on it must
+  pass `sgd(learning_rate, 0.9)`; their training results change otherwise.
 
 ## 4.2.0
 
