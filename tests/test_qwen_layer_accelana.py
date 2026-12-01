@@ -1,4 +1,4 @@
-"""qwen_layer (tests/qwen/qwen_layer.lana) on Accelana-format weights (D052), end to end, CPU and Metal.
+"""qwen_layer (tests/qwen/qwen3_moe.lana) on Accelana-format weights (D052), end to end, CPU and Metal.
 
 The weights are GPTQ weights rewritten in MLX's affine layout so both decode to identical matrices:
 GPTQ words [in/8, out] transpose to affine words [out, in/8]; each 128-row GPTQ scale becomes two
@@ -95,7 +95,7 @@ DEVICES = ["cpu", BACKEND] if GPU else ["cpu"]
 for dev in DEVICES:
     place = (lambda e: f'to_device({e}, "gpu", token)') if dev == BACKEND else (lambda e: e)
     path = json.dumps(str(WORK / "layer.bin"))
-    source = (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (
+    source = (ROOT / "tests/qwen/qwen3_moe.lana").read_text() + (
         'let token = grant(capability("gpu"), "use");\n'
         f'let index = result_value(json_parse(read_text("{WORK / "index.json"}")));\n'
         f'let xs = result_value(json_parse(read_text("{WORK / "x.json"}")));\n'

@@ -1,4 +1,4 @@
-"""The Qwen3-MoE model harness (tests/qwen/qwen_model.lana): embedding, the layer stack, final norm,
+"""The Qwen3-MoE model harness (tests/qwen/qwen3_moe.lana): embedding, the layer stack, final norm,
 lm_head and greedy decoding with its stopping rule (batch 10).
 
 Small mode (tests/cases.json): two synthetic layers at small widths, on CPU and Metal, written as a
@@ -90,7 +90,7 @@ WEIGHTS, MODEL = checkpoint.lana_weights(PATH)
 def program(dev, stops, whole):
     """Load the model, generate, print the tokens and each step's logits; with `whole`, also the
     whole-sequence call's traces and logits. Ends with the logits' device."""
-    source = (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (ROOT / "tests/qwen/qwen_model.lana").read_text()
+    source = (ROOT / "tests/qwen/qwen3_moe.lana").read_text()
     source += (
         'let token = grant(capability("gpu"), "use");\n'
         f'let dev = "{dev}";\n'

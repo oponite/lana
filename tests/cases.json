@@ -9,6 +9,7 @@
   {"name": "moe_composition", "command": ["{python}", "{root}/tests/test_moe.py", "{cli}"], "contains": ["MOE_PASS"], "timeout": 600},
   {"name": "affine_matmul_contract", "command": ["{python}", "{root}/tests/test_affine_matmul.py", "{cli}"], "contains": ["AFFINE_MATMUL_"], "timeout": 300},
   {"name": "accelana_manifest", "command": ["{python}", "{root}/tests/test_accelana_manifest.py", "{cli}"], "contains": ["ACCELANA_MANIFEST_PASS"], "timeout": 300},
+  {"name": "qwen_runner", "command": ["{python}", "{root}/tests/test_qwen_runner.py", "{cli}"], "contains": ["QWEN_RUNNER_PASS"], "timeout": 300},
   {"name": "read_tensor_contract", "command": ["{python}", "{root}/tests/test_read_tensor.py", "{cli}"], "contains": ["READ_TENSOR_PASS"], "timeout": 300},
   {"name": "device_views", "command": ["{python}", "{root}/tests/test_device_views.py", "{cli}"], "contains": ["DEVICE_VIEWS_PASS"], "timeout": 300},
   {"name": "cpu_positions", "command": ["{python}", "{root}/tests/test_cpu_positions.py", "{cli}"], "contains": ["CPU_POSITIONS_PASS"], "timeout": 300},
@@ -198,5 +199,6 @@
   {"name": "native_autodiff_topk", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_topk_pass.lana"], "contains": ["AUTODIFF_TOPK_PASS"]},
   {"name": "native_field_call_rejected", "command": ["{cli}", "run", "{root}/tests/regression/field_call_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "params is a field, not a function; write value.params"]},
   {"name": "native_unknown_function_rejected", "command": ["{cli}", "run", "{root}/tests/regression/unknown_function_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "unknown function undefined_helper"]},
-  {"name": "native_unknown_module_function_rejected", "command": ["{cli}", "run", "{root}/tests/regression/unknown_module_function_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "unknown function math.twise"]}
+  {"name": "native_unknown_module_function_rejected", "command": ["{cli}", "run", "{root}/tests/regression/unknown_module_function_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "unknown function math.twise"]},
+  {"name": "native_qwen_pick", "command": ["{cli}", "run", "{root}/tests/regression/qwen_pick_pass.lana", "--seed", "7"], "contains": ["[12, 7, 0, 1]", "QWEN_PICK_PASS"]}
 ]

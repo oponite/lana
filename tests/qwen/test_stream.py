@@ -42,7 +42,7 @@ def limit(experts):
 
 
 def program(experts):
-    source = (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (ROOT / "tests/qwen/qwen_model.lana").read_text()
+    source = (ROOT / "tests/qwen/qwen3_moe.lana").read_text()
     return source + (
         'let token = grant(capability("gpu"), "use");\n'
         'let dev = "gpu";\n'

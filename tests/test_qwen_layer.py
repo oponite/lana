@@ -1,4 +1,4 @@
-"""A Qwen3-MoE decoder layer (tests/qwen/qwen_layer.lana) at small widths, checked stage by stage
+"""A Qwen3-MoE decoder layer (tests/qwen/qwen3_moe.lana) at small widths, checked stage by stage
 against numpy f64 on CPU and Metal; cached decoding against one whole-sequence call; and, on Metal,
 the `--stats` device totals that show the layer stays resident (D044).
 
@@ -99,7 +99,7 @@ def putter(device):
 def preamble(device):
     """The harness, the weights loaded through read_tensor, the config and the input helpers."""
     put = putter(device)
-    return (ROOT / "tests/qwen/qwen_layer.lana").read_text() + (
+    return (ROOT / "tests/qwen/qwen3_moe.lana").read_text() + (
         'let token = grant(capability("gpu"), "use");\n'
         f'let index = result_value(json_parse(read_text("{WORK / "index.json"}")));\n'
         f'let xs = result_value(json_parse(read_text("{WORK / "x.json"}")));\n'

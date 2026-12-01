@@ -1,4 +1,4 @@
-"""Loading Accelana's weight manifest (tests/qwen/accelana.lana): header checks, per-tensor entries
+"""Loading Accelana's weight manifest (tests/qwen/qwen3_moe.lana): header checks, per-tensor entries
 for read_tensor and cache_get, each layer's expert table, and refusal of untrusted entries.
 
 Small mode (tests/cases.json): a synthetic one-layer model directory in Accelana's format. With
@@ -20,7 +20,7 @@ CLI = sys.argv[1]
 REAL = sys.argv[2:] == ["real"]
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="lana-accelana-"))
-LOADER = (ROOT / "tests/qwen/accelana.lana").read_text()
+LOADER = (ROOT / "tests/qwen/qwen3_moe.lana").read_text()
 PARTS = [f"{p}_proj.{k}" for p in ("gate", "up", "down") for k in ("weight", "scales", "biases")]
 
 
@@ -247,7 +247,7 @@ for dev in DEVICES:
 
 # Resident experts through qwen_layer's MoE path: slots [[1, 0]] pick expert 1 then 0, and each
 # projection must use its own expert's weight, scales and biases (all distinct here).
-LAYER = (ROOT / "tests/qwen/qwen_layer.lana").read_text()
+LAYER = ""  # in LOADER: tests/qwen/qwen3_moe.lana
 
 
 def nibble_sum(name, r):
@@ -278,7 +278,7 @@ for dev in DEVICES:
                                      for g, wr in zip(got[0], want) for a, w_ in zip(g, wr)), (dev, proj, got, want)
 
 # The model's ends: embedding rows decoded from the affine table, and logits through lm_head.
-MODEL_LANA = (ROOT / "tests/qwen/qwen_model.lana").read_text()
+MODEL_LANA = ""  # in LOADER: tests/qwen/qwen3_moe.lana
 
 
 def affine_rows(table):

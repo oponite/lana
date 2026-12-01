@@ -4,7 +4,7 @@ Test code outside the backend. It validates the whole safetensors header (dtypes
 inside the payload and non-overlapping), checks one layer's names and shapes against the batch-2 table
 and its GPTQ invariants, and downloads only that layer's byte ranges by HTTP range reads. Downloads are
 cached in $LANA_GPU_CACHE (default ~/.cache/lana-gpu). `harness_weights` returns the layer under the
-names tests/qwen/qwen_layer.lana uses, with the separate expert tensors stacked into [128, ...] arrays.
+names tests/qwen/qwen3_moe.lana uses, with the separate expert tensors stacked into [128, ...] arrays.
 
 The BF16 original is read the same way, one tensor at a time, for the quantization comparison only.
 Run directly to validate and download layer 0.
