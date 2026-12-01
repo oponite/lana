@@ -247,7 +247,7 @@ fn instruction_max_register(ins: &Instruction) -> usize {
 /// is `[entry, next_entry)` (or `[entry, code.len())` for the last). The entry
 /// frame and forked-task frames stay at `LANA_MAX_REGISTERS` because they run
 /// code whose function index is not known at frame-construction time.
-/// Memory limit for running the self-hosted compiler (LIP-034). Programs keep
+/// Memory limit for running the self-hosted compiler (D035). Programs keep
 /// the 256 MiB default; the compiler's 50,000,000-instruction limit is unchanged.
 pub const LANA_COMPILER_MEMORY_LIMIT: usize = 512 * 1024 * 1024;
 
@@ -492,7 +492,7 @@ pub const LANA_HOST_CORRELATED: u32 = 54;
 // both the C11 VM and the Rust VM at id 55.
 pub const LANA_HOST_SURPRISAL: u32 = 55;
 
-// LIP-004 first-class tensors. Present in both the C11 VM and the Rust VM at
+// docs/authority/SPEC.md tensor contract first-class tensors. Present in both the C11 VM and the Rust VM at
 // ids 56-73, so a `.labc` assembled by either backend runs identically under
 // both.
 pub const LANA_HOST_TENSOR_ALLOC: u32 = 56;
@@ -514,13 +514,13 @@ pub const LANA_HOST_TENSOR_MIN: u32 = 71;
 pub const LANA_HOST_TENSOR: u32 = 72;
 pub const LANA_HOST_TENSOR_COMPLEX: u32 = 73;
 
-// LIP-012 capability grant/revoke. Present in both the C11 VM and the Rust VM
+// docs/authority/SPEC.md capability contract capability grant/revoke. Present in both the C11 VM and the Rust VM
 // at ids 74-75, so a `.labc` assembled by either backend runs identically under
 // both.
 pub const LANA_HOST_GRANT: u32 = 74;
 pub const LANA_HOST_REVOKE: u32 = 75;
 
-// LIP-022 §1 immutable sets. Present in both the C11 VM and the Rust VM at
+// docs/authority/SPEC.md collections contract §1 immutable sets. Present in both the C11 VM and the Rust VM at
 // ids 76-81, so a `.labc` assembled by either backend runs identically under
 // both.
 pub const LANA_HOST_SET_NEW: u32 = 76;
@@ -530,33 +530,33 @@ pub const LANA_HOST_SET_UNION: u32 = 79;
 pub const LANA_HOST_SET_INTERSECT: u32 = 80;
 pub const LANA_HOST_SET_DIFFERENCE: u32 = 81;
 
-// LIP-016 installed stdlib: read an environment variable. Present in both the
+// docs/authority/SPEC.md standard-library contract installed stdlib: read an environment variable. Present in both the
 // C11 VM and the Rust VM at id 82.
 pub const LANA_HOST_GETENV: u32 = 82;
-// LIP-016 stdlib: reseed the RNG and floor a number. Present in both VMs.
+// docs/authority/SPEC.md standard-library contract stdlib: reseed the RNG and floor a number. Present in both VMs.
 pub const LANA_HOST_RANDOM_SEED: u32 = 83;
 pub const LANA_HOST_FLOOR: u32 = 84;
-// LIP-023 data interchange: parse a number from text. Present in both VMs.
+// docs/authority/SPEC.md data-interchange contract data interchange: parse a number from text. Present in both VMs.
 pub const LANA_HOST_STRING_TO_NUMBER: u32 = 85;
-// LIP-023 data interchange: runtime type name of a value. Present in both VMs.
+// docs/authority/SPEC.md data-interchange contract data interchange: runtime type name of a value. Present in both VMs.
 pub const LANA_HOST_TYPE_OF: u32 = 86;
-// LIP-021 §3 explicit formatting. Present in both VMs.
+// docs/authority/SPEC.md text contract §3 explicit formatting. Present in both VMs.
 pub const LANA_HOST_FORMAT: u32 = 87;
 pub const LANA_HOST_FORMAT_NUMBER: u32 = 88;
-// LIP-021 §1/§4 Unicode code points and simple case mapping. Present in both VMs.
+// docs/authority/SPEC.md text contract §1/§4 Unicode code points and simple case mapping. Present in both VMs.
 pub const LANA_HOST_CHAR_LENGTH: u32 = 89;
 pub const LANA_HOST_STRING_CODEPOINT_SLICE: u32 = 90;
 pub const LANA_HOST_TO_UPPER: u32 = 91;
 pub const LANA_HOST_TO_LOWER: u32 = 92;
-// LIP-021 §2 regular expressions. Present in both VMs.
+// docs/authority/SPEC.md text contract §2 regular expressions. Present in both VMs.
 pub const LANA_HOST_REGEX_COMPILE: u32 = 93;
 pub const LANA_HOST_REGEX_MATCH: u32 = 94;
 pub const LANA_HOST_REGEX_SEARCH: u32 = 95;
 pub const LANA_HOST_REGEX_REPLACE: u32 = 96;
-// LIP-004 §5 explicit GPU matmul. Present in both VMs at id 97.
+// docs/authority/SPEC.md tensor contract §5 explicit GPU matmul. Present in both VMs at id 97.
 pub const LANA_HOST_GPU_MATMUL: u32 = 97;
 
-// LIP-005 linear algebra on STATEs. Present in both the C11 VM and the Rust VM
+// docs/authority/SPEC.md state linear-algebra contract linear algebra on STATEs. Present in both the C11 VM and the Rust VM
 // at ids 98-110, so a `.labc` assembled by either backend runs identically
 // under both.
 pub const LANA_HOST_DENSITY_OPERATOR: u32 = 98;
@@ -573,20 +573,20 @@ pub const LANA_HOST_TRACE_DISTANCE: u32 = 108;
 pub const LANA_HOST_IS_SEPARABLE: u32 = 109;
 pub const LANA_HOST_TO_STATE: u32 = 110;
 
-// LIP-011 reverse-mode automatic differentiation. Present in both the C11 VM
+// docs/authority/SPEC.md autodiff contract reverse-mode automatic differentiation. Present in both the C11 VM
 // and the Rust VM at ids 111-112, so a `.labc` assembled by either backend
 // runs identically under both.
 pub const LANA_HOST_GRAD: u32 = 111;
 pub const LANA_HOST_VJP: u32 = 112;
 
-// LIP-006 auditable, replayable training primitive. Present in both the C11 VM
+// docs/authority/SPEC.md training contract auditable, replayable training primitive. Present in both the C11 VM
 // and the Rust VM at ids 113-115, so a `.labc` assembled by either backend
 // runs identically under both.
 pub const LANA_HOST_SGD: u32 = 113;
 pub const LANA_HOST_ADAM: u32 = 114;
 pub const LANA_HOST_TRAIN: u32 = 115;
 
-// LIP-009 Bayesian inference as a first-class training mode. Present in both
+// docs/authority/SPEC.md inference contract Bayesian inference as a first-class training mode. Present in both
 // the C11 VM and the Rust VM at ids 116-119, so a `.labc` assembled by either
 // backend runs identically under both.
 pub const LANA_HOST_MCMC: u32 = 116;
@@ -594,17 +594,17 @@ pub const LANA_HOST_VI: u32 = 117;
 pub const LANA_HOST_SMC: u32 = 118;
 pub const LANA_HOST_INFER: u32 = 119;
 
-// LIP-010 incremental / online learning. Present in both the C11 VM and the
+// docs/authority/SPEC.md incremental-training contract incremental / online learning. Present in both the C11 VM and the
 // Rust VM at id 120, so a `.labc` assembled by either backend runs identically
 // under both.
 pub const LANA_HOST_UPDATE: u32 = 120;
 
-// LIP-014 whole-run reproducibility and resumability. Present in both the C11
+// docs/authority/SPEC.md replay contract whole-run reproducibility and resumability. Present in both the C11
 // VM and the Rust VM at id 121, so a `.labc` assembled by either backend runs
 // identically under both.
 pub const LANA_HOST_RESUME: u32 = 121;
 
-// LIP-007 differentiable STATE tensors. Present in both the C11 VM and the
+// docs/authority/SPEC.md STATE-tensor contract differentiable STATE tensors. Present in both the C11 VM and the
 // Rust VM at ids 122-125, so a `.labc` assembled by either backend runs
 // identically under both.
 pub const LANA_HOST_STATE_TENSOR: u32 = 122;
@@ -628,24 +628,24 @@ pub const LANA_HOST_POLICY_EVALUATE: u32 = 148;
 pub const LANA_HOST_POLICY_STORE_DECISION: u32 = 149;
 pub const LANA_HOST_LEDGER_APPEND: u32 = 150;
 pub const LANA_HOST_LEDGER_QUERY: u32 = 151;
-// LIP-015 §3, §5 data layer: MVCC reads, optimistic commit, adapters.
+// docs/authority/SPEC.md data layer: MVCC reads, optimistic commit, adapters.
 pub const LANA_HOST_STORE_GET_AT: u32 = 152;
 pub const LANA_HOST_STORE_SNAPSHOT: u32 = 153;
 pub const LANA_HOST_STORE_COMMIT_IF: u32 = 154;
 pub const LANA_HOST_ADAPTER_LOAD: u32 = 155;
 pub const LANA_HOST_ADAPTER_FETCH: u32 = 156;
-// LIP-018 two-way FFI.
+// docs/authority/SPEC.md FFI contract two-way FFI.
 pub const LANA_HOST_FFI_DECLARE: u32 = 157;
 pub const LANA_HOST_FFI_LOAD: u32 = 158;
 pub const LANA_HOST_FFI_CALL: u32 = 159;
-// LIP-019 networking and HTTP.
+// docs/authority/SPEC.md network contract networking and HTTP.
 pub const LANA_HOST_HTTP_GET: u32 = 160;
 pub const LANA_HOST_HTTP_POST: u32 = 161;
 pub const LANA_HOST_SOCKET_CONNECT: u32 = 162;
 pub const LANA_HOST_SOCKET_SEND: u32 = 163;
 pub const LANA_HOST_SOCKET_RECV: u32 = 164;
 pub const LANA_HOST_SOCKET_CLOSE: u32 = 165;
-// LIP-027: cast a tensor to another real dtype.
+// docs/authority/SPEC.md dtype contract: cast a tensor to another real dtype.
 pub const LANA_HOST_TENSOR_CAST: u32 = 166;
 pub const LANA_HOST_TENSOR_RESHAPE: u32 = 167;
 pub const LANA_HOST_TENSOR_TRANSPOSE: u32 = 168;
@@ -665,7 +665,7 @@ pub const LANA_HOST_RANDOM_NORMAL: u32 = 181;
 pub const LANA_HOST_TENSOR_DEVICE: u32 = 182;
 pub const LANA_HOST_TENSOR_TO_DEVICE: u32 = 183;
 pub const LANA_HOST_TENSOR_TO_CPU: u32 = 184;
-// LIP-029 execution boundary. Rust-only: the C11 VM remains frozen at v1-v4.
+// docs/authority/SPEC.md execution contract execution boundary. Rust-only: the C11 VM remains frozen at v1-v4.
 pub const LANA_HOST_EXECUTION_CAPABILITY: u32 = 185;
 pub const LANA_HOST_EXECUTION_AUTHORIZE: u32 = 186;
 pub const LANA_HOST_EXECUTION_EXECUTE: u32 = 187;
@@ -703,8 +703,21 @@ pub const LANA_HOST_DATASET_SQLITE: u32 = 218;
 pub const LANA_HOST_DOCUMENT_EXTRACT: u32 = 219;
 pub const LANA_HOST_INFORMATION_SNAPSHOT: u32 = 220;
 pub const LANA_HOST_LIVE_REGISTER: u32 = 221;
+pub const LANA_HOST_DATASET_VALUES: u32 = 222;
+pub const LANA_HOST_GPTQ_MATMUL: u32 = 223;
+pub const LANA_HOST_CONCAT: u32 = 224;
+pub const LANA_HOST_ROPE: u32 = 225;
+pub const LANA_HOST_ATTENTION: u32 = 226;
+pub const LANA_HOST_TOPK: u32 = 227;
+pub const LANA_HOST_READ_TENSOR: u32 = 228;
+pub const LANA_HOST_RMS_NORM: u32 = 229;
+pub const LANA_HOST_SILU_MUL: u32 = 230;
+pub const LANA_HOST_TENSOR_CACHE: u32 = 231;
+pub const LANA_HOST_CACHE_GET: u32 = 232;
+pub const LANA_HOST_SAFETENSORS_INDEX: u32 = 233;
+pub const LANA_HOST_AFFINE_MATMUL: u32 = 234;
 
-// LIP-024 async/await. Present in both the C11 VM and the Rust VM at ids
+// docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
 // `LanaHostCallId` enum in `6aacbde2f67f:vm/include/bytecode.h`), so a `.labc` assembled
 // by either backend runs identically under both.
@@ -1027,13 +1040,13 @@ pub struct Vm<'a> {
     configured_worker_count: usize,
     configured_task_limit: usize,
     tasks: Vec<Arc<Task>>,
-    /// The single-threaded event loop's ready queue (LIP-024 §6). Futures
+    /// The single-threaded event loop's ready queue (docs/authority/SPEC.md async contract §6). Futures
     /// become runnable in FIFO creation order; the loop always picks the oldest
     /// runnable future next, guaranteeing reproducible scheduling.
     ready_futures: VecDeque<Arc<Mutex<Future>>>,
     /// Futures awaiting a given future, keyed by `Arc::as_ptr` of the awaited
     /// future. When a future completes, its awaiters are made ready and
-    /// re-queued (LIP-024 §6 "Completion").
+    /// re-queued (docs/authority/SPEC.md async contract §6 "Completion").
     awaiters: HashMap<usize, Vec<Arc<Mutex<Future>>>>,
     /// True while the event loop is driving async frames. The dispatch loop
     /// breaks back to the event loop when the frame stack returns to
@@ -1051,19 +1064,19 @@ pub struct Vm<'a> {
     package_paths: HashMap<String, String>,
     breakpoint_line: Option<u32>,
     breakpoint_hit: bool,
-    /// LIP-018 two-way FFI: declared signatures and the single loaded library.
+    /// docs/authority/SPEC.md FFI contract two-way FFI: declared signatures and the single loaded library.
     /// `libloading` is unavailable on `wasm32`, so the loaded library is
     /// compiled out there and `ffi_load`/`ffi_call` return `UnsupportedOperation`.
     ffi_sigs: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
     ffi_lib: Option<libloading::Library>,
-    /// LIP-019 networking: open sockets, indexed by handle.
+    /// docs/authority/SPEC.md network contract networking: open sockets, indexed by handle.
     sockets: Vec<NetSocket>,
     pure_callback_depth: usize,
     evaluation_callback_depth: usize,
 }
 
-/// LIP-018 two-way FFI: a parsed C-style signature and the bounded set of
+/// docs/authority/SPEC.md FFI contract two-way FFI: a parsed C-style signature and the bounded set of
 /// marshallable types. `map`/`STATE`/`STATE_DIST`/`Information` are rejected.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FfiType {
@@ -1074,7 +1087,7 @@ enum FfiType {
     Array,
 }
 
-/// LIP-019 networking: an open socket. Plain TCP, or TLS-wrapped when the
+/// docs/authority/SPEC.md network contract networking: an open socket. Plain TCP, or TLS-wrapped when the
 /// `net-tls` feature is enabled (https). The wasm target disables `net-tls`
 /// and only ever holds plain sockets.
 enum NetSocket {
@@ -1083,7 +1096,7 @@ enum NetSocket {
     Tls(Box<rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>>),
 }
 
-/// LIP-019 networking: a network failure, mapped to a `Result` error reason.
+/// docs/authority/SPEC.md network contract networking: a network failure, mapped to a `Result` error reason.
 #[derive(Debug, PartialEq)]
 enum NetError {
     Timeout,
@@ -1242,7 +1255,7 @@ fn net_tls_config(verify: bool) -> std::result::Result<rustls::ClientConfig, Net
             .with_no_client_auth());
     }
 
-    // LIP-019 `verify:false` explicit opt-out: accept any server certificate.
+    // docs/authority/SPEC.md network contract `verify:false` explicit opt-out: accept any server certificate.
     #[derive(Debug)]
     struct AcceptAny;
     impl ServerCertVerifier for AcceptAny {
@@ -1932,6 +1945,8 @@ impl<'a> Vm<'a> {
     /// `wait_task` executes queued tasks inline (its helper mechanism), keeping
     /// `FORK`/`WAIT` correct single-threaded.
     pub fn run(&mut self) -> LanaError {
+        // D046: a run starts with no queued device work or unreported failure from an earlier one.
+        let _ = crate::metal::settle();
         if let Err(info) = lana_bytecode::verifier::verify(&self.chunk) {
             return self.fail(
                 info.code,
@@ -1972,7 +1987,7 @@ impl<'a> Vm<'a> {
     /// The dispatch loop, mirroring the body of `lana_vm_run`.
     fn dispatch_loop(&mut self, single_step: bool) -> LanaError {
         while self.running {
-            // The event loop (LIP-024 §6) drives async frames. When an async
+            // The event loop (docs/authority/SPEC.md async contract §6) drives async frames. When an async
             // frame returns or suspends, the frame stack returns to the depth
             // at which the event loop started; break back to the loop so it can
             // schedule the next ready future.
@@ -2030,7 +2045,7 @@ impl<'a> Vm<'a> {
             }
             self.ip += 1;
             self.opcode_counts[instruction.opcode as usize] += 1;
-            let error = self.execute(&instruction);
+            let error = self.execute_settled(&instruction);
             if error != LanaError::Ok {
                 // The C11 VM passes `lana_error_name(error)` as the message
                 // when an opcode fails without a more specific one. `HOST_CALL
@@ -2055,7 +2070,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// Enqueue a future on the event loop's ready queue (LIP-024 §6). A future
+    /// Enqueue a future on the event loop's ready queue (docs/authority/SPEC.md async contract §6). A future
     /// is enqueued at most once: exhausted futures are skipped, and a future
     /// already in the queue is not re-enqueued.
     fn enqueue_future(&mut self, future: Arc<Mutex<Future>>) {
@@ -2075,7 +2090,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Run the single-threaded event loop to completion (LIP-024 §6). Pops the
+    /// Run the single-threaded event loop to completion (docs/authority/SPEC.md async contract §6). Pops the
     /// oldest ready future, pushes a fresh async frame restoring its registers,
     /// and drives the dispatch loop until the frame returns or suspends. When
     /// the ready queue is empty, the loop is done.
@@ -2950,7 +2965,7 @@ impl<'a> Vm<'a> {
             let instruction = self.chunk.code[self.ip];
             self.ip += 1;
             self.opcode_counts[instruction.opcode as usize] += 1;
-            let error = self.execute(&instruction);
+            let error = self.execute_settled(&instruction);
             if error != LanaError::Ok {
                 self.frames.truncate(saved_frame_count);
                 self.ip = saved_ip;
@@ -3066,7 +3081,8 @@ impl<'a> Vm<'a> {
     /// Record a differentiable primitive onto `result`'s derivation, mirroring
     /// `ad_record` in `6aacbde2f67f:vm/c/vm.c`. `ad_op` is 0=add 1=sub 2=mul 3=div 4=matmul
     /// 5=sum 6=mean 10=reshape 11=transpose 12=exp 13=log 14=sqrt 15=relu
-    /// 16=softmax 17=logsumexp 18=gather 19=cholesky_solve.
+    /// 16=softmax 17=logsumexp 18=gather 19=cholesky_solve 20=index (`b` holds
+    /// the selected source positions, shaped like the result).
     fn ad_record(
         &mut self,
         ad_op: i32,
@@ -3084,14 +3100,18 @@ impl<'a> Vm<'a> {
                 retained.push(derivation.clone());
             }
         }
-        let a_tensor = match value_tensor(a) {
-            Some(t) => t.clone(),
-            None => return LanaError::Type,
+        // A number operand is recorded as a 0-d tensor that adopts the other
+        // operand's dtype (docs/authority/SPEC.md: a scalar adopts the tensor
+        // dtype), so the elementwise reverse rules apply unchanged.
+        let peer = |v: Option<&Value>| v.and_then(value_tensor).cloned();
+        let a_tensor = match self.ad_operand(a, peer(b)) {
+            Ok(t) => t,
+            Err(error) => return error,
         };
         let b_tensor = match b {
-            Some(bv) => match value_tensor(bv) {
-                Some(t) => Some(t.clone()),
-                None => return LanaError::Type,
+            Some(bv) => match self.ad_operand(bv, peer(Some(a))) {
+                Ok(t) => Some(t),
+                Err(error) => return error,
             },
             None => None,
         };
@@ -3129,17 +3149,180 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// Reverse-mode backward pass, mirroring `ad_backward` in `6aacbde2f67f:vm/c/vm.c`.
-    /// `seed` is the cotangent of `node`'s output, a contiguous base tensor.
-    /// Accumulates into each node's `ad_grad` and recurses into the input
-    /// derivations in left-then-right order.
-    fn ad_backward(&mut self, node: &Arc<Derivation>, seed: &Tensor) -> LanaError {
+    fn ad_operand(
+        &self,
+        value: &Value,
+        peer: Option<Arc<Tensor>>,
+    ) -> Result<Arc<Tensor>, LanaError> {
+        if let Some(t) = value_tensor(value) {
+            return Ok(t.clone());
+        }
+        let ValueKind::Number(n) = value.kind else {
+            return Err(LanaError::Type);
+        };
+        let dtype = peer.as_ref().map_or(TensorDtype::F64, |p| p.dtype);
+        let mut t = tensor::tensor_new_dtype(&self.heap, 0, &[], dtype)?;
+        tensor_set_real(&mut t, 0, n);
+        match peer {
+            Some(p) => Ok(Arc::new(self.ad_place(&t, &p)?)),
+            None => Ok(Arc::new(t)),
+        }
+    }
+
+    /// A copy of `t` on `like`'s device (D062): device placement retains `like`'s
+    /// capabilities and goes through `promote_device`; a device tensor comes back to the CPU.
+    /// Cotangents accumulate on the CPU, so rules and results move to their inputs' device here.
+    fn ad_place(&self, t: &Tensor, like: &Tensor) -> Result<Tensor, LanaError> {
+        if t.device == like.device {
+            return t.try_clone(&self.heap);
+        }
+        let mut copy = tensor::tensor_new_dtype(&self.heap, t.ndim, &t.shape, t.dtype)?;
+        let count = tensor::tensor_element_count(t);
+        for lin in 0..count {
+            let mut rem = lin;
+            let mut index = t.offset;
+            for d in (0..t.ndim).rev() {
+                index += (if t.shape[d] == 0 { 0 } else { rem % t.shape[d] }) * t.strides[d];
+                rem /= t.shape[d];
+            }
+            tensor_set_real(&mut copy, lin, tensor_get_real(t, index));
+        }
+        copy.is_state = t.is_state;
+        if like.device != TensorDevice::Cpu {
+            copy.device = like.device;
+            copy.device_grants = like.device_grants.clone();
+            tensor::promote_device(&self.heap, &mut copy)?;
+        }
+        Ok(copy)
+    }
+
+    /// Reverse-mode backward pass. `seed` is the cotangent of `root`'s output.
+    /// Every autodiff node reachable from `root` is visited exactly once, in
+    /// reverse topological order (consumers before inputs), after all of its
+    /// consumers have accumulated into its `ad_grad`. Cost is linear in the
+    /// recorded graph and needs no native recursion. Inputs are explored left
+    /// then right, so the summation order is deterministic.
+    fn ad_backward(
+        &mut self,
+        root: &Arc<Derivation>,
+        seed: &Tensor,
+        dtype: Option<TensorDtype>,
+    ) -> LanaError {
+        let error = self.ad_accumulate(root, seed, dtype);
+        if error != LanaError::Ok {
+            return error;
+        }
+        let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut postorder: Vec<Arc<Derivation>> = Vec::new();
+        let mut stack: Vec<(Arc<Derivation>, bool)> = vec![(root.clone(), false)];
+        while let Some((node, expanded)) = stack.pop() {
+            if expanded {
+                postorder.push(node);
+                continue;
+            }
+            if !visited.insert(Arc::as_ptr(&node) as usize) {
+                continue;
+            }
+            stack.push((node.clone(), true));
+            if node.ad_op < 0 {
+                continue;
+            }
+            // Pushed right first so the left input is explored first.
+            if let Some(b) = &node.ad_b_deriv {
+                if !visited.contains(&(Arc::as_ptr(b) as usize)) {
+                    stack.push((b.clone(), false));
+                }
+            }
+            if let Some(a) = &node.ad_a_deriv {
+                if !visited.contains(&(Arc::as_ptr(a) as usize)) {
+                    stack.push((a.clone(), false));
+                }
+            }
+        }
+        for node in postorder.iter().rev() {
+            if node.ad_op < 0 {
+                continue;
+            }
+            let cotangent = {
+                let guard = node.ad_grad.lock().unwrap();
+                match guard.as_ref() {
+                    Some(t) => match t.try_clone(&self.heap) {
+                        Ok(t) => t,
+                        Err(error) => return error,
+                    },
+                    None => continue,
+                }
+            };
+            let error = self.ad_propagate(node, &cotangent);
+            if error != LanaError::Ok {
+                return error;
+            }
+        }
+        LanaError::Ok
+    }
+
+    /// Add `seed` into `node`'s accumulated cotangent, allocating it on first use.
+    /// `dtype` is the dtype of the value `node` computed (D060): a real cotangent is held, and
+    /// rounded on each addition, in that dtype. `None` keeps f64; a complex side stays complex.
+    fn ad_accumulate(
+        &mut self,
+        node: &Arc<Derivation>,
+        seed: &Tensor,
+        dtype: Option<TensorDtype>,
+    ) -> LanaError {
         let count = tensor::tensor_element_count(seed);
+        let dtype = match dtype {
+            _ if seed.is_complex => TensorDtype::Complex,
+            Some(d) if d != TensorDtype::Complex => d,
+            _ => TensorDtype::F64,
+        };
+        // D063: a device cotangent accumulates on the device, in its value's dtype.
+        let on_device = seed.device != TensorDevice::Cpu
+            || node
+                .ad_grad
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|g| g.device != TensorDevice::Cpu);
+        if on_device && !seed.is_complex {
+            let mut contribution = match if seed.dtype == dtype {
+                seed.try_clone(&self.heap)
+            } else {
+                tensor::tensor_cast(&self.heap, seed, dtype)
+            } {
+                Ok(t) => t,
+                Err(error) => return error,
+            };
+            let mut guard = node.ad_grad.lock().unwrap();
+            let sum = match guard.take() {
+                // The rules index a cotangent as contiguous, so a device view is copied first.
+                None => tensor::device_view_copy(&self.heap, &contribution)
+                    .map(|copy| copy.unwrap_or(contribution)),
+                Some(mut total) => {
+                    let placed = if total.device == TensorDevice::Cpu {
+                        self.ad_place(&total, &contribution).map(|t| total = t)
+                    } else {
+                        self.ad_place(&contribution, &total)
+                            .map(|t| contribution = t)
+                    };
+                    placed.and_then(|_| {
+                        tensor::tensor_elementwise(&self.heap, &total, &contribution, 0)
+                    })
+                }
+            };
+            return match sum {
+                Ok(t) => {
+                    *guard = Some(t);
+                    LanaError::Ok
+                }
+                Err(error) => error,
+            };
+        }
         {
             let mut guard = node.ad_grad.lock().unwrap();
             if guard.is_none() {
                 let alloc = self.heap.clone();
-                let t = match tensor::tensor_new(&alloc, seed.ndim, &seed.shape, seed.is_complex) {
+                let t = match tensor::tensor_new_dtype(&alloc, seed.ndim, &seed.shape, dtype) {
                     Ok(t) => t,
                     Err(error) => return error,
                 };
@@ -3153,8 +3336,189 @@ impl<'a> Vm<'a> {
                 tensor_set_imag(grad, e, curi);
             }
         }
-        if node.ad_op < 0 {
-            return LanaError::Ok;
+        LanaError::Ok
+    }
+
+    /// D063: the reverse rules for a device cotangent, as device tensor operations. `None`
+    /// leaves the rule to the CPU path (gather, indexing, topk, STATE rules, 1-D matmul).
+    fn ad_propagate_device(
+        &mut self,
+        node: &Arc<Derivation>,
+        seed: &Tensor,
+    ) -> Option<Result<(), LanaError>> {
+        let a = node.ad_a.as_ref()?;
+        if a.device != seed.device || a.dtype != seed.dtype || seed.is_complex {
+            return None;
+        }
+        let heap = self.heap.clone();
+        let h = &heap;
+        let value_tensor = |v: Result<Value, LanaError>| -> Result<Tensor, LanaError> {
+            match v?.kind {
+                ValueKind::Tensor(t) => t.try_clone(h),
+                _ => Err(LanaError::Type),
+            }
+        };
+        let mul = |x: &Tensor, y: &Tensor| tensor::tensor_elementwise(h, x, y, 2);
+        let axis_value = Value::number(node.ad_axis as f64);
+        let rule = || -> Result<(Option<Tensor>, Option<Tensor>), LanaError> {
+            Ok(match node.ad_op {
+                0..=3 => {
+                    let b = node.ad_b.as_ref().ok_or(LanaError::Type)?;
+                    let (ga, gb) = match node.ad_op {
+                        0 => (seed.try_clone(h)?, seed.try_clone(h)?),
+                        1 => (
+                            seed.try_clone(h)?,
+                            tensor::tensor_elementwise_scalar(h, seed, -1.0, 2, false)?,
+                        ),
+                        2 => (mul(seed, b)?, mul(seed, a)?),
+                        _ => {
+                            let ga = tensor::tensor_elementwise(h, seed, b, 3)?;
+                            let gb = tensor::tensor_elementwise(h, &mul(seed, a)?, &mul(b, b)?, 3)?;
+                            (
+                                ga,
+                                tensor::tensor_elementwise_scalar(h, &gb, -1.0, 2, false)?,
+                            )
+                        }
+                    };
+                    let ga = match node.ad_a_deriv {
+                        Some(_) => Some(tensor::tensor_unbroadcast(h, &ga, a)?),
+                        None => None,
+                    };
+                    let gb = match node.ad_b_deriv {
+                        Some(_) => Some(tensor::tensor_unbroadcast(h, &gb, b)?),
+                        None => None,
+                    };
+                    (ga, gb)
+                }
+                4 if a.ndim >= 2 && node.ad_b.as_ref().is_some_and(|b| b.ndim >= 2) => {
+                    return Err(LanaError::Ok)
+                }
+                5 | 6 => {
+                    let n = if node.ad_axis < 0 {
+                        tensor::tensor_element_count(a)
+                    } else {
+                        a.shape[node.ad_axis as usize]
+                    };
+                    let kept = tensor::tensor_keepdim(h, seed, a, node.ad_axis)?;
+                    let mut ga = tensor::tensor_broadcast_to(h, &kept, &a.shape)?;
+                    if node.ad_op == 6 {
+                        ga = tensor::tensor_elementwise_scalar(h, &ga, 1.0 / n as f64, 2, false)?;
+                    }
+                    (Some(ga), None)
+                }
+                10 => {
+                    let g = match tensor::device_view_copy(h, seed)? {
+                        Some(copy) => copy,
+                        None => seed.try_clone(h)?,
+                    };
+                    (Some(tensor::tensor_reshape_dims(h, &g, &a.shape)?), None)
+                }
+                11 if seed.ndim >= 2 => (Some(tensor::tensor_transpose_last_two(h, seed)?), None),
+                12 => (
+                    Some(mul(
+                        seed,
+                        &value_tensor(tensor::tensor_unary_math(h, a, 0))?,
+                    )?),
+                    None,
+                ),
+                13 => (Some(tensor::tensor_elementwise(h, seed, a, 3)?), None),
+                14 => {
+                    let root = value_tensor(tensor::tensor_unary_math(h, a, 2))?;
+                    let g = tensor::tensor_elementwise(h, seed, &root, 3)?;
+                    (
+                        Some(tensor::tensor_elementwise_scalar(h, &g, 0.5, 2, false)?),
+                        None,
+                    )
+                }
+                15 => (
+                    Some(mul(
+                        seed,
+                        &value_tensor(tensor::tensor_unary_math(h, a, 4))?,
+                    )?),
+                    None,
+                ),
+                16 => {
+                    let s =
+                        value_tensor(tensor::tensor_softmax_like(h, a, Some(&axis_value), false))?;
+                    let dot = value_tensor(tensor::tensor_reduce_axis(
+                        h,
+                        &mul(seed, &s)?,
+                        0,
+                        &axis_value,
+                    ))?;
+                    let dot = tensor::tensor_keepdim(h, &dot, a, node.ad_axis)?;
+                    (
+                        Some(mul(&s, &tensor::tensor_elementwise(h, seed, &dot, 1)?)?),
+                        None,
+                    )
+                }
+                17 => {
+                    let s =
+                        value_tensor(tensor::tensor_softmax_like(h, a, Some(&axis_value), false))?;
+                    let kept = tensor::tensor_keepdim(h, seed, a, node.ad_axis)?;
+                    (Some(mul(&s, &kept)?), None)
+                }
+                _ => return Err(LanaError::Ok),
+            })
+        };
+        let (ga, gb) = match rule() {
+            Ok(pair) => pair,
+            // Not a device rule: the CPU path handles it.
+            Err(LanaError::Ok) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        if let (Some(g), Some(d)) = (ga, &node.ad_a_deriv) {
+            let error = self.ad_accumulate(d, &g, Some(a.dtype));
+            if error != LanaError::Ok {
+                return Some(Err(error));
+            }
+        }
+        if let (Some(g), Some(d), Some(b)) = (gb, &node.ad_b_deriv, &node.ad_b) {
+            let error = self.ad_accumulate(d, &g, Some(b.dtype));
+            if error != LanaError::Ok {
+                return Some(Err(error));
+            }
+        }
+        Some(Ok(()))
+    }
+
+    /// Apply `node`'s reverse-mode rule to its total output cotangent `seed`,
+    /// accumulating the contributions into its input derivations.
+    fn ad_propagate(&mut self, node: &Arc<Derivation>, seed: &Tensor) -> LanaError {
+        // Rules combine the cotangent with the stored inputs, so it arrives in their dtype (D060).
+        let converted;
+        let seed = match node.ad_a.as_ref() {
+            Some(a)
+                if matches!(a.dtype, TensorDtype::F32 | TensorDtype::F64)
+                    && matches!(seed.dtype, TensorDtype::F32 | TensorDtype::F64)
+                    && a.dtype != seed.dtype =>
+            {
+                converted = match tensor::tensor_cast(&self.heap, seed, a.dtype) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                };
+                &converted
+            }
+            _ => seed,
+        };
+        let placed;
+        let seed = match node.ad_a.as_ref() {
+            Some(a) if a.device != seed.device && !seed.is_complex => {
+                placed = match self.ad_place(seed, a) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                };
+                &placed
+            }
+            _ => seed,
+        };
+        if seed.device != TensorDevice::Cpu {
+            if let Some(result) = self.ad_propagate_device(node, seed) {
+                return match result {
+                    Ok(()) => LanaError::Ok,
+                    Err(error) => error,
+                };
+            }
         }
         match node.ad_op {
             0..=3 => {
@@ -3235,13 +3599,15 @@ impl<'a> Vm<'a> {
                     (ga_u, gb_u)
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga_u);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga_u, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_backward(b_deriv, &gb_u);
+                    let error =
+                        self.ad_accumulate(b_deriv, &gb_u, node.ad_b.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3342,13 +3708,15 @@ impl<'a> Vm<'a> {
                     }
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_backward(b_deriv, &gb);
+                    let error =
+                        self.ad_accumulate(b_deriv, &gb, node.ad_b.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3371,7 +3739,8 @@ impl<'a> Vm<'a> {
                     }
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3421,7 +3790,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, linear, tensor_get_real(seed, source_index));
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3464,7 +3833,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, i, tensor_get_real(seed, seed_index) * derivative);
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3530,7 +3899,7 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3580,7 +3949,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, source_linear, value);
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_backward(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3629,18 +3998,47 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    return self.ad_backward(b_deriv, &db);
+                    return self.ad_accumulate(b_deriv, &db, node.ad_b.as_ref().map(|t| t.dtype));
+                }
+                LanaError::Ok
+            }
+            20 => {
+                // index/slice: scatter-add the cotangent into the source shape.
+                let source = node.ad_a.as_ref().unwrap();
+                let selected = node.ad_b.as_ref().unwrap();
+                let complex = source.is_complex || seed.is_complex;
+                let mut g = {
+                    let alloc = self.heap.clone();
+                    match tensor::tensor_new(&alloc, source.ndim, &source.shape, complex) {
+                        Ok(t) => t,
+                        Err(error) => return error,
+                    }
+                };
+                let positions = tensor::tensor_element_count(selected);
+                for e in 0..positions {
+                    let pos =
+                        tensor_get_real(selected, tensor::logical_index(selected, e)) as usize;
+                    let re = tensor_get_real(&g, pos) + tensor_get_real(seed, seed.offset + e);
+                    tensor_set_real(&mut g, pos, re);
+                    if complex {
+                        let im = tensor_get_imag(&g, pos) + tensor_get_imag(seed, seed.offset + e);
+                        tensor_set_imag(&mut g, pos, im);
+                    }
+                }
+                if let Some(a_deriv) = &node.ad_a_deriv {
+                    return self.ad_accumulate(a_deriv, &g, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
             7 => {
-                // append (LIP-007): mean-state distribution-valued APPEND.
+                // append (docs/authority/SPEC.md STATE-tensor contract): mean-state distribution-valued APPEND.
                 let a = node.ad_a.as_ref().unwrap();
                 let b = node.ad_b.as_ref().unwrap();
                 let mut batch = 1;
@@ -3741,13 +4139,15 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_backward(b_deriv, &gb);
+                    let error =
+                        self.ad_accumulate(b_deriv, &gb, node.ad_b.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3755,7 +4155,7 @@ impl<'a> Vm<'a> {
                 LanaError::Ok
             }
             8 => {
-                // measure (LIP-007): q[..., i] = Tr(ρ E_i).
+                // measure (docs/authority/SPEC.md STATE-tensor contract): q[..., i] = Tr(ρ E_i).
                 let s = node.ad_a.as_ref().unwrap();
                 let povm = node.ad_b.as_ref().unwrap();
                 let d = s.shape[s.ndim - 1];
@@ -3788,7 +4188,8 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &gs);
+                    let error =
+                        self.ad_accumulate(a_deriv, &gs, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3796,7 +4197,7 @@ impl<'a> Vm<'a> {
                 LanaError::Ok
             }
             9 => {
-                // transform (LIP-007): Φ(ρ) = Σ_k K_k ρ K_k†.
+                // transform (docs/authority/SPEC.md STATE-tensor contract): Φ(ρ) = Σ_k K_k ρ K_k†.
                 let s = node.ad_a.as_ref().unwrap();
                 let chan = node.ad_b.as_ref().unwrap();
                 let d = s.shape[s.ndim - 1];
@@ -3840,12 +4241,43 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_backward(a_deriv, &gs);
+                    let error =
+                        self.ad_accumulate(a_deriv, &gs, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 LanaError::Ok
+            }
+            22 => {
+                let Some(a_deriv) = &node.ad_a_deriv else {
+                    return LanaError::Ok;
+                };
+                let a = node.ad_a.as_ref().unwrap();
+                let indices = node.ad_b.as_ref().unwrap();
+                let width = a.shape.last().copied().unwrap_or(0);
+                let k = indices.shape.last().copied().unwrap_or(0);
+                let rows = tensor::tensor_element_count(indices) / k.max(1);
+                let mut ga = match tensor::tensor_new_dtype(&self.heap, a.ndim, &a.shape, a.dtype) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                };
+                for r in 0..rows {
+                    for j in 0..k {
+                        let index = tensor_get_real(indices, indices.offset + r * k + j) as usize;
+                        let at = r * width + index;
+                        let sum = tensor_get_real(&ga, at)
+                            + tensor_get_real(seed, seed.offset + r * k + j);
+                        tensor_set_real(&mut ga, at, sum);
+                    }
+                }
+                self.ad_accumulate(a_deriv, &ga, Some(a.dtype))
+            }
+            21 => {
+                let Some(a_deriv) = &node.ad_a_deriv else {
+                    return LanaError::Ok;
+                };
+                self.ad_accumulate(a_deriv, seed, node.ad_a.as_ref().map(|t| t.dtype))
             }
             _ => LanaError::Type,
         }
@@ -3870,6 +4302,9 @@ impl<'a> Vm<'a> {
         };
         if x_tensor.is_complex && !x_tensor.is_state {
             return LanaError::Type;
+        }
+        if !x_tensor.is_complex && !matches!(x_tensor.dtype, TensorDtype::F32 | TensorDtype::F64) {
+            return LanaError::UnsupportedOperation;
         }
         if function_index as usize >= self.chunk.functions.len() {
             return LanaError::Type;
@@ -3933,30 +4368,38 @@ impl<'a> Vm<'a> {
             } else {
                 let a = leaf.ad_a.as_ref().unwrap();
                 let alloc = self.heap.clone();
-                match tensor::tensor_new(&alloc, a.ndim, &a.shape, a.is_complex) {
+                match tensor::tensor_new_dtype(&alloc, a.ndim, &a.shape, a.dtype) {
                     Ok(t) => t,
                     Err(error) => return error,
                 }
             }
         };
         let count = tensor::tensor_element_count(&grad);
-        let components = if grad.is_complex { 2 } else { 1 };
-        for e in 0..count {
-            if !tensor_get_real(&grad, e).is_finite() || !tensor_get_imag(&grad, e).is_finite() {
-                return LanaError::InvalidParameters;
-            }
-        }
-        let mut result_tensor = {
-            let alloc = self.heap.clone();
-            match tensor::tensor_new(&alloc, grad.ndim, &grad.shape, grad.is_complex) {
-                Ok(t) => t,
+        let mut result_tensor = if grad.device != TensorDevice::Cpu {
+            // D063: a device gradient stays where it is, checked by one reduction.
+            match self.device_all_finite(&grad) {
+                Ok(true) => grad,
+                Ok(false) => return LanaError::InvalidParameters,
                 Err(error) => return error,
             }
+        } else {
+            for e in 0..count {
+                if !tensor_get_real(&grad, e).is_finite() || !tensor_get_imag(&grad, e).is_finite()
+                {
+                    return LanaError::InvalidParameters;
+                }
+            }
+            let mut copy = {
+                let alloc = self.heap.clone();
+                match tensor::tensor_new_dtype(&alloc, grad.ndim, &grad.shape, grad.dtype) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                }
+            };
+            let data = Arc::get_mut(&mut copy.data).unwrap();
+            data.copy_from_slice(&grad.data[..count * tensor::tensor_elem_bytes(&grad)]);
+            copy
         };
-        {
-            let data = Arc::get_mut(&mut result_tensor.data).unwrap();
-            data.copy_from_slice(&grad.data[..count * components * 8]);
-        }
         let mut leaf_value = Value::tensor(leaf.ad_a.as_ref().unwrap().clone());
         leaf_value.derivation = Some(leaf.clone());
         self.derivation_sequence += 1;
@@ -3992,6 +4435,13 @@ impl<'a> Vm<'a> {
             Ok(node) => node,
             Err(error) => return error,
         };
+        let leaf_tensor = leaf.ad_a.as_ref().unwrap();
+        if leaf_tensor.device != result_tensor.device {
+            result_tensor = match self.ad_place(&result_tensor, leaf_tensor) {
+                Ok(t) => t,
+                Err(error) => return error,
+            };
+        }
         let mut grad_value = Value::tensor(Arc::new(result_tensor));
         grad_value.derivation = Some(grad_deriv);
         *out = grad_value;
@@ -4026,7 +4476,7 @@ impl<'a> Vm<'a> {
         };
         tensor_set_real(&mut seed, 0, 1.0);
         if let Some(derivation) = &result.derivation {
-            let error = self.ad_backward(derivation, &seed);
+            let error = self.ad_backward(derivation, &seed, None);
             if error != LanaError::Ok {
                 return error;
             }
@@ -4087,7 +4537,7 @@ impl<'a> Vm<'a> {
             }
         }
         if let Some(derivation) = &result.derivation {
-            let error = self.ad_backward(derivation, &seed);
+            let error = self.ad_backward(derivation, &seed, Some(result_tensor.dtype));
             if error != LanaError::Ok {
                 return error;
             }
@@ -4097,6 +4547,128 @@ impl<'a> Vm<'a> {
 
     /// Copy a tensor (possibly a view) into a fresh contiguous base tensor,
     /// mirroring `tensor_copy_contiguous` in `6aacbde2f67f:vm/c/vm.c`.
+    /// A contiguous copy of training parameters that keeps a device tensor on its device,
+    /// with its capabilities (D062).
+    fn train_params_copy(&mut self, t: &Tensor) -> Result<Arc<Tensor>, LanaError> {
+        if t.device == TensorDevice::Cpu {
+            return self.tensor_copy_contiguous(t);
+        }
+        let mut host = tensor::tensor_new_dtype(&self.heap, 0, &[], t.dtype)?;
+        host.device = TensorDevice::Cpu;
+        let host = self.ad_place(t, &host)?;
+        Ok(Arc::new(self.ad_place(&host, t)?))
+    }
+
+    /// D063: whether every element of a device tensor is finite, by one device reduction
+    /// (`sum(t * 0)` is NaN exactly when an element is NaN or infinite) and one scalar read.
+    fn device_all_finite(&self, t: &Tensor) -> Result<bool, LanaError> {
+        // An axis sum reduces on the device; a whole-tensor sum to a number stays on the host (D044).
+        let zeroed = tensor::tensor_elementwise_scalar(&self.heap, t, 0.0, 2, false)?;
+        let flat = tensor::tensor_reshape_dims(
+            &self.heap,
+            &zeroed,
+            &[tensor::tensor_element_count(&zeroed)],
+        )?;
+        let axis = Value::number(0.0);
+        Ok(
+            match tensor::tensor_reduce_axis(&self.heap, &flat, 0, &axis)?.kind {
+                ValueKind::Number(n) => n.is_finite(),
+                ValueKind::Tensor(s) => tensor_get_real(&s, s.offset).is_finite(),
+                _ => false,
+            },
+        )
+    }
+
+    /// A training-history copy: a device tensor is immutable and is kept by reference (D063).
+    fn train_snapshot(&mut self, t: &Tensor) -> Result<Arc<Tensor>, LanaError> {
+        if t.device != TensorDevice::Cpu {
+            return Ok(Arc::new(t.try_clone(&self.heap)?));
+        }
+        self.tensor_copy_contiguous(t)
+    }
+
+    /// D063: add one example's gradient to the device batch gradient.
+    fn train_device_add(
+        &self,
+        total: Option<Tensor>,
+        grad: &Tensor,
+        params: &Tensor,
+    ) -> Result<Tensor, LanaError> {
+        let grad = if grad.device == params.device {
+            grad.try_clone(&self.heap)?
+        } else {
+            self.ad_place(grad, params)?
+        };
+        match total {
+            None => Ok(grad),
+            Some(total) => tensor::tensor_elementwise(&self.heap, &total, &grad, 0),
+        }
+    }
+
+    /// D063: one `sgd` or `adam` step on device parameters, as device tensor operations,
+    /// with the same formulas as the CPU loops. Optimizer state moves to the device on first use.
+    #[allow(clippy::too_many_arguments)]
+    fn train_device_update(
+        &self,
+        o: &crate::value::Optimizer,
+        params: &Tensor,
+        batch_grad: Option<&Tensor>,
+        m: &mut Option<Arc<Tensor>>,
+        v: &mut Option<Arc<Tensor>>,
+        velocity: &mut Option<Arc<Tensor>>,
+        adam_t: &mut usize,
+    ) -> Result<Tensor, LanaError> {
+        let h = &self.heap;
+        let g = batch_grad.ok_or(LanaError::InvalidParameters)?;
+        if !self.device_all_finite(g)? {
+            return Err(LanaError::InvalidParameters);
+        }
+        let scale = |t: &Tensor, s: f64| tensor::tensor_elementwise_scalar(h, t, s, 2, false);
+        let op = |x: &Tensor, y: &Tensor, code: u32| tensor::tensor_elementwise(h, x, y, code);
+        let state = |s: &Option<Arc<Tensor>>| -> Result<Option<Tensor>, LanaError> {
+            match s {
+                Some(t) if t.device == TensorDevice::Cpu => Ok(Some(self.ad_place(t, params)?)),
+                Some(t) => Ok(Some(t.try_clone(h)?)),
+                None => Ok(None),
+            }
+        };
+        if &*o.name == "adam" {
+            *adam_t += 1;
+            let bc1 = 1.0 - o.beta1.powf(*adam_t as f64);
+            let bc2 = 1.0 - o.beta2.powf(*adam_t as f64);
+            let gm = scale(g, 1.0 - o.beta1)?;
+            let new_m = match state(m)? {
+                Some(prev) => op(&scale(&prev, o.beta1)?, &gm, 0)?,
+                None => gm,
+            };
+            let gv = scale(&op(g, g, 2)?, 1.0 - o.beta2)?;
+            let new_v = match state(v)? {
+                Some(prev) => op(&scale(&prev, o.beta2)?, &gv, 0)?,
+                None => gv,
+            };
+            let root = match tensor::tensor_unary_math(h, &scale(&new_v, 1.0 / bc2)?, 2)?.kind {
+                ValueKind::Tensor(r) => r.try_clone(h)?,
+                _ => return Err(LanaError::Type),
+            };
+            let denom = tensor::tensor_elementwise_scalar(h, &root, o.epsilon, 0, false)?;
+            let step = scale(&op(&scale(&new_m, 1.0 / bc1)?, &denom, 3)?, o.learning_rate)?;
+            *m = Some(Arc::new(new_m));
+            *v = Some(Arc::new(new_v));
+            op(params, &step, 1)
+        } else if o.momentum != 0.0 {
+            let lg = scale(g, o.learning_rate)?;
+            let new_velocity = match state(velocity)? {
+                Some(prev) => op(&scale(&prev, o.momentum)?, &lg, 1)?,
+                None => scale(&lg, -1.0)?,
+            };
+            let next = op(params, &new_velocity, 0)?;
+            *velocity = Some(Arc::new(new_velocity));
+            Ok(next)
+        } else {
+            op(params, &scale(g, o.learning_rate)?, 1)
+        }
+    }
+
     fn tensor_copy_contiguous(&mut self, t: &Tensor) -> Result<Arc<Tensor>, LanaError> {
         let alloc = self.heap.clone();
         let mut copy = tensor::tensor_new_dtype(&alloc, t.ndim, &t.shape, t.dtype)?;
@@ -4142,7 +4714,8 @@ impl<'a> Vm<'a> {
     /// `sgd(learning_rate, momentum)`, mirroring `host_sgd` in `6aacbde2f67f:vm/c/vm.c`.
     fn host_sgd(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         let mut learning_rate = 0.01;
-        let mut momentum = 0.9;
+        // D060: plain gradient descent unless momentum is asked for, as in PyTorch.
+        let mut momentum = 0.0;
         if arguments.len() > 2 {
             return LanaError::Type;
         }
@@ -4257,7 +4830,7 @@ impl<'a> Vm<'a> {
         let loss = &arguments[2];
         let optimizer_value = &arguments[3];
         let initial_params = &arguments[4];
-        // LIP-010: a live data root produces reactive parameters. Resolve the
+        // docs/authority/SPEC.md incremental-training contract: a live data root produces reactive parameters. Resolve the
         // current dataset and remember whether the data was reactive so the
         // result can be wired into the reactive DAG.
         let data_is_reactive = data.reactive.is_some();
@@ -4346,7 +4919,7 @@ impl<'a> Vm<'a> {
         }
         let epoch_count = epochs as usize;
 
-        let mut params = self.tensor_copy_contiguous(initial_params_tensor)?;
+        let mut params = self.train_params_copy(initial_params_tensor)?;
         let param_count = tensor::tensor_element_count(&params);
         let param_components = if params.is_complex { 2 } else { 1 };
 
@@ -4357,23 +4930,27 @@ impl<'a> Vm<'a> {
         let mut velocity: Option<Arc<Tensor>> = None;
         if is_adam {
             let alloc = self.heap.clone();
-            let m_t = tensor::tensor_new(&alloc, params.ndim, &params.shape, params.is_complex)?;
-            let v_t = tensor::tensor_new(&alloc, params.ndim, &params.shape, params.is_complex)?;
+            let m_t = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
+            let v_t = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
             m = Some(Arc::new(m_t));
             v = Some(Arc::new(v_t));
         } else if optimizer.momentum != 0.0 {
             let alloc = self.heap.clone();
-            let vel = tensor::tensor_new(&alloc, params.ndim, &params.shape, params.is_complex)?;
+            let vel = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
             velocity = Some(Arc::new(vel));
         }
 
+        let device = params.device != TensorDevice::Cpu;
+
+        let mut dev_bg: Option<Tensor>;
+
         let mut batch_grad = {
             let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new(
+            Arc::new(tensor::tensor_new_dtype(
                 &alloc,
                 params.ndim,
                 &params.shape,
-                params.is_complex,
+                params.dtype,
             )?)
         };
 
@@ -4391,7 +4968,9 @@ impl<'a> Vm<'a> {
                 }
                 let batch_actual = batch_end - batch_start;
 
-                {
+                dev_bg = None;
+
+                if !device {
                     let bg = Arc::get_mut(&mut batch_grad).unwrap();
                     for k in 0..param_count * param_components {
                         tensor_set_real(bg, k, 0.0);
@@ -4479,7 +5058,7 @@ impl<'a> Vm<'a> {
                     };
                     tensor_set_real(&mut seed, 0, 1.0 / batch_actual as f64);
                     if let Some(derivation) = &y.derivation {
-                        let error = self.ad_backward(derivation, &seed);
+                        let error = self.ad_backward(derivation, &seed, None);
                         if error != LanaError::Ok {
                             return Err(error);
                         }
@@ -4491,15 +5070,17 @@ impl<'a> Vm<'a> {
                             t.try_clone(&self.heap)?
                         } else {
                             let alloc = self.heap.clone();
-                            tensor::tensor_new(
+                            tensor::tensor_new_dtype(
                                 &alloc,
                                 params.ndim,
                                 &params.shape,
-                                params.is_complex,
+                                params.dtype,
                             )?
                         }
                     };
-                    {
+                    if device {
+                        dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
+                    } else {
                         let bg = Arc::get_mut(&mut batch_grad).unwrap();
                         for k in 0..param_count * param_components {
                             if !tensor_get_real(&grad, k).is_finite() {
@@ -4515,15 +5096,25 @@ impl<'a> Vm<'a> {
 
                 let mut new_params = {
                     let alloc = self.heap.clone();
-                    Arc::new(tensor::tensor_new(
+                    Arc::new(tensor::tensor_new_dtype(
                         &alloc,
                         params.ndim,
                         &params.shape,
-                        params.is_complex,
+                        params.dtype,
                     )?)
                 };
                 Arc::get_mut(&mut new_params).unwrap().is_state = params.is_state;
-                if is_adam {
+                if device {
+                    new_params = Arc::new(self.train_device_update(
+                        &optimizer,
+                        &params,
+                        dev_bg.as_ref(),
+                        &mut m,
+                        &mut v,
+                        &mut velocity,
+                        &mut adam_t,
+                    )?);
+                } else if is_adam {
                     adam_t += 1;
                     let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
                     let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
@@ -4583,9 +5174,16 @@ impl<'a> Vm<'a> {
                     }
                 }
 
+                if params.device != TensorDevice::Cpu {
+                    new_params = Arc::new(self.ad_place(&new_params, &params)?);
+                }
+
                 let mut pre_value = Value::tensor(params.clone());
                 pre_value.derivation = params_deriv.clone();
-                let grad_snap = self.tensor_copy_contiguous(&batch_grad)?;
+                let grad_snap = match dev_bg.as_ref() {
+                    Some(g) => Arc::new(g.try_clone(&self.heap)?),
+                    None => self.tensor_copy_contiguous(&batch_grad)?,
+                };
                 let grad_value = Value::tensor(grad_snap);
                 let inputs = [&pre_value, &grad_value];
                 let details = format!("epoch={} batch={}", epoch, batch_start / batch);
@@ -4618,13 +5216,13 @@ impl<'a> Vm<'a> {
 
                 let mut state_map = Map::new(&self.heap, 3)?;
                 if is_adam {
-                    let m_snap = self.tensor_copy_contiguous(m.as_ref().unwrap())?;
-                    let v_snap = self.tensor_copy_contiguous(v.as_ref().unwrap())?;
+                    let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
+                    let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
                     state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
                     state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
                     state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
                 } else if let Some(vel) = velocity.as_ref() {
-                    let vel_snap = self.tensor_copy_contiguous(vel)?;
+                    let vel_snap = self.train_snapshot(vel)?;
                     state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
                 }
                 step_map.set(
@@ -4643,7 +5241,7 @@ impl<'a> Vm<'a> {
             }
         }
 
-        // LIP-014: keep the resolved dataset and effective batch size so
+        // docs/authority/SPEC.md replay contract: keep the resolved dataset and effective batch size so
         // `resume` can continue the run from any step. The dataset is
         // immutable, so a shallow clone (sharing the array/lazy payload) is
         // sufficient; strip the runtime metadata like the C11 VM does.
@@ -4786,15 +5384,15 @@ impl<'a> Vm<'a> {
                 let ValueKind::Number(t) = t_value.kind else {
                     return Err(LanaError::Type);
                 };
-                m = Some(self.tensor_copy_contiguous(m_tensor)?);
-                v = Some(self.tensor_copy_contiguous(v_tensor)?);
+                m = Some(self.train_snapshot(m_tensor)?);
+                v = Some(self.train_snapshot(v_tensor)?);
                 adam_t = t as usize;
             } else if optimizer.momentum != 0.0 {
                 let vel_value = vel_value.ok_or(LanaError::Type)?;
                 let ValueKind::Tensor(vel_tensor) = &vel_value.kind else {
                     return Err(LanaError::Type);
                 };
-                velocity = Some(self.tensor_copy_contiguous(vel_tensor)?);
+                velocity = Some(self.train_snapshot(vel_tensor)?);
             }
             let params_value = last_map
                 .lock()
@@ -4805,26 +5403,61 @@ impl<'a> Vm<'a> {
             params_deriv = params_value.derivation.clone();
         } else if is_adam {
             let alloc = self.heap.clone();
-            let m_t = tensor::tensor_new(&alloc, prior.params.ndim, &prior.params.shape, false)?;
-            let v_t = tensor::tensor_new(&alloc, prior.params.ndim, &prior.params.shape, false)?;
+            let m_t = tensor::tensor_new_dtype(
+                &alloc,
+                prior.params.ndim,
+                &prior.params.shape,
+                if prior.params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    prior.params.dtype
+                },
+            )?;
+            let v_t = tensor::tensor_new_dtype(
+                &alloc,
+                prior.params.ndim,
+                &prior.params.shape,
+                if prior.params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    prior.params.dtype
+                },
+            )?;
             m = Some(Arc::new(m_t));
             v = Some(Arc::new(v_t));
         } else if optimizer.momentum != 0.0 {
             let alloc = self.heap.clone();
-            let vel = tensor::tensor_new(&alloc, prior.params.ndim, &prior.params.shape, false)?;
+            let vel = tensor::tensor_new_dtype(
+                &alloc,
+                prior.params.ndim,
+                &prior.params.shape,
+                if prior.params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    prior.params.dtype
+                },
+            )?;
             velocity = Some(Arc::new(vel));
         }
 
         let mut params = prior.params.clone();
         let param_count = tensor::tensor_element_count(&params);
 
+        let device = params.device != TensorDevice::Cpu;
+
+        let mut dev_bg: Option<Tensor>;
+
         let mut batch_grad = {
             let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new(
+            Arc::new(tensor::tensor_new_dtype(
                 &alloc,
                 params.ndim,
                 &params.shape,
-                false,
+                if params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    params.dtype
+                },
             )?)
         };
 
@@ -4837,7 +5470,8 @@ impl<'a> Vm<'a> {
         }
 
         for step in 0..step_count {
-            {
+            dev_bg = None;
+            if !device {
                 let bg = Arc::get_mut(&mut batch_grad).unwrap();
                 for k in 0..param_count {
                     tensor_set_real(bg, k, 0.0);
@@ -4929,7 +5563,7 @@ impl<'a> Vm<'a> {
                 };
                 tensor_set_real(&mut seed, 0, 1.0 / dataset_size as f64);
                 if let Some(derivation) = &y.derivation {
-                    let error = self.ad_backward(derivation, &seed);
+                    let error = self.ad_backward(derivation, &seed, None);
                     if error != LanaError::Ok {
                         return Err(error);
                     }
@@ -4941,10 +5575,21 @@ impl<'a> Vm<'a> {
                         t.try_clone(&self.heap)?
                     } else {
                         let alloc = self.heap.clone();
-                        tensor::tensor_new(&alloc, params.ndim, &params.shape, false)?
+                        tensor::tensor_new_dtype(
+                            &alloc,
+                            params.ndim,
+                            &params.shape,
+                            if params.dtype == TensorDtype::Complex {
+                                TensorDtype::F64
+                            } else {
+                                params.dtype
+                            },
+                        )?
                     }
                 };
-                {
+                if device {
+                    dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
+                } else {
                     let bg = Arc::get_mut(&mut batch_grad).unwrap();
                     for k in 0..param_count {
                         if !tensor_get_real(&grad, k).is_finite() {
@@ -4960,14 +5605,28 @@ impl<'a> Vm<'a> {
 
             let mut new_params = {
                 let alloc = self.heap.clone();
-                Arc::new(tensor::tensor_new(
+                Arc::new(tensor::tensor_new_dtype(
                     &alloc,
                     params.ndim,
                     &params.shape,
-                    false,
+                    if params.dtype == TensorDtype::Complex {
+                        TensorDtype::F64
+                    } else {
+                        params.dtype
+                    },
                 )?)
             };
-            if is_adam {
+            if device {
+                new_params = Arc::new(self.train_device_update(
+                    &optimizer,
+                    &params,
+                    dev_bg.as_ref(),
+                    &mut m,
+                    &mut v,
+                    &mut velocity,
+                    &mut adam_t,
+                )?);
+            } else if is_adam {
                 adam_t += 1;
                 let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
                 let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
@@ -5026,9 +5685,16 @@ impl<'a> Vm<'a> {
                 }
             }
 
+            if params.device != TensorDevice::Cpu {
+                new_params = Arc::new(self.ad_place(&new_params, &params)?);
+            }
+
             let mut pre_value = Value::tensor(params.clone());
             pre_value.derivation = params_deriv.clone();
-            let grad_snap = self.tensor_copy_contiguous(&batch_grad)?;
+            let grad_snap = match dev_bg.as_ref() {
+                Some(g) => Arc::new(g.try_clone(&self.heap)?),
+                None => self.tensor_copy_contiguous(&batch_grad)?,
+            };
             let grad_value = Value::tensor(grad_snap);
             let inputs = [&pre_value, &grad_value];
             let details = format!("epoch={} batch={}", prior_count + step, 0usize);
@@ -5061,13 +5727,13 @@ impl<'a> Vm<'a> {
 
             let mut state_map = Map::new(&self.heap, 3)?;
             if is_adam {
-                let m_snap = self.tensor_copy_contiguous(m.as_ref().unwrap())?;
-                let v_snap = self.tensor_copy_contiguous(v.as_ref().unwrap())?;
+                let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
+                let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
                 state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
                 state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
                 state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
             } else if let Some(vel) = velocity.as_ref() {
-                let vel_snap = self.tensor_copy_contiguous(vel)?;
+                let vel_snap = self.train_snapshot(vel)?;
                 state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
             }
             step_map.set(
@@ -5328,15 +5994,15 @@ impl<'a> Vm<'a> {
             let ValueKind::Number(t) = t_value.kind else {
                 return Err(LanaError::Type);
             };
-            m = Some(self.tensor_copy_contiguous(m_tensor)?);
-            v = Some(self.tensor_copy_contiguous(v_tensor)?);
+            m = Some(self.train_snapshot(m_tensor)?);
+            v = Some(self.train_snapshot(v_tensor)?);
             adam_t = t as usize;
         } else if optimizer.momentum != 0.0 {
             let vel_value = vel_value.ok_or(LanaError::Type)?;
             let ValueKind::Tensor(vel_tensor) = &vel_value.kind else {
                 return Err(LanaError::Type);
             };
-            velocity = Some(self.tensor_copy_contiguous(vel_tensor)?);
+            velocity = Some(self.train_snapshot(vel_tensor)?);
         }
         let params_value = step_map
             .lock()
@@ -5347,18 +6013,26 @@ impl<'a> Vm<'a> {
         let ValueKind::Tensor(params_tensor) = &params_value.kind else {
             return Err(LanaError::Type);
         };
-        let mut params = self.tensor_copy_contiguous(params_tensor)?;
+        let mut params = self.train_params_copy(params_tensor)?;
         params_deriv = params_value.derivation.clone();
 
         let param_count = tensor::tensor_element_count(&params);
 
+        let device = params.device != TensorDevice::Cpu;
+
+        let mut dev_bg: Option<Tensor>;
+
         let mut batch_grad = {
             let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new(
+            Arc::new(tensor::tensor_new_dtype(
                 &alloc,
                 params.ndim,
                 &params.shape,
-                false,
+                if params.dtype == TensorDtype::Complex {
+                    TensorDtype::F64
+                } else {
+                    params.dtype
+                },
             )?)
         };
 
@@ -5381,7 +6055,9 @@ impl<'a> Vm<'a> {
             }
             let batch_actual = batch_end - batch_start;
 
-            {
+            dev_bg = None;
+
+            if !device {
                 let bg = Arc::get_mut(&mut batch_grad).unwrap();
                 for k in 0..param_count {
                     tensor_set_real(bg, k, 0.0);
@@ -5473,7 +6149,7 @@ impl<'a> Vm<'a> {
                 };
                 tensor_set_real(&mut seed, 0, 1.0 / batch_actual as f64);
                 if let Some(derivation) = &y.derivation {
-                    let error = self.ad_backward(derivation, &seed);
+                    let error = self.ad_backward(derivation, &seed, None);
                     if error != LanaError::Ok {
                         return Err(error);
                     }
@@ -5485,10 +6161,21 @@ impl<'a> Vm<'a> {
                         t.try_clone(&self.heap)?
                     } else {
                         let alloc = self.heap.clone();
-                        tensor::tensor_new(&alloc, params.ndim, &params.shape, false)?
+                        tensor::tensor_new_dtype(
+                            &alloc,
+                            params.ndim,
+                            &params.shape,
+                            if params.dtype == TensorDtype::Complex {
+                                TensorDtype::F64
+                            } else {
+                                params.dtype
+                            },
+                        )?
                     }
                 };
-                {
+                if device {
+                    dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
+                } else {
                     let bg = Arc::get_mut(&mut batch_grad).unwrap();
                     for k in 0..param_count {
                         if !tensor_get_real(&grad, k).is_finite() {
@@ -5504,14 +6191,28 @@ impl<'a> Vm<'a> {
 
             let mut new_params = {
                 let alloc = self.heap.clone();
-                Arc::new(tensor::tensor_new(
+                Arc::new(tensor::tensor_new_dtype(
                     &alloc,
                     params.ndim,
                     &params.shape,
-                    false,
+                    if params.dtype == TensorDtype::Complex {
+                        TensorDtype::F64
+                    } else {
+                        params.dtype
+                    },
                 )?)
             };
-            if is_adam {
+            if device {
+                new_params = Arc::new(self.train_device_update(
+                    &optimizer,
+                    &params,
+                    dev_bg.as_ref(),
+                    &mut m,
+                    &mut v,
+                    &mut velocity,
+                    &mut adam_t,
+                )?);
+            } else if is_adam {
                 adam_t += 1;
                 let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
                 let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
@@ -5589,9 +6290,16 @@ impl<'a> Vm<'a> {
                 }
             }
 
+            if params.device != TensorDevice::Cpu {
+                new_params = Arc::new(self.ad_place(&new_params, &params)?);
+            }
+
             let mut pre_value = Value::tensor(params.clone());
             pre_value.derivation = params_deriv.clone();
-            let grad_snap = self.tensor_copy_contiguous(&batch_grad)?;
+            let grad_snap = match dev_bg.as_ref() {
+                Some(g) => Arc::new(g.try_clone(&self.heap)?),
+                None => self.tensor_copy_contiguous(&batch_grad)?,
+            };
             let grad_value = Value::tensor(grad_snap);
             let inputs = [&pre_value, &grad_value];
             let details = format!("epoch={} batch={}", epoch, batch_index);
@@ -5620,13 +6328,13 @@ impl<'a> Vm<'a> {
 
             let mut state_map = Map::new(&self.heap, 3)?;
             if is_adam {
-                let m_snap = self.tensor_copy_contiguous(m.as_ref().unwrap())?;
-                let v_snap = self.tensor_copy_contiguous(v.as_ref().unwrap())?;
+                let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
+                let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
                 state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
                 state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
                 state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
             } else if let Some(vel) = velocity.as_ref() {
-                let vel_snap = self.tensor_copy_contiguous(vel)?;
+                let vel_snap = self.train_snapshot(vel)?;
                 state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
             }
             step_map.set(
@@ -6008,7 +6716,7 @@ impl<'a> Vm<'a> {
     }
 
     /// Mean-field Gaussian variational inference via the reparameterization
-    /// trick and LIP-011 autodiff, mirroring `infer_vi` in `6aacbde2f67f:vm/c/vm.c`.
+    /// trick and docs/authority/SPEC.md autodiff contract autodiff, mirroring `infer_vi` in `6aacbde2f67f:vm/c/vm.c`.
     fn infer_vi(
         &mut self,
         model_fn: u32,
@@ -6396,6 +7104,35 @@ impl<'a> Vm<'a> {
     }
 
     /// Dispatch one instruction, mirroring the `switch` in `lana_vm_run`.
+    /// D046: queued device work settles before an instruction with an outside effect, and a
+    /// device read of a failed dispatch fails the instruction that read it.
+    fn execute_settled(&mut self, ins: &Instruction) -> LanaError {
+        if object_effects::outside_effect(ins) {
+            if let Some(error) = crate::metal::settle() {
+                return error;
+            }
+        }
+        let mut error = self.execute(ins);
+        // Tensor arithmetic allocates without collecting; under severe pressure dead arrays may
+        // still hold tensors, and queued work keeps its tensors charged. One full collection,
+        // queued work completed, and one retry, as for tensor host calls: BINARY
+        // writes its register only on success and, unless autodiff records a tape, has no other
+        // effect.
+        if error == LanaError::Oom
+            && ins.opcode == OpCode::Binary
+            && !self.ad_recording
+            && self.constructions.is_empty()
+            && self.collect_classes().is_ok()
+        {
+            crate::metal::flush();
+            error = self.execute(ins);
+        }
+        match crate::metal::take_read_failure() {
+            Some(failure) if error == LanaError::Ok => failure,
+            _ => error,
+        }
+    }
+
     fn execute(&mut self, ins: &Instruction) -> LanaError {
         // Scratch capacity is charged to the heap; retain tracing headroom.
         let allocated = self.allocated_bytes();
@@ -6521,6 +7258,7 @@ impl<'a> Vm<'a> {
                         | LANA_HOST_TYPE_OF
                         | LANA_HOST_FLOOR
                         | LANA_HOST_INFORMATION_SNAPSHOT
+                        | LANA_HOST_DATASET_VALUES
                 ))
                 || (ins.opcode == HostCall
                     && ins.b == LANA_HOST_ARRAY_PUSH
@@ -6750,7 +7488,7 @@ impl<'a> Vm<'a> {
                         LanaError::Ok
                     }
                     ValueKind::TrainingResult(_) if ins.c <= 1 => {
-                        // LIP-010: reactive parameters resolve to the current
+                        // docs/authority/SPEC.md incremental-training contract: reactive parameters resolve to the current
                         // training result, not the frozen one captured at `train`.
                         let effective = self.reactive_value(&source);
                         let ValueKind::TrainingResult(result) = &effective.kind else {
@@ -6900,9 +7638,15 @@ impl<'a> Vm<'a> {
                 if error != LanaError::Ok {
                     return error;
                 }
+                let numeric =
+                    |v: &Value| matches!(v.kind, ValueKind::Tensor(_) | ValueKind::Number(_));
+                let both_tensors = matches!(left.kind, ValueKind::Tensor(_))
+                    && matches!(right.kind, ValueKind::Tensor(_));
                 if self.ad_recording
-                    && matches!(left.kind, ValueKind::Tensor(_))
-                    && matches!(right.kind, ValueKind::Tensor(_))
+                    && (both_tensors
+                        || (numeric(&left)
+                            && numeric(&right)
+                            && (carries_autodiff(&left) || carries_autodiff(&right))))
                 {
                     let error = self.ad_record(ins.imm as i32, &left, Some(&right), -1, &mut out);
                     if error != LanaError::Ok {
@@ -6935,6 +7679,20 @@ impl<'a> Vm<'a> {
                 let error = self.lift_unary(&source, ins.imm, &mut out);
                 if error != LanaError::Ok {
                     return error;
+                }
+                if self.ad_recording
+                    && ins.imm == 0
+                    && matches!(source.kind, ValueKind::Number(_))
+                    && carries_autodiff(&source)
+                {
+                    // -x is recorded as x * (-1).
+                    let error =
+                        self.ad_record(2, &source, Some(&Value::number(-1.0)), -1, &mut out);
+                    if error != LanaError::Ok {
+                        return error;
+                    }
+                    self.current_frame_mut().registers[ins.b as usize] = out;
+                    return LanaError::Ok;
                 }
                 self.current_frame_mut().registers[ins.b as usize] = out;
                 if source.derivation.is_some() {
@@ -7107,7 +7865,11 @@ impl<'a> Vm<'a> {
                 let ValueKind::Number(bound) = bound_value.kind else {
                     return LanaError::Type;
                 };
-                if !bound.is_finite() || bound < 0.0 || bound > usize::MAX as f64 {
+                if !bound.is_finite()
+                    || bound < 0.0
+                    || bound.floor() != bound
+                    || bound > usize::MAX as f64
+                {
                     return LanaError::Type;
                 }
                 self.current_frame_mut().registers[ins.a as usize] =
@@ -7433,6 +8195,9 @@ impl<'a> Vm<'a> {
                     let ValueKind::Number(value) = result.kind else {
                         return LanaError::Type;
                     };
+                    if !value.is_finite() {
+                        return LanaError::InvalidParameters;
+                    }
                     value
                 };
                 for _ in 0..b {
@@ -7461,6 +8226,9 @@ impl<'a> Vm<'a> {
                     let ValueKind::Number(value) = result.kind else {
                         return LanaError::Type;
                     };
+                    if !value.is_finite() {
+                        return LanaError::InvalidParameters;
+                    }
                     if let Err(error) = resamples.push(value) {
                         return error;
                     }
@@ -8593,6 +9361,44 @@ impl<'a> Vm<'a> {
                 } else {
                     self.execute_host_call(host_id, &arguments, &mut out)
                 };
+                // docs/authority/SPEC.md: an operation without a reverse-mode
+                // rule on the differentiated path fails instead of yielding a
+                // silent zero gradient. Piecewise-constant and metadata results
+                // legitimately leave the tape.
+                if error == LanaError::Ok
+                    && self.ad_recording
+                    && match &out.kind {
+                        ValueKind::Number(_) | ValueKind::Tensor(_) => !carries_autodiff(&out),
+                        // An array of tensors must carry the tape on at least one of them.
+                        ValueKind::Array(array) => {
+                            let items = &array.lock().unwrap().items;
+                            items.iter().any(|v| matches!(v.kind, ValueKind::Tensor(_)))
+                                && !items.iter().any(contains_autodiff)
+                        }
+                        _ => false,
+                    }
+                    && !matches!(
+                        host_id,
+                        LANA_HOST_TENSOR_DTYPE
+                            | LANA_HOST_TENSOR_SHAPE
+                            | LANA_HOST_TENSOR_NDIM
+                            | LANA_HOST_TENSOR_DEVICE
+                            | LANA_HOST_ARRAY_LENGTH
+                            | LANA_HOST_FLOOR
+                            | LANA_HOST_TENSOR_ARGMAX
+                            | LANA_HOST_TENSOR_COMPARE
+                    )
+                    && arguments.iter().any(contains_autodiff)
+                {
+                    let name = lana_bytecode::assembler::HOST_CALL_NAMES
+                        .get(host_id as usize)
+                        .copied()
+                        .unwrap_or("host call");
+                    self.pending_error_message = Some(format!(
+                        "{name} has no reverse-mode rule on the differentiated path"
+                    ));
+                    return LanaError::UnsupportedOperation;
+                }
                 if error == LanaError::Assertion
                     && host_id == LANA_HOST_ASSERT
                     && argc == 2
@@ -8602,22 +9408,6 @@ impl<'a> Vm<'a> {
                 }
                 if error == LanaError::Ok {
                     self.current_frame_mut().registers[ins.a as usize] = out;
-                    if host_id == LANA_HOST_GPU_MATMUL {
-                        let inputs = [&arguments[0], &arguments[1]];
-                        let e = self.attach_derivation(
-                            ins.a,
-                            DerivationKind::Approximation,
-                            "gpu_matmul",
-                            &inputs,
-                            "",
-                            ins.line,
-                            DerivationExactness::Approximate,
-                            "backend=metal precision=float32",
-                        );
-                        if e != LanaError::Ok {
-                            return e;
-                        }
-                    }
                 }
                 error
             }
@@ -9866,6 +10656,7 @@ impl<'a> Vm<'a> {
             | ValueKind::Generator(_)
             | ValueKind::Future(_)
             | ValueKind::Regex(_)
+            | ValueKind::TensorCache(_)
             | ValueKind::Optimizer(_)
             | ValueKind::TrainingResult(_)
             | ValueKind::InferenceAlgorithm(_)
@@ -9922,7 +10713,8 @@ impl<'a> Vm<'a> {
                         } else {
                             entry.key.clone()
                         };
-                        copy.lock().unwrap().set(key, value, true)?;
+                        // A map's keys are distinct, so the copy appends without set's scan.
+                        copy.lock().unwrap().push_unique(key, value)?;
                     }
                     copy.lock().unwrap().frozen = memo.freeze || map.frozen;
                     cloned.kind = ValueKind::Map(copy);
@@ -10163,10 +10955,11 @@ impl<'a> Vm<'a> {
                 .map(|tensor| {
                     self.charge_bounded_work(tensor.data.len() as u64)?;
                     let mut copy = tensor.try_clone(&self.heap)?;
-                    copy.data =
-                        Arc::new(crate::heap::Buffer::from_slice(&self.heap, &tensor.data)?);
-                    copy.metal_buffer = None;
-                    copy.metal_charge = None;
+                    copy.data = Arc::new(crate::value::TensorStorage::Host(
+                        crate::heap::Buffer::from_slice(&self.heap, &tensor.data)?,
+                    ));
+                    copy.device_buffer = None;
+                    copy.device_charge = None;
                     Ok::<_, LanaError>(copy)
                 })
                 .transpose()?;
@@ -13597,10 +14390,14 @@ impl<'a> Vm<'a> {
             || matches!(left.kind, ValueKind::Map(_))
             || matches!(right.kind, ValueKind::Map(_))
         {
-            if kind != PureKind::Binary {
+            // D039: arithmetic on a storage-only u32 tensor is a type error.
+            if kind != PureKind::Binary
+                || tensors::holds_u32(left, 1)
+                || tensors::holds_u32(right, 1)
+            {
                 return LanaError::Type;
             }
-            // LIP-027: a scalar operand adopts the tensor's dtype.
+            // docs/authority/SPEC.md dtype contract: a scalar operand adopts the tensor's dtype.
             if matches!(left.kind, ValueKind::Tensor(_))
                 && matches!(right.kind, ValueKind::Number(_))
             {
@@ -13611,7 +14408,7 @@ impl<'a> Vm<'a> {
                     unreachable!()
                 };
                 let alloc = self.heap.clone();
-                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation) {
+                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation, false) {
                     Ok(t) => t,
                     Err(error) => return error,
                 };
@@ -13628,7 +14425,7 @@ impl<'a> Vm<'a> {
                     unreachable!()
                 };
                 let alloc = self.heap.clone();
-                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation) {
+                let t = match tensor::tensor_elementwise_scalar(&alloc, t, *s, operation, true) {
                     Ok(t) => t,
                     Err(error) => return error,
                 };
@@ -13981,7 +14778,7 @@ impl<'a> Vm<'a> {
                 for index in 0..count {
                     let entry = map.lock().unwrap().entries[index].clone();
                     let value = self.materialize_value_memo(&entry.value, memo)?;
-                    copy.lock().unwrap().set(entry.key.clone(), value, true)?;
+                    copy.lock().unwrap().push_unique(entry.key.clone(), value)?;
                 }
                 Ok(Value::map(copy))
             }
@@ -14163,6 +14960,7 @@ impl<'a> Vm<'a> {
             | ValueKind::Generator(_)
             | ValueKind::Future(_)
             | ValueKind::Regex(_)
+            | ValueKind::TensorCache(_)
             | ValueKind::Optimizer(_)
             | ValueKind::TrainingResult(_)
             | ValueKind::InferenceAlgorithm(_)
@@ -14206,7 +15004,7 @@ impl<'a> Vm<'a> {
                     let entry = map.lock().unwrap().entries[index].clone();
                     let value =
                         self.deep_clone_live_value_memo(&entry.value, reactive_memo, containers)?;
-                    copy.lock().unwrap().set(entry.key.clone(), value, true)?;
+                    copy.lock().unwrap().push_unique(entry.key.clone(), value)?;
                 }
                 cloned.kind = ValueKind::Map(copy);
             }
@@ -14375,7 +15173,7 @@ impl<'a> Vm<'a> {
                 }
             }
             _ if is_training_data => {
-                // LIP-010: a training data root's support is structural — a
+                // docs/authority/SPEC.md incremental-training contract: a training data root's support is structural — a
                 // single [x, target] observation.
                 let ValueKind::Array(array) = &replacement.kind else {
                     return Err(LanaError::InvalidParameters);
@@ -14709,6 +15507,9 @@ impl<'a> Vm<'a> {
     ) -> LanaError {
         let argc = arguments.len();
         *out = Value::null();
+        if tensors::rejects_u32(host_id, arguments) {
+            return LanaError::Type;
+        }
         #[cfg(target_arch = "wasm32")]
         if matches!(
             host_id,
@@ -14929,7 +15730,7 @@ impl<'a> Vm<'a> {
                 let ValueKind::Number(probability) = arguments[0].kind else {
                     return LanaError::Type;
                 };
-                if probability < 0.0 {
+                if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
                     return LanaError::InvalidParameters;
                 }
                 let result = -probability.ln();
@@ -15014,7 +15815,36 @@ impl<'a> Vm<'a> {
             | LANA_HOST_TENSOR_MAX
             | LANA_HOST_TENSOR_MIN
             | LANA_HOST_TENSOR
-            | LANA_HOST_TENSOR_COMPLEX => self.host_tensor(host_id, arguments, out),
+            | LANA_HOST_TENSOR_COMPLEX
+            | LANA_HOST_GPTQ_MATMUL
+            | LANA_HOST_CONCAT
+            | LANA_HOST_ROPE
+            | LANA_HOST_ATTENTION
+            | LANA_HOST_TOPK
+            | LANA_HOST_READ_TENSOR
+            | LANA_HOST_RMS_NORM
+            | LANA_HOST_SILU_MUL
+            | LANA_HOST_TENSOR_CACHE
+            | LANA_HOST_CACHE_GET
+            | LANA_HOST_SAFETENSORS_INDEX
+            | LANA_HOST_AFFINE_MATMUL => {
+                let error = self.host_tensor(host_id, arguments, out);
+                // Device and tensor allocations refuse at the memory limit without collecting, while
+                // dead arrays may still hold tensors until a cycle collection, and queued device work
+                // keeps its tensors charged until it completes (D046). Severe pressure gets one full
+                // collection, completes queued work, and retries once; these calls depend
+                // only on their arguments (and `cache_get` on its cache, whose partial state after
+                // a refusal is defined), so the retry repeats no outside effect.
+                if error == LanaError::Oom
+                    && self.constructions.is_empty()
+                    && self.collect_classes().is_ok()
+                {
+                    crate::metal::flush();
+                    *out = Value::null();
+                    return self.host_tensor(host_id, arguments, out);
+                }
+                error
+            }
             LANA_HOST_DENSITY_OPERATOR => {
                 if argc != 1 {
                     return LanaError::Type;
@@ -15114,6 +15944,11 @@ impl<'a> Vm<'a> {
                 }
             }
             LANA_HOST_MEASURE_WITH => {
+                // docs/authority/SPEC.md: on a STATE tensor this is the
+                // supported differentiable measurement path.
+                if argc == 2 && matches!(arguments[0].kind, ValueKind::Tensor(_)) {
+                    return self.execute_host_call(LANA_HOST_MEASURE, arguments, out);
+                }
                 if argc != 2
                     || !matches!(arguments[0].kind, ValueKind::NQubitState(_))
                     || !matches!(arguments[1].kind, ValueKind::Povm(_))
@@ -15482,6 +16317,23 @@ impl<'a> Vm<'a> {
                     return match tensor::tensor_index(&alloc, tensor, &arguments[1]) {
                         Ok(value) => {
                             *out = value;
+                            if self.ad_recording && carries_autodiff(&arguments[0]) {
+                                let selected = match tensor::tensor_selected_positions(
+                                    &alloc,
+                                    tensor,
+                                    &arguments[1],
+                                ) {
+                                    Ok(t) => t,
+                                    Err(error) => return error,
+                                };
+                                return self.ad_record(
+                                    20,
+                                    &arguments[0],
+                                    Some(&Value::tensor(Arc::new(selected))),
+                                    -1,
+                                    out,
+                                );
+                            }
                             LanaError::Ok
                         }
                         Err(error) => error,
@@ -16282,6 +17134,7 @@ impl<'a> Vm<'a> {
                     ValueKind::Future(_) => "future",
                     ValueKind::Set(_) => "set",
                     ValueKind::Regex(_) => "regex",
+                    ValueKind::TensorCache(_) => "tensor_cache",
                     ValueKind::Optimizer(_) => "optimizer",
                     ValueKind::TrainingResult(_) => "training_result",
                     ValueKind::InferenceAlgorithm(_) => "inference_algorithm",
@@ -16643,7 +17496,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `ffi_declare(signature) -> index` (LIP-018): parse a C-style signature
+    /// `ffi_declare(signature) -> index` (docs/authority/SPEC.md FFI contract): parse a C-style signature
     /// and store it in the per-VM table, returning its index. Pure: no
     /// capability is required to declare a signature.
     fn host_ffi_declare(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -16662,7 +17515,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `ffi_load(path)` (LIP-018): dlopen a shared library. Requires the `ffi`
+    /// `ffi_load(path)` (docs/authority/SPEC.md FFI contract): dlopen a shared library. Requires the `ffi`
     /// capability; denial is `LANA_ERR_EXTERNAL`.
     fn host_ffi_load(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
@@ -16690,7 +17543,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `ffi_call(lib, fn, args) -> Result<T, E>` (LIP-018): invoke a declared
+    /// `ffi_call(lib, fn, args) -> Result<T, E>` (docs/authority/SPEC.md FFI contract): invoke a declared
     /// symbol. Requires the `ffi` capability. Returns a `{"ok": ...}` /
     /// `{"error": ...}` map; capability denial is `LANA_ERR_EXTERNAL`.
     #[cfg(not(target_arch = "wasm32"))]
@@ -16761,7 +17614,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// LIP-019 networking: error result `[false, reason]`, mirroring the
+    /// docs/authority/SPEC.md network contract networking: error result `[false, reason]`, mirroring the
     /// language `Result` tagged-pair that `result_error` and json_parse emit.
     fn net_error_result(&self, reason: &str, out: &mut Value) -> LanaError {
         let reason = match self.string_value(reason) {
@@ -16824,7 +17677,7 @@ impl<'a> Vm<'a> {
 
     /// Perform an HTTP request and build the `Result<HttpResponse, E>` tagged
     /// pair. On success the response map is rooted as Information with a
-    /// derivation recording the operation and URL (LIP-019 §4).
+    /// derivation recording the operation and URL (docs/authority/SPEC.md network contract §4).
     fn net_http_request(
         &mut self,
         method: &str,
@@ -16941,7 +17794,7 @@ impl<'a> Vm<'a> {
                 return error;
             }
         }
-        // LIP-019 §4: root the response as Information with an evidence
+        // docs/authority/SPEC.md network contract §4: root the response as Information with an evidence
         // derivation recording the operation and URL, then wrap `[true, val]`.
         let resp_value = Value::map(Arc::new(Mutex::new(resp)));
         let mut rooted = match self.reactive_root(&resp_value, DerivationExactness::Exact) {
@@ -16971,7 +17824,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `http_get(url, headers, timeout_ms) -> Result<HttpResponse, E>` (LIP-019).
+    /// `http_get(url, headers, timeout_ms) -> Result<HttpResponse, E>` (docs/authority/SPEC.md network contract).
     fn host_http_get(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 3 {
             return LanaError::Type;
@@ -17024,7 +17877,7 @@ impl<'a> Vm<'a> {
         self.net_http_request("POST", url, Some(body), *timeout_ms, verify, &bytes, out)
     }
 
-    /// `socket_connect(host, port) -> Result<Socket, E>` (LIP-019).
+    /// `socket_connect(host, port) -> Result<Socket, E>` (docs/authority/SPEC.md network contract).
     fn host_socket_connect(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 2 {
             return LanaError::Type;
@@ -17052,7 +17905,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `socket_send(sock, bytes) -> Result<number, E>` (LIP-019).
+    /// `socket_send(sock, bytes) -> Result<number, E>` (docs/authority/SPEC.md network contract).
     fn host_socket_send(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 2 {
             return LanaError::Type;
@@ -17082,7 +17935,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `socket_recv(sock, max_bytes) -> Result<string, E>` (LIP-019).
+    /// `socket_recv(sock, max_bytes) -> Result<string, E>` (docs/authority/SPEC.md network contract).
     fn host_socket_recv(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 2 {
             return LanaError::Type;
@@ -17121,7 +17974,7 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `socket_close(sock)` (LIP-019).
+    /// `socket_close(sock)` (docs/authority/SPEC.md network contract).
     fn host_socket_close(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
             return LanaError::Type;
@@ -17141,7 +17994,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `run_async(future) -> value` (LIP-024 §4): run the event loop to
+    /// `run_async(future) -> value` (docs/authority/SPEC.md async contract §4): run the event loop to
     /// completion on the given future, then return its result.
     fn host_run_async(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
@@ -17171,7 +18024,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `future_all(futures) -> future` (LIP-024 §4): a composite future that
+    /// `future_all(futures) -> future` (docs/authority/SPEC.md async contract §4): a composite future that
     /// completes when all input futures complete, yielding an array of their
     /// results in input order.
     fn host_future_all(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -17218,7 +18071,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `future_race(futures) -> future` (LIP-024 §4): a composite future that
+    /// `future_race(futures) -> future` (docs/authority/SPEC.md async contract §4): a composite future that
     /// completes with the first input future to complete, yielding that
     /// future's result.
     fn host_future_race(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -17265,7 +18118,7 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    /// `sleep(ms) -> future` (LIP-024 §4): a composite future that completes
+    /// `sleep(ms) -> future` (docs/authority/SPEC.md async contract §4): a composite future that completes
     /// after `ms` milliseconds, yielding `null`. The single-threaded VM blocks
     /// for the duration; WASM rejects this host call at dispatch (no clock).
     fn host_sleep(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
@@ -17296,15 +18149,15 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    // ===== LIP-015: lazy relational-algebra dataset engine =====
+    // ===== docs/authority/SPEC.md: lazy relational-algebra dataset engine =====
 
-    /// `dataset(source) -> dataset` (LIP-015): wrap a lazy source into a
+    /// `dataset(source) -> dataset` (docs/authority/SPEC.md): wrap a lazy source into a
     /// dataset plan. `source` must be a `Lazy` value.
     fn host_dataset(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
         if arguments.len() != 1 {
             return LanaError::Type;
         }
-        /* LIP-015 §3: accept either a lazy generator (the lazy path) or an
+        /* docs/authority/SPEC.md: accept either a lazy generator (the lazy path) or an
          * in-memory array of rows (the persistence / adapter load path). */
         if !matches!(
             arguments[0].kind,
@@ -17615,7 +18468,7 @@ impl<'a> Vm<'a> {
         lazy: &Value,
         scratch: u32,
     ) -> Result<Vec<Value>, LanaError> {
-        /* LIP-015 §3: an in-memory array source is returned as-is. */
+        /* docs/authority/SPEC.md: an in-memory array source is returned as-is. */
         if let ValueKind::Array(array) = &lazy.kind {
             let items = array.lock().unwrap();
             if self.dataset_work_remaining.is_some() && items.items.len() > 100_000 {
@@ -18350,7 +19203,7 @@ impl<'a> Vm<'a> {
         let op_name = op_names[dataset.op as usize];
         map.set(Arc::from("op"), Value::string(Arc::from(op_name)), false)?;
         if dataset.op == DatasetOp::Source {
-            /* LIP-015 §3: a source is either a lazy generator (report its bound)
+            /* docs/authority/SPEC.md: a source is either a lazy generator (report its bound)
              * or an in-memory array of rows (report the row count). */
             match &dataset.source.kind {
                 ValueKind::Lazy { bound, .. } => {
@@ -18789,7 +19642,7 @@ impl<'a> Vm<'a> {
                 return LanaError::Ok;
             }
         };
-        // LIP-023 §4: root the parsed value as Information and record the
+        // docs/authority/SPEC.md data-interchange contract §4: root the parsed value as Information and record the
         // source-text identity (SHA-256) so a decision that consumed the record
         // can be audited and replayed against the exact input.
         let mut rooted = match self.reactive_root(&value, DerivationExactness::Exact) {
@@ -18813,6 +19666,173 @@ impl<'a> Vm<'a> {
             Err(error) => return error,
         };
         LanaError::Ok
+    }
+
+    /// D050: a safetensors header as a map from tensor name to `[dtype, shape, file offset]`.
+    /// The outer object is parsed here so names are checked against a set instead of by
+    /// `Map::set`'s scan, which would be quadratic in a model's tens of thousands of tensors.
+    fn safetensors_index(&mut self, path: &str) -> Result<Value, LanaError> {
+        use std::io::Read;
+        let bad = LanaError::InvalidParameters;
+        let mut file = std::fs::File::open(path).map_err(|_| LanaError::Io)?;
+        let size = file.metadata().map_err(|_| LanaError::Io)?.len();
+        if size < 8 {
+            return Err(bad);
+        }
+        let mut length = [0u8; 8];
+        file.read_exact(&mut length).map_err(|_| LanaError::Io)?;
+        let length = u64::from_le_bytes(length);
+        let data_start = length
+            .checked_add(8)
+            .filter(|&start| start <= size)
+            .ok_or(bad)?;
+        let length = usize::try_from(length).map_err(|_| bad)?;
+        // The header counts against the memory limit before it is read.
+        let _charge = self.heap.reserve(length)?;
+        let mut header = Vec::new();
+        header
+            .try_reserve_exact(length)
+            .map_err(|_| LanaError::Oom)?;
+        header.resize(length, 0);
+        file.read_exact(&mut header).map_err(|_| LanaError::Io)?;
+        if !utf8_valid(&header) {
+            return Err(bad);
+        }
+        let parse = |error: LanaError| if error == LanaError::Oom { error } else { bad };
+        let mut pos = 0;
+        json_space(&header, &mut pos);
+        if header.get(pos) != Some(&b'{') {
+            return Err(bad);
+        }
+        pos += 1;
+        json_space(&header, &mut pos);
+        let mut out = Map::new(&self.heap, 0)?;
+        let mut names = std::collections::HashSet::new();
+        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        if header.get(pos) == Some(&b'}') {
+            pos += 1;
+        } else {
+            loop {
+                json_space(&header, &mut pos);
+                let key = self.json_string(&header, &mut pos).map_err(parse)?;
+                json_space(&header, &mut pos);
+                if header.get(pos) != Some(&b':') {
+                    return Err(bad);
+                }
+                pos += 1;
+                let item = self.json_value(&header, &mut pos, 1).map_err(parse)?;
+                if !names.insert(key.clone()) {
+                    return Err(bad);
+                }
+                let entry = if &*key == "__metadata__" {
+                    let ValueKind::Map(map) = &item.kind else {
+                        return Err(bad);
+                    };
+                    let strings = map
+                        .lock()
+                        .map_err(|_| bad)?
+                        .entries()
+                        .iter()
+                        .all(|e| matches!(e.value.kind, ValueKind::String(_)));
+                    if !strings {
+                        return Err(bad);
+                    }
+                    item
+                } else {
+                    self.safetensors_entry(&item, data_start, size, &mut ranges)?
+                };
+                out.push_unique(key, entry)?;
+                json_space(&header, &mut pos);
+                match header.get(pos) {
+                    Some(b',') => pos += 1,
+                    Some(b'}') => {
+                        pos += 1;
+                        break;
+                    }
+                    _ => return Err(bad),
+                }
+            }
+        }
+        json_space(&header, &mut pos);
+        if pos != header.len() {
+            return Err(bad);
+        }
+        // Tensors may leave gaps but never share bytes.
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|w| w[0].1 > w[1].0) {
+            return Err(bad);
+        }
+        Ok(Value::map(Arc::new(Mutex::new(out))))
+    }
+
+    /// One header entry `{dtype, shape, data_offsets}` as `[dtype, shape, file offset]`.
+    fn safetensors_entry(
+        &self,
+        item: &Value,
+        data_start: u64,
+        size: u64,
+        ranges: &mut Vec<(u64, u64)>,
+    ) -> Result<Value, LanaError> {
+        let bad = LanaError::InvalidParameters;
+        let ValueKind::Map(map) = &item.kind else {
+            return Err(bad);
+        };
+        let map = map.lock().map_err(|_| bad)?;
+        let field = |name: &str| map.get(name).ok_or(bad);
+        let ValueKind::String(dtype) = &field("dtype")?.kind else {
+            return Err(bad);
+        };
+        let (dtype, width) = match &**dtype {
+            "F16" => ("f16", 2u64),
+            "BF16" => ("bf16", 2),
+            "F32" => ("f32", 4),
+            "U32" => ("u32", 4),
+            _ => return Err(bad),
+        };
+        // Nonnegative integers that f64 holds exactly.
+        let integers = |value: &Value| -> Result<Vec<u64>, LanaError> {
+            let ValueKind::Array(array) = &value.kind else {
+                return Err(bad);
+            };
+            let array = array.lock().map_err(|_| bad)?;
+            array
+                .items
+                .iter()
+                .map(|item| match item.kind {
+                    ValueKind::Number(n)
+                        if n >= 0.0 && n.fract() == 0.0 && n <= (1u64 << 53) as f64 =>
+                    {
+                        Ok(n as u64)
+                    }
+                    _ => Err(bad),
+                })
+                .collect()
+        };
+        let shape = integers(field("shape")?)?;
+        let offsets = integers(field("data_offsets")?)?;
+        let [begin, end] = offsets[..] else {
+            return Err(bad);
+        };
+        let bytes = shape
+            .iter()
+            .try_fold(width, |total, &n| total.checked_mul(n))
+            .ok_or(bad)?;
+        if begin > end
+            || end - begin != bytes
+            || data_start.checked_add(end).is_none_or(|last| last > size)
+        {
+            return Err(bad);
+        }
+        ranges.push((begin, end));
+        let mut dims = Array::new(&self.heap, shape.len())?;
+        for n in shape {
+            dims.push(Value::number(n as f64))?;
+        }
+        let mut entry = Array::new(&self.heap, 3)?;
+        entry.push(Value::string(Arc::from(dtype)))?;
+        entry.push(Value::array(Arc::new(Mutex::new(dims))))?;
+        entry.push(Value::number((data_start + begin) as f64))?;
+        Ok(Value::array(Arc::new(Mutex::new(entry))))
     }
 
     fn json_value(
@@ -18869,6 +19889,7 @@ impl<'a> Vm<'a> {
                     }
                     *pos += 1;
                     let item = self.json_value(bytes, pos, depth + 1)?;
+                    // A repeated key keeps its first position and takes the last value.
                     map.set(key, item, false)?;
                     json_space(bytes, pos);
                     if *pos < bytes.len() && bytes[*pos] == b',' {
@@ -20314,7 +21335,7 @@ fn utf8_encode(cp: u32) -> Vec<u8> {
     ]
 }
 
-/// A Thompson NFA regular-expression engine (LIP-021 §2), mirroring the C11
+/// A Thompson NFA regular-expression engine (docs/authority/SPEC.md text contract §2), mirroring the C11
 /// engine in `6aacbde2f67f:vm/c/vm.c`. Byte-oriented and linear-time (no backtracking).
 struct RegexCompiler<'a> {
     pattern: &'a [u8],
@@ -20690,7 +21711,7 @@ fn json_space(bytes: &[u8], pos: &mut usize) {
 }
 
 /// An integer literal whose magnitude exceeds 2^53 is not exactly representable
-/// in binary64; LIP-023 §3 preserves it as a string. Returns false for any
+/// in binary64; docs/authority/SPEC.md data-interchange contract §3 preserves it as a string. Returns false for any
 /// token with a fraction or exponent.
 fn json_large_integer(token: &[u8]) -> bool {
     if token.iter().any(|&b| b == b'.' || b == b'e' || b == b'E') {
@@ -21314,7 +22335,7 @@ fn pure_scalar_binary(
 }
 
 // ---------------------------------------------------------------------------
-// LIP-005 linear algebra on STATEs. The four first-class value types
+// docs/authority/SPEC.md state linear-algebra contract linear algebra on STATEs. The four first-class value types
 // (NQubitState, Povm, Channel, Observable) are thin wrappers over a complex
 // tensor: a density operator is a d×d matrix, a POVM or channel is a
 // [k, d, d] stack of operators, and an observable is a d×d Hermitian matrix.
@@ -21893,6 +22914,27 @@ fn linalg_to_state(rho: &Tensor) -> Result<Value, LanaError> {
 /// The underlying tensor of a tensor-like value (tensor, POVM, channel,
 /// N-qubit state, or observable), mirroring the C11 `Value.as.tensor` union
 /// field shared by those value types.
+/// Whether `value` is on an autodiff tape: produced by a recorded operation
+/// or the differentiation input itself. Provenance-only derivations are not.
+fn carries_autodiff(value: &Value) -> bool {
+    value
+        .derivation
+        .as_ref()
+        .is_some_and(|d| d.ad_op >= 0 || d.ad_a.is_some())
+}
+
+/// `carries_autodiff` for a value or anything inside an array, such as the
+/// nested literal passed to `tensor(...)`.
+fn contains_autodiff(value: &Value) -> bool {
+    if carries_autodiff(value) {
+        return true;
+    }
+    match &value.kind {
+        ValueKind::Array(array) => array.lock().unwrap().items.iter().any(contains_autodiff),
+        _ => false,
+    }
+}
+
 fn value_tensor(value: &Value) -> Option<&Arc<Tensor>> {
     match &value.kind {
         ValueKind::Tensor(t) => Some(t),
@@ -21904,10 +22946,10 @@ fn value_tensor(value: &Value) -> Option<&Arc<Tensor>> {
     }
 }
 
-// ===== LIP-007 differentiable STATE tensors =====
+// ===== docs/authority/SPEC.md STATE-tensor contract differentiable STATE tensors =====
 
 /// Validate a d×d density matrix stored as interleaved `[re, im]` row-major
-/// data. Checks Hermitian, PSD, and unit trace (LIP-005 §1.2).
+/// data. Checks Hermitian, PSD, and unit trace (docs/authority/SPEC.md state linear-algebra contract §1.2).
 fn linalg_validate_density_data(alloc: &Heap, data: &[f64], d: usize) -> Result<(), LanaError> {
     for i in 0..d {
         for j in i..d {
@@ -22170,6 +23212,7 @@ fn values_equal(left: &Value, right: &Value, out: &mut bool) -> LanaError {
             | ValueKind::Possibility(_)
             | ValueKind::PathSet(_)
             | ValueKind::Capability(_)
+            | ValueKind::TensorCache(_)
     ) || matches!(
         right.kind,
         ValueKind::StateDist(_)
@@ -22180,6 +23223,7 @@ fn values_equal(left: &Value, right: &Value, out: &mut bool) -> LanaError {
             | ValueKind::Possibility(_)
             | ValueKind::PathSet(_)
             | ValueKind::Capability(_)
+            | ValueKind::TensorCache(_)
     ) {
         return LanaError::UnsupportedOperation;
     }
@@ -24391,6 +25435,35 @@ mod tests {
     }
 
     #[test]
+    fn lazy_rejects_fractional_bound() {
+        let (error, _) = run_chunk(
+            ".function main 0 4\nLOAD_CONST R0 2.5\nLAZY R1 gen R0\nRETURN R1\n.function gen 1 2\nRETURN R0\n",
+        );
+        assert_eq!(error, LanaError::Type);
+    }
+
+    #[test]
+    fn bootstrap_rejects_non_finite_statistic() {
+        let (error, _) = run_chunk(
+            ".function main 0 8\nLOAD_CONST R0 1\nARRAY_NEW R1 R0 1\nLOAD_CONST R2 1\nBOOTSTRAP R3 R1 R2 bad\nRETURN R3\n.function bad 1 2\nLOAD_CONST R1 nan\nRETURN R1\n",
+        );
+        assert_eq!(error, LanaError::InvalidParameters);
+    }
+
+    #[test]
+    fn surprisal_rejects_non_probabilities() {
+        let chunk = Chunk::new(lana_bytecode::opcode::LABC_VERSION, 0);
+        let mut vm = Vm::new(&chunk);
+        for probability in [2.0, f64::NAN, f64::INFINITY] {
+            let mut out = Value::null();
+            assert_eq!(
+                vm.execute_host_call(LANA_HOST_SURPRISAL, &[Value::number(probability)], &mut out),
+                LanaError::InvalidParameters,
+            );
+        }
+    }
+
+    #[test]
     fn dataset_filter_materialize() {
         // Source rows are indices 0..5; keep those > 1 -> [2, 3, 4].
         let (error, result) = run_chunk(
@@ -24935,6 +26008,12 @@ mod tests {
         );
         assert_eq!(error, LanaError::Ok);
         assert_eq!(result, "[true, {\"a\": 2}]");
+        // A repeated key keeps its first position: {"b":1,"a":2,"b":3}.
+        let (error, result) = run_chunk(
+            "LOAD_STRING R0 7b2262223a312c2261223a322c2262223a337d\nHOST_CALL json_parse R0 1 R1\nRETURN R1\n",
+        );
+        assert_eq!(error, LanaError::Ok);
+        assert_eq!(result, "[true, {\"b\": 3, \"a\": 2}]");
         // Stringify sorts object keys.
         let (error, result) = run_chunk(
             "LOAD_STRING R0 7b2262223a322c2261223a317d\nHOST_CALL json_parse R0 1 R1\nLOAD_CONST R2 1\nARRAY_GET R1 R2 R3\nHOST_CALL json_stringify R3 1 R4\nRETURN R4\n",
@@ -24945,7 +26024,7 @@ mod tests {
 
     #[test]
     fn json_parse_roots_information_with_text_identity() {
-        // LIP-023 §4: the parsed value is an Information value whose derivation
+        // docs/authority/SPEC.md data-interchange contract §4: the parsed value is an Information value whose derivation
         // records the source-text identity (SHA-256).
         let (error, result) = run_chunk(
             "LOAD_STRING R0 7b2261223a317d\nHOST_CALL json_parse R0 1 R1\nLOAD_CONST R2 1\nARRAY_GET R1 R2 R3\nDERIVATION R3 R4\nRETURN R4\n",
@@ -25602,7 +26681,7 @@ mod tests {
         assert_eq!(error, LanaError::Capability);
     }
 
-    // LIP-005: linear algebra on STATEs.
+    // docs/authority/SPEC.md state linear-algebra contract: linear algebra on STATEs.
 
     #[test]
     fn lip005_density_operator_from_state() {
@@ -25666,8 +26745,7 @@ mod tests {
         assert_eq!(result, "0.5");
     }
 
-    // LIP-006: auditable, replayable training primitive. These mirror the C
-    // unit test 6c40932a:tests/unit/test_training.c.
+    // docs/authority/SPEC.md training contract: auditable, replayable training primitive.
 
     #[test]
     fn lip006_sgd_defaults() {
@@ -25675,7 +26753,7 @@ mod tests {
         assert_eq!(error, LanaError::Ok);
         assert_eq!(
             result,
-            "optimizer(name=sgd, learning_rate=0.01, momentum=0.9, beta1=0, beta2=0, epsilon=0)"
+            "optimizer(name=sgd, learning_rate=0.01, momentum=0, beta1=0, beta2=0, epsilon=0)"
         );
     }
 
@@ -25760,7 +26838,7 @@ mod tests {
         assert_eq!(result, "entangled");
     }
 
-    // --- LIP-007: differentiable STATE tensors ---
+    // --- docs/authority/SPEC.md STATE-tensor contract: differentiable STATE tensors ---
 
     #[test]
     fn lip007_state_tensor_measure() {
@@ -25859,6 +26937,85 @@ mod tests {
         ));
         assert_eq!(error, LanaError::Ok);
         assert_eq!(result, "[[[0.4, 0], [0, 0]], [[0, 0], [-0.4, 0]]]");
+    }
+
+    // Mirrors tests/regression/metal_resident_chain.lana through the VM host calls.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_resident_chain_vm_counters() {
+        use crate::metal::probe;
+        let mut source = String::from(
+            ".function main 0 64\nLOAD_CONST R0 gpu\nHOST_CALL shared_information R0 1 R1\n\
+             LOAD_CONST R2 use\nHOST_CALL grant R1 2 R3\n",
+        );
+        let mut next = 10;
+        let mut upload = |source: &mut String, rows: &[&[f64]]| {
+            let first_row = next + 16;
+            for (i, row) in rows.iter().enumerate() {
+                for (j, v) in row.iter().enumerate() {
+                    source.push_str(&format!("LOAD_CONST R{} {v}\n", next + j));
+                }
+                source.push_str(&format!(
+                    "ARRAY_NEW R{} R{next} {}\n",
+                    first_row + i,
+                    row.len()
+                ));
+            }
+            let (array, out) = (first_row + 8, first_row + 12);
+            source.push_str(&format!(
+                "ARRAY_NEW R{array} R{first_row} {}\nLOAD_CONST R{} f32\n\
+                 HOST_CALL tensor R{array} 2 R{out}\nLOAD_CONST R{} metal\nMOVE R{} R3\n\
+                 HOST_CALL tensor_to_device R{out} 3 R{out}\n",
+                rows.len(),
+                array + 1,
+                out + 1,
+                out + 2,
+            ));
+            next += 32;
+            out
+        };
+        let a = upload(&mut source, &[&[1., -2., 3.], &[-1., 2., -3.]]);
+        let b = upload(&mut source, &[&[1., 0.], &[0., 1.], &[1., 1.]]);
+        let c = upload(&mut source, &[&[2.], &[3.]]);
+        source.push_str(&format!(
+            "MOVE R4 R{a}\nMOVE R5 R{b}\nHOST_CALL tensor_matmul R4 2 R4\n\
+             HOST_CALL tensor_relu R4 1 R4\nMOVE R5 R{c}\nHOST_CALL tensor_matmul R4 2 R4\n\
+             HOST_CALL tensor_to_cpu R4 1 R4\nRETURN R4\n"
+        ));
+        for counter in [
+            &probe::DISPATCHES,
+            &probe::READS,
+            &probe::UPLOAD_BYTES,
+            &probe::ALLOCATIONS,
+            &probe::COMPLETIONS,
+        ] {
+            counter.with(|v| v.set(0));
+        }
+        assert_eq!(run_chunk(&source), (LanaError::Ok, "[[11], [0]]".into()));
+        assert_eq!(probe::DISPATCHES.with(|v| v.get()), 3);
+        assert_eq!(probe::UPLOAD_BYTES.with(|v| v.get()), 56);
+        // D046: three inputs, three outputs and one shared status buffer; one wait, at to_cpu.
+        assert_eq!(probe::ALLOCATIONS.with(|v| v.get()), 7);
+        assert_eq!(probe::COMPLETIONS.with(|v| v.get()), 1);
+        // Only the explicit to_cpu readback of the two output elements.
+        assert_eq!(probe::READS.with(|v| v.get()), 2);
+        // A command-buffer completion failure reaches the VM, and the next run recovers.
+        probe::FAIL_COMPLETION.with(|v| v.set(true));
+        assert_eq!(run_chunk(&source).0, LanaError::UnsupportedOperation);
+        assert!(!probe::FAIL_COMPLETION.with(|v| v.get()));
+        assert_eq!(run_chunk(&source), (LanaError::Ok, "[[11], [0]]".into()));
+    }
+
+    #[test]
+    fn retired_gpu_matmul_never_reaches_the_gpu() {
+        // D041: old bytecode still loads, but the call fails before any device work.
+        let chunk = assembler::assemble(
+            "LOAD_CONST R0 1\nLOAD_STRING R1 663332\nHOST_CALL tensor_eye R0 2 R4\n\
+             MOVE R0 R4\nMOVE R1 R4\nLOAD_STRING R2 666c6f61743332\n\
+             HOST_CALL gpu_matmul R0 3 R5\nRETURN R5\n",
+        )
+        .unwrap();
+        assert_eq!(Vm::new(&chunk).run(), LanaError::Capability);
     }
 
     #[test]

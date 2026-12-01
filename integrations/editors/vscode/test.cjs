@@ -43,6 +43,8 @@ async function checkActivation(version, expected) {
   await checkActivation('Lana 4.1.0 (LABC v2, Rust)', true);
   await checkActivation('Lana 3.0.2 (LABC v2, Rust)', true);
   await checkActivation('Lana 2.1.0 (LABC v2, Rust)', false);
+  await checkActivation('Lana 5.0.0 (LABC v6, Rust)', true);
+  await checkActivation('Lana 4.3.0 (LABC v7, Rust)', false);
   await checkActivation('unrelated executable', false);
   console.log('PASS: grammar patterns and language server activation');
 })().catch(error => { console.error(error); process.exitCode = 1; });

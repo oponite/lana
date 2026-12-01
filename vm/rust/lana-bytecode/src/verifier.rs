@@ -6,14 +6,14 @@ use crate::error::{LanaError, LanaErrorInfo};
 use crate::opcode::{OpCode, LANA_MAX_REGISTERS};
 
 /// Maximum host-call id. The C11 reference carries 141 host calls (ids 0-140,
-/// through the LIP-015 dataset calls); the Rust VM adds 11 durable-pipeline
+/// through the dataset calls in docs/authority/BYTECODE.md); the Rust VM adds 11 durable-pipeline
 /// host calls (store/policy/ledger, ids 141-151) behind the host-call
 /// extension, so the Rust verifier accepts the wider range. This is a
-/// deliberate, documented divergence from the C11 verifier. LIP-024 async host
+/// deliberate, documented divergence from the C11 verifier. docs/authority/SPEC.md async contract async host
 /// calls (run_async/future_all/future_race/sleep) occupy ids 126-129 and the
-/// LIP-015 dataset calls ids 130-140, LIP-018 FFI calls 157-159, LIP-019 net
-/// calls 160-165, LIP-027 cast at 166, matching the C11 VM.
-pub const LANA_HOST_COUNT: u32 = 222;
+/// dataset calls ids 130-140, docs/authority/SPEC.md FFI contract FFI calls 157-159, docs/authority/SPEC.md network contract net
+/// calls 160-165, docs/authority/SPEC.md dtype contract cast at 166, matching the C11 VM.
+pub const LANA_HOST_COUNT: u32 = 235;
 
 const LANA_TRANSFORM_NEUTRALIZE: u32 = 1;
 const LANA_MEASURE_SAMPLE: u32 = 2;

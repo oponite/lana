@@ -1,0 +1,3 @@
+// f16 and bf16 inputs have no reverse rules (D060): grad refuses them with no partial gradient.
+fn loss(w) { return sum(w * w); }
+print(grad(loss, tensor([1.0, 2.0], dtype: "f16")));

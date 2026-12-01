@@ -1,0 +1,3 @@
+// Surprisal accepts only probabilities in [0, 1].
+let s = surprisal(2.0);
+print(s);

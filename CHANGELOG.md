@@ -1,5 +1,123 @@
 # Changelog
 
+## 4.3.0
+
+GPU backend, GPU training, and stricter compilation.
+
+Breaking changes. Each one is a security fix or a correction of unspecified
+behavior; `docs/maintainers/VERSIONING.md` defines both kinds.
+
+- `gpu_matmul` is retired (D041): it reached the GPU without a `gpu`
+  capability. Compile-time uses are refused, and host ID 97 always fails with
+  `LANA_ERR_CAPABILITY`. Use `to_device` then `matmul`.
+- A call to an undefined function, or to a name an imported module does not
+  export, is a compile error. Such calls previously compiled and failed only
+  when they ran.
+- `sgd(learning_rate)` defaults to momentum `0`, from an unspecified `0.9`.
+- Non-finite numeric parameters, lazy bounds that are not whole numbers, and
+  probabilities outside [0, 1] raise `LANA_ERR_INVALID_PARAMETERS` instead of
+  propagating.
+
+GPU backend. Tested on Apple Silicon (Metal) and on an NVIDIA GTX 1070 (CUDA),
+including a 30B-parameter mixture-of-experts model streamed through an 8 GB GPU.
+
+- Run on NVIDIA GPUs through CUDA (D058), behind the same device rules as
+  Metal. `"gpu"` names the platform's GPU; `"metal"` and `"cuda"` name a
+  backend, and `device(t)` reports it. A build without CUDA reports the GPU
+  unavailable instead of falling back.
+- Device tensors stay resident (D045): tensor operations, element-wise
+  arithmetic, reductions, `softmax`, casts, and views run on the GPU without a
+  CPU copy, and device views stay on the device (D053). Metal f32 results may
+  differ from the CPU by f32 rounding and flush subnormals (D037, D038).
+- Device work queues and is submitted together (D046), so a decode step waits
+  on the GPU once. Every device operation re-checks its `gpu` capability
+  (D040), so revocation stops GPU work at the next operation.
+- New built-ins for transformer models: `concat`, `rope`, `attention` with
+  block KV caches (D042, D049, D054), `topk` (D043), `rms_norm` and
+  `silu_mul` (D046), `gptq_matmul` for GPTQ 4-bit weights with a storage-only
+  `u32` dtype (D039, D043), and `affine_matmul` for MLX-layout 4-bit weights
+  (D052). On Metal, `attention` uses the matrix units (D051) and
+  `matmul(x, transpose(w))` with f32 weights has its own kernel (D056).
+- Load weights without JSON: `read_tensor` reads raw tensor bytes (D044) and
+  `safetensors_index` validates a SafeTensors header, including BF16 entries
+  (D050, D057).
+- `tensor_cache` and `cache_get` stream tensors larger than device memory
+  through a cache with a hard byte budget (D047, D048), read by a persistent
+  pool of 8 threads (D055).
+- `--stats` reports device dispatches, uploads, reads, waits, and cache totals
+  (D044).
+- Tensor allocations refused at the memory limit collect, complete queued
+  device work, and retry once before failing.
+
+Autodiff and training.
+
+- Differentiate tensor arithmetic with a number on either side, arithmetic and
+  negation on differentiated numbers, and tensor indexing and slicing. These
+  previously returned a silent zero gradient.
+- Fail with `LANA_ERR_UNSUPPORTED_OPERATION`, naming the operation, when a
+  differentiated output depends on its input through an operation without a
+  reverse-mode rule, instead of returning a zero gradient.
+- Visit each derivation node once per backward pass. Gradient cost was
+  exponential in the number of reused values along a path. Gradients of graphs
+  with reused values change in the last digits (summation order).
+- Compute `number - tensor` and `number / tensor` in the stated operand order.
+  They previously computed `tensor - number` and `tensor / number`.
+- Pack `matmul` operands whose row stride is shorter than a row, such as
+  transposed vectors. These previously aborted the process inside BLAS.
+- Accept STATE tensors in `measure_with` through the differentiable
+  measurement path.
+- `sample` on a value whose type is known only at run time, such as a function
+  parameter, now accepts any information value. Sampling a distribution or
+  joint this way previously failed with `LANA_ERR_TYPE`; an unweighted
+  possibility now fails with `LANA_ERR_UNSUPPORTED_OPERATION` instead of
+  `LANA_ERR_TYPE`. State-distribution draws are unchanged for the same seed.
+  Programs that sample this way now compile to LABC v5 instead of v2.
+- `grad` and `vjp` accept `f32` CPU tensors and return `f32` gradients (D060).
+  These previously failed with `LANA_ERR_TYPE` or returned `f64`. `cast` is now
+  differentiable. `f16` and `bf16` inputs fail with
+  `LANA_ERR_UNSUPPORTED_OPERATION`.
+- `train`, `update`, and `resume` accept `f32` parameters and keep them `f32`.
+  These previously wrote `f64` parameters after the first step and then failed
+  with `LANA_ERR_TYPE`.
+- `sgd(learning_rate)` defaults to momentum `0` (plain gradient descent), as in
+  PyTorch. The unspecified default was `0.9`. Programs that relied on it must
+  pass `sgd(learning_rate, 0.9)`; their training results change otherwise.
+- Differentiate through `topk` values (D061). Gradients through `topk`
+  previously were a silent zero. An operation that returns tensors in an array
+  without a reverse rule now fails with `LANA_ERR_UNSUPPORTED_OPERATION`.
+- `grad`, `vjp`, `train`, `update`, and `resume` work on GPU tensors (D062).
+  Gradients and trained parameters stay on the GPU and match the CPU within
+  `1e-4`. Several reverse rules previously failed with
+  `LANA_ERR_INVALID_PARAMETERS`, and `train` failed with `LANA_ERR_CAPABILITY`.
+- GPU training keeps gradients, optimizer state, and step history on the GPU
+  (D063). Ten `sgd` steps on a 1024x1024 layer take 0.076 s, from 0.76 s.
+  Gather, indexing, and `topk` gradients still compute on the CPU.
+
+Language, runtime, and tools.
+
+- A call to an undefined function is a compile error (`unknown function foo`).
+  It previously compiled and failed with `LANA_ERR_FORMAT` only when the call
+  ran, so a call on a path that never ran went unnoticed; such programs no longer
+  compile. A qualified call through an import alias (`mod.name`) must name one
+  of that module's exports.
+- Calling a field name as a function, such as `params(r)` or `p(s)`, is a
+  compile error that names the field form (`r.params`). It previously compiled
+  and failed at run time with `LANA_ERR_FORMAT`. A program's own function with
+  one of these names is unaffected.
+- `dataset_values(snapshot)` reconstructs immutable native rows from a
+  validated dataset snapshot.
+- `json_parse` and map copies run in linear time, and maps of 32 entries or
+  more keep a hash index. Parsing a 14.6 MB JSON file with 56,119 entries took
+  11 s before.
+- `lana new` names the project after its directory and rejects names
+  `lana.toml` cannot hold.
+- Documentation is reorganized into `docs/authority`, `guides`, `maintainers`,
+  `reference`, and `history`. The LIP proposal system is retired in favor of
+  the decisions ledger, `docs/maintainers/DECISIONS.md`.
+- `docs/maintainers/VERSIONING.md` redefines the version axes: MAJOR for a
+  change to `docs/authority/semantics.md` or to LABC loading, and a two-release
+  deprecation window for removals.
+
 ## 4.2.0
 
 - Accept decimal exponent literals such as `1e-5` and `2.5E+3`; an incomplete

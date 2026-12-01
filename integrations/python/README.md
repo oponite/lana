@@ -21,7 +21,7 @@ The adapters select an executable in this order:
 3. The `lana` command on `PATH`.
 
 The adapter runs `lana version` before use.
-It accepts Lana 3.x or 4.x reporting LABC v2–v6.
+It accepts Lana 3.0 or later reporting LABC v2–v6.
 `BridgeRunner.version` contains the Lana version string.
 `BridgeRunner.labc_version` contains the reported LABC version as an integer.
 That reported version does not describe the full loader compatibility range.
@@ -74,7 +74,7 @@ open:
 
 ```python
 with Lana() as lana:
-    started = lana.start_live("examples/live.lana")
+    started = lana.start_live("path/to/live-program.lana")
     assert started.ok, started.error
     handle = started.value["handle"]
     result = lana.observe_live(handle, "source", {"possibility": [2, 3]})
@@ -200,7 +200,7 @@ By default, the server exposes only `lana_version`.
 Add `--allow-run` to expose `lana_run`.
 This lets the client run any Lana program under `--root` with your
 permissions; enable it only for clients you trust with a shell
-(see [SECURITY.md](../../SECURITY.md)).
+(see [SECURITY.md](../../docs/SECURITY.md)).
 
 The run tool accepts a program path, JSON `input`, and the execution controls.
 

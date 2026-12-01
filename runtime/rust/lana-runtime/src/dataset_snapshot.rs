@@ -294,6 +294,25 @@ fn source_nodes(
 }
 
 impl DatasetSnapshot {
+    pub fn native_rows(&self, vm: &mut Vm) -> Result<Value, LanaError> {
+        self.encode()?;
+        let mut decoder = crate::dataset_source_codec::Decoder::default();
+        let rows = self
+            .rows
+            .iter()
+            .map(|row| {
+                decoder
+                    .snapshot_value(row, vm, 0)
+                    .map_err(|error| match error {
+                        LanaError::UnsupportedOperation => LanaError::Corruption,
+                        other => other,
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let rows = information_codec::array(vm, rows)?;
+        vm.information_snapshot(&rows)
+    }
+
     pub fn from_value(value: &Value) -> Result<Self, LanaError> {
         if !matches!(value.kind, ValueKind::Map(_)) {
             return Err(LanaError::Type);
@@ -737,6 +756,132 @@ mod tests {
         };
         assert!(entries.iter().any(|(name, value)| name == "nested"
             && matches!(value, Tagged::Array { items } if matches!(&items[0], Tagged::Possibility { .. }))));
+    }
+
+    #[test]
+    fn native_rows_roundtrip_preserves_finite_values_and_nested_structure() {
+        let (mut snapshot, _) = finite_snapshot();
+        let Tagged::Map { entries } = &mut snapshot.rows[0] else {
+            panic!("map");
+        };
+        let joint = entries
+            .iter()
+            .find(|(key, _)| key == "j")
+            .unwrap()
+            .1
+            .clone();
+        let Tagged::Array { items } = &mut entries
+            .iter_mut()
+            .find(|(key, _)| key == "nested")
+            .unwrap()
+            .1
+        else {
+            panic!("array");
+        };
+        items.push(joint);
+        let chunk = Chunk::new(5, 0);
+        let mut vm = Vm::new(&chunk);
+        let rows = snapshot.native_rows(&mut vm).unwrap();
+        assert_eq!(
+            CellEncoder::default().encode(&rows, 0).unwrap(),
+            Tagged::Array {
+                items: snapshot.rows.clone()
+            }
+        );
+        let ValueKind::Array(rows) = rows.kind else {
+            panic!("array");
+        };
+        let first = rows.lock().unwrap().items()[0].clone();
+        let ValueKind::Map(fields) = first.kind else {
+            panic!("map");
+        };
+        assert_eq!(
+            fields
+                .lock()
+                .unwrap()
+                .set(Arc::from("extra"), Value::null(), false),
+            Err(LanaError::UnsupportedOperation)
+        );
+        let Tagged::Map { entries } = &mut snapshot.rows[0] else {
+            panic!("map");
+        };
+        let Tagged::Array { items } = &mut entries
+            .iter_mut()
+            .find(|(key, _)| key == "nested")
+            .unwrap()
+            .1
+        else {
+            panic!("array");
+        };
+        let Tagged::FiniteJoint { rows, .. } = &mut items[1] else {
+            panic!("joint");
+        };
+        rows[0].values[0] = Tagged::Bool { value: true };
+        assert_eq!(
+            snapshot.native_rows(&mut vm).unwrap_err(),
+            LanaError::Corruption
+        );
+    }
+
+    #[test]
+    fn native_rows_preserve_repeated_worlds_and_reject_inconsistent_weights() {
+        let (mut snapshot, _) = finite_snapshot();
+        let Tagged::Map { entries } = &mut snapshot.rows[0] else {
+            panic!("map");
+        };
+        let law = entries
+            .iter()
+            .find(|(key, _)| key == "d")
+            .unwrap()
+            .1
+            .clone();
+        let mut repeated = law.clone();
+        let Tagged::Distribution { rows, .. } = &mut repeated else {
+            panic!("distribution");
+        };
+        rows[1].0 = rows[0].0.clone();
+        entries
+            .iter_mut()
+            .find(|(key, _)| key == "nested")
+            .unwrap()
+            .1 = Tagged::Array {
+            items: vec![repeated],
+        };
+        if let Tagged::Possibility { dependency_id, .. } =
+            &mut entries.iter_mut().find(|(key, _)| key == "p").unwrap().1
+        {
+            *dependency_id = "2".into();
+        }
+        let chunk = Chunk::new(5, 0);
+        let mut vm = Vm::new(&chunk);
+        let native = snapshot.native_rows(&mut vm).unwrap();
+        assert_eq!(
+            CellEncoder::default().encode(&native, 0).unwrap(),
+            Tagged::Array {
+                items: snapshot.rows.clone()
+            }
+        );
+        let Tagged::Map { entries } = &mut snapshot.rows[0] else {
+            panic!("map");
+        };
+        let Tagged::Array { items } = &mut entries
+            .iter_mut()
+            .find(|(key, _)| key == "nested")
+            .unwrap()
+            .1
+        else {
+            panic!("array");
+        };
+        let Tagged::Distribution { rows, .. } = &mut items[0] else {
+            panic!("distribution");
+        };
+        for (_, weight) in rows {
+            *weight = Real::bits(0.5);
+        }
+        assert_eq!(
+            snapshot.native_rows(&mut vm).unwrap_err(),
+            LanaError::Corruption
+        );
     }
 
     #[test]

@@ -24,12 +24,12 @@ state construction, module imports, measurement, and assertions.
 
 Resolve disagreements in this order:
 
-1. `docs/papers/semantics.md` — mathematical meaning.
-2. `docs/spec/SPEC.md` — source syntax and programmer-visible behavior.
-3. `docs/spec/BYTECODE.md` — versioned LABC encoding and compatibility.
-4. `docs/spec/VM.md` — runtime architecture and resource behavior.
+1. `docs/authority/semantics.md` — mathematical meaning.
+2. `docs/authority/SPEC.md` — source syntax and programmer-visible behavior.
+3. `docs/authority/BYTECODE.md` — versioned LABC encoding and compatibility.
+4. `docs/authority/VM.md` — runtime architecture and resource behavior.
 
-New or changed source syntax must additionally satisfy `docs/spec/SYNTAX.md` — the
+New or changed source syntax must additionally satisfy `docs/authority/SYNTAX.md` — the
 syntax design principles (SYNTAX-1..12 + Acceptance Principle).
 
 Do not invent semantics from an implementation detail. Change the highest
@@ -42,7 +42,6 @@ applicable authority first when intentionally changing the language.
 - `tools/`: Rust `lana-cli`, `lana-fuzz`, and `lana-wasm` crates.
 - `compiler/*.lana`: self-hosted compiler source.
 - `compiler/bootstrap/compiler.lasm`: checked, reproducible bootstrap artifact.
-- `examples/`: runnable Lana and LABC examples.
 - `tests/regression/`: source-language pass/fail fixtures.
 - `tests/conformance/`: published bytecode compatibility fixtures and behavior checks.
 
@@ -51,7 +50,6 @@ applicable authority first when intentionally changing the language.
 ```bash
 python3 tools/build.py build
 python3 tests/run.py --no-build
-target/lana/bin/lana run examples/basic-programs/general.lana
 git diff --check
 ```
 
@@ -68,10 +66,10 @@ cd my-program
 Low-level bytecode workflow:
 
 ```bash
-target/lana/bin/lana asm examples/basic-programs/belief.lasm -o target/belief.labc
-target/lana/bin/lana verify target/belief.labc
-target/lana/bin/lana dis target/belief.labc
-target/lana/bin/lana run target/belief.labc --trace
+target/lana/bin/lana asm tests/conformance/golden/v2.lasm -o target/v2.labc
+target/lana/bin/lana verify target/v2.labc
+target/lana/bin/lana dis target/v2.labc
+target/lana/bin/lana run target/v2.labc --trace
 ```
 
 ## Release gates
@@ -113,7 +111,7 @@ python3 tools/build.py install --from target/universal --prefix "$prefix"
 lipo "$prefix/bin/lana" -verify_arch arm64 x86_64
 arch -arm64 "$prefix/bin/lana" version
 arch -x86_64 "$prefix/bin/lana" version
-"$prefix/bin/lana" run examples/basic-programs/belief.lana
+"$prefix/bin/lana" run tests/regression/measure_canonical.lana
 ```
 
 Required result: both slices execute, the installed CLI finds its adjacent
@@ -153,7 +151,7 @@ them from source.
 ### 5. Performance
 
 Compare Release builds on the same machine with the workloads and method in
-`docs/dev/RELEASE_CHECKLIST.md`. The 4.1 warm median must be no more than 5%
+`docs/maintainers/RELEASE_CHECKLIST.md`. The 4.1 warm median must be no more than 5%
 above the paired 3.0.2 median for repeated Python bytecode calls, repeated
 Python source calls, Rust VM execution, and Rust compilation. Also record a
 paired 4.0.0 comparison. Report Python first-call time separately. Do not
@@ -166,7 +164,7 @@ threshold.
 - Lana uses lowercase `snake_case`, semicolons, and small explicit functions.
 - Add language fixtures in
   `tests/regression/` and register them in `tests/cases.json`.
-- Never weaken compiler limits: 512 MiB and 50,000,000 instructions (LIP-034). Exhaustion
+- Never weaken compiler limits: 512 MiB and 50,000,000 instructions (D035). Exhaustion
   is an error and must not expose partial bytecode.
 - Benchmark result snapshots are machine-local evidence, not conformance.
 - Run `git diff --check` and `cargo fmt --all --check` (CI enforces rustfmt on the Rust workspace).

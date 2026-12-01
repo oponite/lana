@@ -343,6 +343,9 @@ struct State {
     peak: usize,
     allocations: u64,
     strings: HashMap<usize, (Weak<str>, usize)>,
+    /// Entries left by the last string collection; the periodic sweep waits until the table has
+    /// doubled past it, so sweeps stay amortized constant time per string.
+    strings_mark: usize,
     cycles: Vec<Weak<CycleSlot>>,
     cycles_since_collection: usize,
     live_cycles: usize,
@@ -368,6 +371,7 @@ impl State {
             *live -= *bytes;
             false
         });
+        self.strings_mark = self.strings.len().max(128);
     }
 
     fn charge(&mut self, bytes: usize) -> Result<(), LanaError> {
@@ -460,6 +464,7 @@ impl Heap {
                 peak: 0,
                 allocations: 0,
                 strings: HashMap::new(),
+                strings_mark: 0,
                 cycles: Vec::new(),
                 cycles_since_collection: 0,
                 live_cycles: 0,
@@ -683,7 +688,7 @@ impl Heap {
         let bytes = text.len().checked_add(1).ok_or(LanaError::Oom)?;
         let mut reservation = self.reserve(bytes)?;
         let mut state = self.0.lock();
-        if state.allocations.is_multiple_of(256) {
+        if state.allocations.is_multiple_of(256) && state.strings.len() >= 2 * state.strings_mark {
             state.collect_strings();
         }
         state.strings.try_reserve(1).map_err(|_| LanaError::Oom)?;

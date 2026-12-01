@@ -1,0 +1,82 @@
+// D062: gradients and training on device tensors match the CPU, and stay on the device.
+fn close(a, b, n, tol, label) {
+    let i = 0;
+    let x = reshape(to_cpu(a), [n]);
+    let y = reshape(b, [n]);
+    while (i < n) {
+        let d = x[i] - y[i];
+        if (d < 0.0) { d = 0.0 - d; }
+        assert(d <= tol, label);
+        i = i + 1;
+    }
+    return null;
+}
+fn arith(w) { return sum(w * w) + sum(w * 2.0) + sum(3.0 / (w + 4.0)) - sum(1.0 - w); }
+fn mm(w) { return sum(matmul(w, transpose(w))); }
+fn unary(w) { return sum(exp(w) + log(w + 2.0) + sqrt(w + 2.0) + relu(w)); }
+fn soft(w) { return sum(softmax(w, -1) * w) + sum(logsumexp(w, 1)); }
+fn shapes(w) { return sum(mean(w, 0) * mean(w, 0)) + sum(reshape(w, [3, 2]) * reshape(w, [3, 2])); }
+fn picked(w) { return w[0, 1] * w[1, 2] + sum(topk(w, 2)[0]); }
+fn check_gradients(gpu) {
+    let c = tensor([[0.5, -0.25, 1.5], [2.0, 0.75, -1.25]], dtype: "f32");
+    let w = to_device(c, "gpu", gpu);
+
+    let g = grad(arith, w);
+    print(device(g));
+    close(g, grad(arith, c), 6, 0.0001, "arithmetic");
+    close(grad(mm, w), grad(mm, c), 6, 0.0001, "matmul");
+    close(grad(unary, w), grad(unary, c), 6, 0.0001, "unary");
+    close(grad(soft, w), grad(soft, c), 6, 0.0001, "softmax");
+    close(grad(shapes, w), grad(shapes, c), 6, 0.0001, "shapes");
+    close(grad(picked, w), grad(picked, c), 6, 0.0001, "index and topk");
+    return null;
+}
+
+// A 2-4-2 MLP learns XOR with adam; parameters packed as W1 [2,4], b1 [4], W2 [4,2].
+fn model(p, x) {
+    let h = relu(matmul(x, reshape(p[0:8], [2, 4])) + reshape(p[8:12], [1, 4]));
+    return matmul(h, reshape(p[12:20], [4, 2]));
+}
+fn loss(logits, y) { return sum(logsumexp(logits, 1)) - sum(logits * y); }
+fn check_training(gpu) {
+    let xs = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]];
+    let ys = [[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0]];
+    let cpu_data = [];
+    let gpu_data = [];
+    let i = 0;
+    while (i < 4) {
+        let x = tensor([xs[i]], dtype: "f32");
+        let y = tensor([ys[i]], dtype: "f32");
+        array_push(cpu_data, [x, y]);
+        array_push(gpu_data, [to_device(x, "gpu", gpu), to_device(y, "gpu", gpu)]);
+        i = i + 1;
+    }
+    let start = tensor([0.5, -0.4, 0.3, 0.8, -0.6, 0.7, 0.2, -0.5, 0.0, 0.1, -0.1, 0.0,
+    0.9, -0.3, -0.7, 0.6, 0.4, -0.8, -0.2, 0.5], dtype: "f32");
+    // Device sums round in a different order, and adam magnifies that once gradients near zero,
+    // so the CPU comparison stops at 50 epochs; XOR is checked after 200 on the device alone.
+    let on_cpu = train(model, cpu_data, loss, adam(0.05), start, 50, 4);
+    let on_gpu = train(model, gpu_data, loss, adam(0.05), to_device(start, "gpu", gpu), 50, 4);
+    let learned = train(model, gpu_data, loss, adam(0.05), to_device(start, "gpu", gpu), 200, 4);
+    print(device(on_gpu.params));
+    close(on_gpu.params, on_cpu.params, 20, 0.0001, "adam training");
+    let j = 0;
+    while (j < 4) {
+        let label = argmax(to_cpu(model(learned.params, gpu_data[j][0])), 1);
+        assert(label[0] == argmax(cpu_data[j][1], 1)[0], "xor learned");
+        j = j + 1;
+    }
+    let s_cpu = train(model, cpu_data, loss, sgd(0.1), start, 50, 1);
+    let s_gpu = train(model, gpu_data, loss, sgd(0.1), to_device(start, "gpu", gpu), 50, 1);
+    close(s_gpu.params, s_cpu.params, 20, 0.0001, "sgd training");
+    close(update(on_gpu, [gpu_data[0]], 5).params, update(on_cpu, [cpu_data[0]], 5).params, 20, 0.0001, "update");
+    close(resume(on_gpu, 25).params, resume(on_cpu, 25).params, 20, 0.0001, "resume");
+    print(device(resume(on_gpu, 25).params));
+    return null;
+}
+
+let gpu = grant(capability("gpu"), "use");
+let token = grant(capability("train"), "use");
+check_gradients(gpu);
+check_training(gpu);
+print("GPU_TRAINING_PASS");

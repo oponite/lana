@@ -1,0 +1,36 @@
+// f32 training (D060): train, update, and resume keep f32 parameters and match f64 within 1e-4.
+fn model(p, x) { return sum(p * x); }
+fn loss(pred, y) { let d = pred - y; return d * d; }
+fn close(p32, p64, label) {
+    assert(dtype(p32) == "f32", string_concat(label, ": dtype"));
+    let a = cast(p32, "f64");
+    let i = 0;
+    while (i < 2) {
+        let d = a[i] - p64[i];
+        if (d < 0.0) { d = 0.0 - d; }
+        assert(d <= 0.0001, label);
+        i = i + 1;
+    }
+    return null;
+}
+
+let token = grant(capability("train"), "use");
+let data64 = [[tensor([1.0, 2.0]), 5.0], [tensor([2.0, 1.0]), 4.0], [tensor([3.0, 3.0]), 9.0]];
+let data32 = [[tensor([1.0, 2.0], dtype: "f32"), 5.0], [tensor([2.0, 1.0], dtype: "f32"), 4.0],
+    [tensor([3.0, 3.0], dtype: "f32"), 9.0]];
+let start64 = tensor([0.0, 0.0]);
+let start32 = tensor([0.0, 0.0], dtype: "f32");
+
+let s64 = train(model, data64, loss, sgd(0.02), start64, 100, 3);
+let s32 = train(model, data32, loss, sgd(0.02), start32, 100, 3);
+close(s32.params, s64.params, "sgd");
+
+let a64 = train(model, data64, loss, adam(0.05), start64, 100, 1);
+let a32 = train(model, data32, loss, adam(0.05), start32, 100, 1);
+close(a32.params, a64.params, "adam");
+
+let more64 = [[tensor([1.0, 1.0]), 3.0]];
+let more32 = [[tensor([1.0, 1.0], dtype: "f32"), 3.0]];
+close(update(a32, more32, 20).params, update(a64, more64, 20).params, "update");
+close(resume(a32, 50).params, resume(a64, 50).params, "resume");
+print("TRAINING_F32_PASS");

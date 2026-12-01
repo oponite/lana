@@ -1,0 +1,834 @@
+// Qwen3-MoE on Lana's GPU backend: the decoder layer, the model (embedding, layer stack,
+// prefill, generation), Accelana's weight loader, and a runner. Lana's test harness for its GPU
+// work; the shipped model code is Accelana's (D064).
+
+// ---- qwen_layer ----
+// A Qwen3-MoE decoder layer composed from Lana built-ins (D042-D044).
+// The model policy lives here, not in the backend: routing on logits with top-k then softmax,
+// SiLU-gated experts, the 1e-6 RMSNorm epsilon, and the KV cache's f16 range and capacity checks.
+// RMSNorm and SiLU times up use the rms_norm and silu_mul built-ins (D046), one kernel each.
+// Each function records its intermediates in `trace`, a map the caller may ignore.
+// `w` maps weight names to tensors; `c` holds heads, kv_heads, head_dim, rope_base, capacity, top_k.
+// Two weight formats share the layer. GPTQ (Lana-layout files): "q_proj.q"/"q_proj.s" and the rest,
+// "router" f16 [experts, hidden]. Accelana (D052, the loader below): "q_proj" and the rest
+// as affine [w, scales, biases], "router" f32 [experts, hidden], and "gate", "up", "down" each
+// [ws, scales, biases] arrays of per-expert tensors.
+
+// x times projection `name` of `w`, in whichever format `w` holds it.
+fn qwen_linear(x, w, name) {
+    if (map_has(w, name)) {
+        let p = w[name];
+        return affine_matmul(x, p[0], p[1], p[2]);
+    }
+    return gptq_matmul(x, w[string_concat(name, ".q")], w[string_concat(name, ".s")]);
+}
+
+// Rows of x times the experts in `slots`; `p` is [qweight, scales] (GPTQ) or [w, scales, biases].
+fn qwen_expert_linear(x, p, slots) {
+    if (array_length(p) == 3) { return affine_matmul(x, p[0], p[1], p[2], slots); }
+    return gptq_matmul(x, p[0], p[1], slots);
+}
+
+// The capacity check reads only shapes. The f16 range check reads no device value here: each
+// append records the largest square of its rows per token as a device tensor in `ranges`, and
+// kv_settle checks it after the token's one read (D046), before its token is used. |v| > 65504
+// exactly when v * v > 65504^2 = 4290774016, which f32 holds exactly. A non-finite row fails
+// the reduction itself.
+// The cache is an array of f16 [rows, kv_heads, head_dim] blocks for attention's block form (D049),
+// every block but the last a multiple of 256 rows. Rows join the last block until it reaches a
+// multiple of 256, then start a new one, so an append copies at most one block, never the whole
+// cache. It returns a new array; the given one is unchanged.
+fn kv_append(cache, rows, capacity, ranges) {
+    let s = shape(rows);
+    assert(kv_rows(cache) + s[0] <= capacity, "limit");
+    array_push(ranges, max(reshape(rows * rows, [s[0], s[1] * s[2]]), -1));
+    let half = cast(rows, "f16");
+    let out = [];
+    let last = array_length(cache) - 1;
+    let i = 0;
+    while (i < last) { array_push(out, cache[i]); i = i + 1; }
+    if (last < 0) {
+        array_push(out, half);
+    } else {
+        let n = shape(cache[last])[0];
+        if (floor(n / 256) * 256 == n) {
+            array_push(out, cache[last]);
+            array_push(out, half);
+        } else {
+            array_push(out, concat(cache[last], half, 0));
+        }
+    }
+    return out;
+}
+
+fn kv_rows(cache) {
+    let n = 0;
+    let i = 0;
+    while (i < array_length(cache)) { n = n + shape(cache[i])[0]; i = i + 1; }
+    return n;
+}
+
+// The cache's blocks joined into one tensor, for printing.
+fn kv_joined(cache) {
+    let joined = cache[0];
+    let i = 1;
+    while (i < array_length(cache)) { joined = concat(joined, cache[i], 0); i = i + 1; }
+    return joined;
+}
+
+fn kv_settle(ranges) {
+    let i = 0;
+    while (i < array_length(ranges)) {
+        assert(max(to_cpu(ranges[i])) <= 4290774016, "overflow");
+        i = i + 1;
+    }
+}
+
+fn qwen_attention(x, positions, keys, values, w, c, trace) {
+    let t = shape(x)[0];
+    let d = c["head_dim"];
+    let h = rms_norm(x, w["input_norm"], 0.000001);
+    let q = reshape(qwen_linear(h, w, "q_proj"), [t, c["heads"], d]);
+    let k = reshape(qwen_linear(h, w, "k_proj"), [t, c["kv_heads"], d]);
+    let v = reshape(qwen_linear(h, w, "v_proj"), [t, c["kv_heads"], d]);
+    let qn = rms_norm(q, w["q_norm"], 0.000001);
+    let kn = rms_norm(k, w["k_norm"], 0.000001);
+    let qr = rope(qn, positions, c["rope_base"]);
+    let kr = rope(kn, positions, c["rope_base"]);
+    // A caller that passes trace["ranges"] settles them itself; otherwise they settle here.
+    let deferred = map_has(trace, "ranges");
+    let ranges = [];
+    if (deferred) { ranges = trace["ranges"]; }
+    let next_keys = kv_append(keys, kr, c["capacity"], ranges);
+    let next_values = kv_append(values, v, c["capacity"], ranges);
+    if (deferred == false) { kv_settle(ranges); }
+    let a = attention(qr, next_keys, next_values, positions);
+    let o = qwen_linear(reshape(a, [t, c["heads"] * d]), w, "o_proj");
+    let out = x + o;
+    trace["h"] = h; trace["q"] = q; trace["k"] = k; trace["v"] = v;
+    trace["qn"] = qn; trace["kn"] = kn; trace["qr"] = qr; trace["kr"] = kr;
+    trace["keys"] = next_keys; trace["values"] = next_values;
+    trace["attention"] = a; trace["o"] = o; trace["residual"] = out;
+    return [out, next_keys, next_values];
+}
+
+// The expert weights for `slots` (f32 [T, k] expert ids): [slots, gate, up, down], each projection
+// as qwen_expert_linear's argument list: the layer's own tensors when it holds them (stacked, or
+// arrays of per-expert tensors from a Lana-layout file; Accelana layers hold them this way). A streamed layer (D047) holds
+// w["stream"] = [cache, path, table, dev, token, log, experts] instead, where table[e] holds expert
+// e's six [dtype, shape, byte offset] entries in path (D050), or its nine [path, dtype, shape, offset]
+// Accelana entries (path unused), and log collects each call's picks
+// (CPU tensors, for checking the cache totals). It reads the picks (one wait per layer), fetches
+// each distinct picked expert's slice through the cache, and returns arrays of those tensors with
+// slots renumbered into them, which gptq_matmul's array form multiplies identically.
+fn qwen_experts(slots, w) {
+    if (map_has(w, "gate")) { return [slots, w["gate"], w["up"], w["down"]]; }
+    if (map_has(w, "stream") == false) {
+        return [slots, [w["gate.q"], w["gate.s"]], [w["up.q"], w["up.s"]], [w["down.q"], w["down.s"]]];
+    }
+    let stream = w["stream"];
+    let picks = to_cpu(slots);
+    array_push(stream[5], picks);
+    let s = shape(picks);
+    let local = map_new();
+    let order = [];
+    let renumbered = [];
+    let t = 0;
+    while (t < s[0]) {
+        let j = 0;
+        while (j < s[1]) {
+            let expert = picks[t, j];
+            let key = number_to_string(expert);
+            if (map_has(local, key) == false) {
+                local[key] = array_length(order);
+                array_push(order, expert);
+            }
+            array_push(renumbered, local[key]);
+            j = j + 1;
+        }
+        t = t + 1;
+    }
+    // D048: each distinct expert's entries in order, one call per file (Lana-layout layers keep
+    // every expert in one file); a call's misses read together. Accelana tables (D052) hold nine
+    // [path, dtype, shape, offset] entries per expert, Lana-layout tables six [dtype, shape, offset].
+    let per = array_length(stream[2][0]);
+    let got = [];
+    let i = 0;
+    while (i < array_length(order)) {
+        let path = stream[1];
+        if (per == 9) { path = stream[2][order[i]][0][0]; }
+        let dtypes = [];
+        let shapes = [];
+        let offsets = [];
+        let same = true;
+        while (same) {
+            let n = 0;
+            while (n < per) {
+                let e = stream[2][order[i]][n];
+                if (per == 9) { e = [e[1], e[2], e[3]]; }
+                array_push(dtypes, e[0]);
+                array_push(shapes, e[1]);
+                array_push(offsets, e[2]);
+                n = n + 1;
+            }
+            i = i + 1;
+            if (i == array_length(order)) { same = false; } else { if (per == 9) { same = stream[2][order[i]][0][0] == path; } }
+        }
+        let read = cache_get(stream[0], path, dtypes, shapes, offsets);
+        let r = 0;
+        while (r < array_length(read)) { array_push(got, read[r]); read[r] = 0; r = r + 1; }
+    }
+    let lists = [];
+    while (array_length(lists) < per) { array_push(lists, []); }
+    i = 0;
+    while (i < array_length(got)) {
+        let n = 0;
+        while (n < per) { array_push(lists[n], got[i + n]); got[i + n] = 0; n = n + 1; }
+        i = i + per;
+    }
+    let placed = reshape(tensor(renumbered, dtype: "f32"), s);
+    if (stream[3] != "cpu") { placed = to_device(placed, stream[3], stream[4]); }
+    if (per == 9) { return [placed, [lists[0], lists[1], lists[2]], [lists[3], lists[4], lists[5]], [lists[6], lists[7], lists[8]]]; }
+    return [placed, [lists[0], lists[1]], [lists[2], lists[3]], [lists[4], lists[5]]];
+}
+
+// Empties the arrays qwen_experts fetched into. Lana frees arrays only when it collects cycles,
+// under memory pressure, so an array still holding removed cache entries would keep them charged
+// until then; replacing its items releases them now. Queued work keeps its own references (D047).
+fn qwen_release(e) {
+    let n = 1;
+    while (n < 4) {
+        let p = 0;
+        while (p < array_length(e[n])) {
+            let list = e[n][p];
+            if (type_of(list) == "array") {
+                let i = 0;
+                while (i < array_length(list)) { list[i] = 0; i = i + 1; }
+            }
+            p = p + 1;
+        }
+        n = n + 1;
+    }
+}
+
+// Accelana's router is stored transposed: a transposed f32 view would be read back to the CPU.
+fn qwen_router(h, w) {
+    return matmul(h, transpose(w["router"]));
+}
+
+fn qwen_moe(x, w, c, trace) {
+    let h = rms_norm(x, w["post_norm"], 0.000001);
+    let logits = qwen_router(h, w);
+    let top = topk(logits, c["top_k"]);
+    let weights = softmax(top[0], -1);
+    let slots = top[1];
+    let e = qwen_experts(slots, w);
+    let g = qwen_expert_linear(h, e[1], e[0]);
+    let u = qwen_expert_linear(h, e[2], e[0]);
+    let act = silu_mul(g, u);
+    let y = qwen_expert_linear(act, e[3], e[0]);
+    // Only fetched arrays are emptied; a resident layer's arrays are its weights.
+    if (map_has(w, "stream")) { qwen_release(e); }
+    let s = shape(weights);
+    let combined = sum(y * reshape(weights, [s[0], s[1], 1]), 1);
+    let out = x + combined;
+    trace["h2"] = h; trace["logits"] = logits; trace["slots"] = slots; trace["weights"] = weights;
+    trace["gate"] = g; trace["up"] = u; trace["act"] = act; trace["down"] = y;
+    trace["combined"] = combined; trace["out"] = out;
+    return out;
+}
+
+// Returns [output, keys, values]: the layer output and the grown KV cache.
+fn qwen_layer(x, positions, keys, values, w, c, trace) {
+    let a = qwen_attention(x, positions, keys, values, w, c, trace);
+    return [qwen_moe(a[0], w, c, trace), a[1], a[2]];
+}
+
+// ---- qwen_model ----
+// The Qwen3-MoE model around qwen_layer (batch 10): embedding, the layer stack, final norm, lm_head,
+// and greedy decoding with its stopping rule. Uses the layer functions above.
+// `layers` is an array of weight maps; `m` maps "embed", "lm_head" and "norm" to tensors (embed and
+// lm_head may instead be affine [w, scales, biases] triples, as Accelana stores them, D052); `c` is
+// qwen_layer's config; `dev` is "cpu" or a GPU name ("gpu", "metal", "cuda") and `token` the gpu grant used to place inputs.
+
+fn qwen_place(x, dev, token) {
+    if (dev != "cpu") { return to_device(x, dev, token); }
+    return x;
+}
+
+fn qwen_span(start, end) {
+    let out = [];
+    let i = start;
+    while (i < end) { array_push(out, i); i = i + 1; }
+    return out;
+}
+
+// Embedding rows of token ids (numbers) as f32 [T, hidden]. An affine table has no row decode of its
+// own: the ids' packed rows, scales and biases are gathered (D053) and decoded by affine_matmul
+// against the identity (exact: one product per output), built once per model in m["embed_eye"].
+// The product is [hidden, T]; its transpose is a view the next device operation copies on the device.
+fn qwen_embed(ids, m, dev, token) {
+    let e = m["embed"];
+    let idx = qwen_place(tensor(ids, dtype: "f32"), dev, token);
+    if (type_of(e) != "array") { return cast(gather(e, idx, 0), "f32"); }
+    if (map_has(m, "embed_eye") == false) { m["embed_eye"] = qwen_place(eye(shape(e[0])[1] * 8, "f32"), dev, token); }
+    return transpose(affine_matmul(m["embed_eye"], gather(e[0], idx, 0), gather(e[1], idx, 0), gather(e[2], idx, 0)));
+}
+
+// An empty KV cache: no blocks (kv_append).
+fn qwen_empty(c, dev, token) {
+    return [];
+}
+
+// Prints one layer call's trace, in the order the reference reads it (the cache rows as f32).
+fn qwen_show(trace) {
+    let names = ["h", "q", "k", "v", "qn", "kn", "qr", "kr", "keys", "values", "attention", "o",
+                 "residual", "h2", "logits", "slots", "weights", "gate", "up", "act", "down",
+                 "combined", "out"];
+    let i = 0;
+    while (i < array_length(names)) {
+        let value = trace[names[i]];
+        if (names[i] == "keys") { value = cast(kv_joined(value), "f32"); }
+        if (names[i] == "values") { value = cast(kv_joined(value), "f32"); }
+        print(to_cpu(value));
+        i = i + 1;
+    }
+}
+
+// Token ids (an array of numbers) at consecutive positions from `start`, through every layer.
+// `ks` and `vs` hold each layer's KV cache and are updated in place. With `show`, prints every
+// layer's trace. Each layer's KV range checks go into `ranges` for kv_settle.
+fn qwen_stack(ids, start, ks, vs, layers, m, c, dev, token, show, ranges) {
+    let x = qwen_embed(ids, m, dev, token);
+    // Positions stay on the CPU (D054): rope and attention check them on the host.
+    let positions = tensor(qwen_span(start, start + array_length(ids)), dtype: "f32");
+    let trace = map_new();
+    trace["ranges"] = ranges;
+    let l = 0;
+    while (l < array_length(layers)) {
+        let r = qwen_layer(x, positions, ks[l], vs[l], layers[l], c, trace);
+        if (show) { qwen_show(trace); }
+        x = r[0];
+        ks[l] = r[1];
+        vs[l] = r[2];
+        l = l + 1;
+    }
+    return x;
+}
+
+fn qwen_logits(h, m) {
+    let hn = rms_norm(h, m["norm"], 0.000001);
+    let l = m["lm_head"];
+    if (type_of(l) == "array") { return affine_matmul(hn, l[0], l[1], l[2]); }
+    return matmul(hn, transpose(l));
+}
+
+fn qwen_member(values, x) {
+    let i = 0;
+    while (i < array_length(values)) {
+        if (values[i] == x) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The prompt through every layer; returns the last position's hidden row. Streamed layers (D047)
+// take one token at a time, so a layer's picks never exceed one token's k experts; rows do not
+// depend on the row count (D046), so the result is identical to the whole-prompt call.
+fn qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges) {
+    let n = array_length(prompt);
+    // Resident: chunks of 512 tokens, so one layer's activations ([T, top_k, hidden] f32) stay
+    // bounded. Streamed: chunks of floor(cache experts / top_k) tokens, so one layer's picks for a
+    // chunk never exceed what the cache holds and a fetch never removes an expert the same call needs.
+    let size = 512;
+    if (map_has(layers[0], "stream")) { size = floor(layers[0]["stream"][6] / c["top_k"]); }
+    if (size < 1) { size = 1; }
+    let last = qwen_place(tensor([0], dtype: "f32"), dev, token);
+    let i = 0;
+    while (i < n) {
+        let chunk = [];
+        while (array_length(chunk) < size) {
+            if (i + array_length(chunk) < n) { array_push(chunk, prompt[i + array_length(chunk)]); } else { size = array_length(chunk); }
+        }
+        let h = qwen_stack(chunk, i, ks, vs, layers, m, c, dev, token, false, ranges);
+        last = gather(h, qwen_place(tensor([array_length(chunk) - 1], dtype: "f32"), dev, token), 0);
+        i = i + array_length(chunk);
+    }
+    return last;
+}
+
+// One layer's weights from a Lana-layout safetensors file (D050): `index` is
+// safetensors_index(path), `prefix` the layer's name prefix ("model.layers.L." or "model."), `names`
+// its non-expert tensors. Each expert's six tensors are separate entries: a resident layer holds
+// w["gate.q"] and the rest as arrays of per-expert tensors (gptq_matmul's array form, D047). With
+// `experts` > 0 they stay on disk and stream through a cache of that many experts (D047), from a
+// table of each expert's six entries built here, so decoding never searches the index.
+fn qwen_load_layer(path, index, prefix, names, dev, token, experts) {
+    let w = map_new();
+    let n = 0;
+    while (n < array_length(names)) {
+        let e = index[string_concat(prefix, names[n])];
+        w[names[n]] = qwen_place(read_tensor(path, e[0], e[1], e[2]), dev, token);
+        n = n + 1;
+    }
+    let stacked = ["gate.q", "gate.s", "up.q", "up.s", "down.q", "down.s"];
+    let parts = ["gate.qweight", "gate.scales", "up.qweight", "up.scales", "down.qweight", "down.scales"];
+    let table = [];
+    let expert = string_concat(prefix, "mlp.experts.");
+    while (map_has(index, string_concat(expert, string_concat(number_to_string(array_length(table)), ".gate.qweight")))) {
+        let at = string_concat(expert, string_concat(number_to_string(array_length(table)), "."));
+        let entries = [];
+        n = 0;
+        while (n < 6) { array_push(entries, index[string_concat(at, parts[n])]); n = n + 1; }
+        array_push(table, entries);
+    }
+    if (array_length(table) == 0) { return w; }
+    if (experts > 0) {
+        let bytes = 0;
+        n = 0;
+        while (n < 6) {
+            let e = table[0][n];
+            let size = 4;
+            if (e[0] == "f16") { size = 2; }
+            bytes = bytes + e[1][0] * e[1][1] * size;
+            n = n + 1;
+        }
+        w["stream"] = [tensor_cache(experts * bytes, dev, token), path, table, dev, token, [], experts];
+        return w;
+    }
+    n = 0;
+    while (n < 6) {
+        let list = [];
+        let i = 0;
+        while (i < array_length(table)) {
+            let e = table[i][n];
+            array_push(list, qwen_place(read_tensor(path, e[0], e[1], e[2]), dev, token));
+            i = i + 1;
+        }
+        w[stacked[n]] = list;
+        n = n + 1;
+    }
+    return w;
+}
+
+// The whole model from a Lana-layout file: [layers, model tensors], each layer streaming through a
+// cache of `experts` experts when `experts` > 0.
+fn qwen_load_model(path, count, dev, token, experts) {
+    let index = safetensors_index(path);
+    let names = ["input_norm", "post_norm", "q_norm", "k_norm", "router", "q_proj.q", "q_proj.s",
+                 "k_proj.q", "k_proj.s", "v_proj.q", "v_proj.s", "o_proj.q", "o_proj.s"];
+    let layers = [];
+    let l = 0;
+    while (l < count) {
+        let prefix = string_concat("model.layers.", string_concat(number_to_string(l), "."));
+        array_push(layers, qwen_load_layer(path, index, prefix, names, dev, token, experts));
+        l = l + 1;
+    }
+    let m = qwen_load_layer(path, index, "model.", ["embed", "lm_head", "norm"], dev, token, 0);
+    return [layers, m];
+}
+
+// Greedy decoding: the most likely token, lower id first on ties (topk's order), until `max_new`
+// tokens or a token in `stops`, which is kept. Returns [tokens, logits]: each step's [1, vocab]
+// logits on the model's device, the only rows that decided a token.
+fn qwen_generate(prompt, max_new, stops, layers, m, c, dev, token) {
+    let ks = [];
+    let vs = [];
+    let l = 0;
+    while (l < array_length(layers)) {
+        array_push(ks, qwen_empty(c, dev, token));
+        array_push(vs, qwen_empty(c, dev, token));
+        l = l + 1;
+    }
+    let n = array_length(prompt);
+    let ranges = [];
+    let last = qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges);
+    let out = [];
+    let rows = [];
+    let running = true;
+    while (running) {
+        let logits = qwen_logits(last, m);
+        array_push(rows, logits);
+        // The token's one device read; the range checks then read completed work.
+        let id = topk(logits, 1)[1][0, 0];
+        kv_settle(ranges);
+        ranges = [];
+        array_push(out, id);
+        if (array_length(out) == max_new) { running = false; }
+        if (qwen_member(stops, id)) { running = false; }
+        if (running) {
+            last = qwen_stack([id], n + array_length(out) - 1, ks, vs, layers, m, c, dev, token, false, ranges);
+        }
+    }
+    return [out, rows];
+}
+
+// The whole sequence from empty caches, as one call: logits at positions `from` onward.
+fn qwen_whole(ids, from, layers, m, c, dev, token, show) {
+    let ks = [];
+    let vs = [];
+    let l = 0;
+    while (l < array_length(layers)) {
+        array_push(ks, qwen_empty(c, dev, token));
+        array_push(vs, qwen_empty(c, dev, token));
+        l = l + 1;
+    }
+    let ranges = [];
+    let h = qwen_stack(ids, 0, ks, vs, layers, m, c, dev, token, show, ranges);
+    let picked = qwen_place(tensor(qwen_span(from, array_length(ids)), dtype: "f32"), dev, token);
+    let logits = qwen_logits(gather(h, picked, 0), m);
+    kv_settle(ranges);
+    return logits;
+}
+
+// ---- accelana ----
+// Accelana's weight format (accelana-weights v2, Accelana DEC-032): a model directory holds
+// manifest.json and SafeTensors files (weights-*.safetensors). Each file's header, validated by
+// safetensors_index (D050, D057), gives every tensor's dtype, shape and offset; the manifest lists
+// the files, names each tensor's file, and maps each expert "L.E" to its file and nine tensor
+// names. Weights are MLX's 4-bit affine layout (affine_matmul, D052): u32 words with bf16 scales
+// and biases per 64. The manifest is untrusted input: every listed file name must be plain, so a
+// file is used only when it is listed (m["headers"] holds only listed files), and every tensor read
+// must be in the header of its file. Names are checked and paths built once per file, not per
+// tensor: a load looks up about 56,000 tensors.
+
+fn accelana_manifest(dir) {
+    let m = result_value(json_parse(read_text(string_concat(dir, "/manifest.json"))));
+    assert(m["format"] == "accelana-weights", "manifest: not accelana-weights");
+    assert(m["format_version"] == 2, "manifest: unsupported format_version");
+    assert(m["model_type"] == "qwen3_moe", "manifest: unsupported model_type");
+    assert(m["bits"] == 4, "manifest: unsupported bits");
+    assert(m["group_size"] == 64, "manifest: unsupported group_size");
+    let headers = map_new();
+    let paths = map_new();
+    let files = map_keys(m["files"]);
+    let i = 0;
+    while (i < array_length(files)) {
+        assert(accelana_plain_name(files[i]), string_concat("manifest: bad file ", files[i]));
+        paths[files[i]] = string_concat(dir, string_concat("/", files[i]));
+        headers[files[i]] = safetensors_index(paths[files[i]]);
+        i = i + 1;
+    }
+    m["headers"] = headers;
+    m["paths"] = paths;
+    return m;
+}
+
+// A plain file name: no "/" and not "." or "..", so the path stays in the model directory.
+fn accelana_plain_name(name) {
+    if (type_of(name) != "string") { return false; }
+    if (name == "") { return false; }
+    if (name == ".") { return false; }
+    if (name == "..") { return false; }
+    let i = 0;
+    while (i < string_length(name)) {
+        if (string_byte_at(name, i) == 47) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// `name`'s entry as [path, dtype, shape, offset] for read_tensor and cache_get, from the header of
+// the listed file the manifest names for it.
+fn accelana_entry(m, dir, name) {
+    assert(map_has(m["tensors"], name), string_concat("manifest: missing tensor ", name));
+    return accelana_in_file(m, m["tensors"][name]["file"], name);
+}
+
+// `name`'s entry in listed file `file`. Only listed files have headers, and listed names are plain.
+fn accelana_in_file(m, file, name) {
+    assert(map_has(m["headers"], file), string_concat("manifest: unlisted file for ", name));
+    let header = m["headers"][file];
+    assert(map_has(header, name), string_concat("manifest: tensor not in its file ", name));
+    let e = header[name];
+    return [m["paths"][file], e[0], e[1], e[2]];
+}
+
+// Layer `l`'s expert table: for each expert, its nine entries in the order gate, up, down, each as
+// weight, scales, biases, all from the header of the expert's file, so one array-form cache_get
+// reads an expert.
+fn accelana_experts(m, dir, l) {
+    let parts = ["gate_proj.weight", "gate_proj.scales", "gate_proj.biases", "up_proj.weight", "up_proj.scales",
+                 "up_proj.biases", "down_proj.weight", "down_proj.scales", "down_proj.biases"];
+    let table = [];
+    let key = string_concat(number_to_string(l), ".0");
+    while (map_has(m["experts"], key)) {
+        let x = m["experts"][key];
+        let prefix = string_concat("model.layers.", string_concat(number_to_string(l), string_concat(".mlp.experts.",
+                     string_concat(number_to_string(array_length(table)), "."))));
+        assert(array_length(x["tensors"]) == 9, string_concat("manifest: expert tensors for ", key));
+        let entries = [];
+        let n = 0;
+        while (n < 9) {
+            let name = x["tensors"][n];
+            assert(name == string_concat(prefix, parts[n]), string_concat("manifest: expert tensor order for ", key));
+            // Read from the expert's own file, so one cache_get covers the expert.
+            array_push(entries, accelana_in_file(m, x["file"], name));
+            n = n + 1;
+        }
+        array_push(table, entries);
+        key = string_concat(number_to_string(l), string_concat(".", number_to_string(array_length(table))));
+    }
+    return table;
+}
+
+fn accelana_place(x, dev, token) {
+    if (dev != "cpu") { return to_device(x, dev, token); }
+    return x;
+}
+
+// A bf16 tensor as f32 on `dev` (exact: every bf16 value is an f32 value), since rms_norm and the
+// router's matmul take f16 or f32. The router keeps its [experts, hidden] layout: matmul(h,
+// transpose(router)) runs one SIMD group per output on Metal (D056).
+fn accelana_f32(m, dir, name, dev, token) {
+    let e = accelana_entry(m, dir, name);
+    assert(e[1] == "bf16", string_concat("manifest: expected bf16 for ", name));
+    return accelana_place(cast(read_tensor(e[0], e[1], e[2], e[3]), "f32"), dev, token);
+}
+
+// The bulk weights load through a tensor cache: cache_get reads a region from the file straight
+// into the cache's device, with no CPU copy (D047), and an array call reads its regions
+// concurrently (D048). A removed entry's tensor stays valid, so the 1 GiB budget only bounds what
+// the cache itself holds; every tensor here is smaller.
+fn accelana_cache(dev, token) {
+    return tensor_cache(1073741824, dev, token);
+}
+
+// An affine projection's [w, scales, biases] on the cache's device, for affine_matmul.
+fn accelana_affine(cache, m, dir, name) {
+    let out = [];
+    let parts = [".weight", ".scales", ".biases"];
+    let i = 0;
+    while (i < 3) {
+        let e = accelana_entry(m, dir, string_concat(name, parts[i]));
+        array_push(out, cache_get(cache, e[0], e[1], e[2], e[3]));
+        i = i + 1;
+    }
+    return out;
+}
+
+// Layer `l`'s weights for qwen_layer: the four norms as f32, the router as f32 [hidden, experts]
+// ("router", [experts, hidden]), the attention projections as affine triples, and the experts.
+fn accelana_load_layer(m, dir, l, dev, token) {
+    return accelana_layer(m, dir, l, dev, token, 0);
+}
+
+// accelana_load_layer, except that with `experts` > 0 the experts stay on disk and stream through a
+// cache of that many experts (D047, qwen_experts), so a model larger than the device runs.
+fn accelana_layer(m, dir, l, dev, token, experts) {
+    let p = string_concat("model.layers.", string_concat(number_to_string(l), "."));
+    let cache = accelana_cache(dev, token);
+    let w = map_new();
+    w["input_norm"] = accelana_f32(m, dir, string_concat(p, "input_layernorm.weight"), dev, token);
+    w["post_norm"] = accelana_f32(m, dir, string_concat(p, "post_attention_layernorm.weight"), dev, token);
+    w["q_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.q_norm.weight"), dev, token);
+    w["k_norm"] = accelana_f32(m, dir, string_concat(p, "self_attn.k_norm.weight"), dev, token);
+    w["router"] = accelana_f32(m, dir, string_concat(p, "mlp.gate.weight"), dev, token);
+    let names = ["q_proj", "k_proj", "v_proj", "o_proj"];
+    let i = 0;
+    while (i < 4) {
+        w[names[i]] = accelana_affine(cache, m, dir, string_concat(p, string_concat("self_attn.", names[i])));
+        i = i + 1;
+    }
+    // Resident experts: "gate", "up", "down" each [ws, scales, biases], arrays of per-expert
+    // tensors in expert order, for affine_matmul's array form. Every expert of the layer in one
+    // file is read by one array call, so the cache's readers always have work queued.
+    let table = accelana_experts(m, dir, l);
+    if (experts > 0) {
+        let bytes = 0;
+        let n = 0;
+        while (n < 9) {
+            let e = table[0][n];
+            let size = 4;
+            if (e[1] == "bf16") { size = 2; }
+            bytes = bytes + e[2][0] * e[2][1] * size;
+            n = n + 1;
+        }
+        w["stream"] = [tensor_cache(experts * bytes, dev, token), "", table, dev, token, [], experts];
+        return w;
+    }
+    let lists = [[[], [], []], [[], [], []], [[], [], []]];
+    let got = [];
+    let start = 0;
+    while (start < array_length(table)) {
+        let path = table[start][0][0];
+        let dtypes = [];
+        let shapes = [];
+        let offsets = [];
+        let end = start;
+        let same = true;
+        while (same) {
+            let n = 0;
+            while (n < 9) {
+                array_push(dtypes, table[end][n][1]);
+                array_push(shapes, table[end][n][2]);
+                array_push(offsets, table[end][n][3]);
+                n = n + 1;
+            }
+            end = end + 1;
+            if (end == array_length(table)) { same = false; } else { same = table[end][0][0] == path; }
+        }
+        let read = cache_get(cache, path, dtypes, shapes, offsets);
+        let n = 0;
+        while (n < array_length(read)) { array_push(got, read[n]); n = n + 1; }
+        start = end;
+    }
+    let x = 0;
+    while (x < array_length(table)) {
+        let n = 0;
+        while (n < 9) { array_push(lists[floor(n / 3)][n - 3 * floor(n / 3)], got[9 * x + n]); n = n + 1; }
+        x = x + 1;
+    }
+    w["gate"] = lists[0];
+    w["up"] = lists[1];
+    w["down"] = lists[2];
+    return w;
+}
+
+// The whole model for qwen_model.lana: [layers, m] with `count` resident layers, m["norm"] f32 and
+// m["embed"], m["lm_head"] as affine triples (qwen_embed, qwen_logits).
+fn accelana_load_model(m, dir, count, dev, token) {
+    return accelana_stream_model(m, dir, count, dev, token, 0);
+}
+
+// accelana_load_model with each layer's experts streaming through a cache of `experts` experts
+// when `experts` > 0 (accelana_layer).
+fn accelana_stream_model(m, dir, count, dev, token, experts) {
+    let layers = [];
+    let l = 0;
+    while (l < count) {
+        array_push(layers, accelana_layer(m, dir, l, dev, token, experts));
+        l = l + 1;
+    }
+    let top = map_new();
+    top["norm"] = accelana_f32(m, dir, "model.norm.weight", dev, token);
+    let cache = accelana_cache(dev, token);
+    top["embed"] = accelana_affine(cache, m, dir, "model.embed_tokens");
+    top["lm_head"] = accelana_affine(cache, m, dir, "lm_head");
+    return [layers, top];
+}
+
+// ---- runner ----
+// A model directory's settings for qwen_layer and generation, from config.json and
+// generation_config.json. Settings this module does not implement are refused by name rather
+// than ignored: the RMSNorm epsilon (1e-6), renormalized top-k routing, an untied lm_head, every
+// layer sparse, and plain RoPE without scaling or sliding windows.
+fn qwen_config(dir) {
+    let k = result_value(json_parse(read_text(string_concat(dir, "/config.json"))));
+    assert(k["model_type"] == "qwen3_moe", "config: model_type must be qwen3_moe");
+    assert(k["hidden_act"] == "silu", "config: hidden_act must be silu");
+    assert(k["rms_norm_eps"] == 0.000001, "config: rms_norm_eps must be 1e-6");
+    assert(k["norm_topk_prob"] == true, "config: norm_topk_prob must be true");
+    assert(k["tie_word_embeddings"] == false, "config: tied embeddings are not supported");
+    assert(k["decoder_sparse_step"] == 1, "config: decoder_sparse_step must be 1");
+    assert(array_length(k["mlp_only_layers"]) == 0, "config: mlp_only_layers must be empty");
+    assert(type_of(k["rope_scaling"]) == "null", "config: rope_scaling is not supported");
+    assert(k["use_sliding_window"] == false, "config: sliding windows are not supported");
+    let c = map_new();
+    c["heads"] = k["num_attention_heads"];
+    c["kv_heads"] = k["num_key_value_heads"];
+    c["head_dim"] = k["head_dim"];
+    c["rope_base"] = k["rope_theta"];
+    c["top_k"] = k["num_experts_per_tok"];
+    c["layers"] = k["num_hidden_layers"];
+    c["vocab"] = k["vocab_size"];
+    c["max_positions"] = k["max_position_embeddings"];
+    c["capacity"] = 0;
+    // Stop tokens and sampling defaults; generation_config.json may list one eos id or several.
+    let g = result_value(json_parse(read_text(string_concat(dir, "/generation_config.json"))));
+    let eos = g["eos_token_id"];
+    if (type_of(eos) != "array") { eos = [eos]; }
+    c["stops"] = eos;
+    c["temperature"] = 0;
+    c["sample_top_k"] = 0;
+    c["top_p"] = 1;
+    if (map_has(g, "do_sample")) { if (g["do_sample"] == true) {
+        c["temperature"] = g["temperature"];
+        c["sample_top_k"] = g["top_k"];
+        c["top_p"] = g["top_p"];
+    } }
+    return c;
+}
+
+// The model in `dir` on device `dev`: [layers, top, config]. With `experts` > 0 each layer's
+// experts stream through a cache of that many (D047); 0 keeps them resident.
+fn qwen_open(dir, dev, token, experts) {
+    let c = qwen_config(dir);
+    let model = accelana_stream_model(accelana_manifest(dir), dir, c["layers"], dev, token, experts);
+    return [model[0], model[1], c];
+}
+
+// The next token from [1, vocab] `logits` under c's sampling settings. Temperature 0 is greedy
+// (one device read). Otherwise only the top `sample_top_k` logits are read (all of them when it
+// is 0); they are softened by the temperature, cut to the smallest prefix whose probability
+// reaches `top_p`, and drawn with random(), so `--seed` replays the same tokens.
+fn qwen_pick(logits, c) {
+    if (c["temperature"] == 0) { return topk(logits, 1)[1][0, 0]; }
+    let k = c["sample_top_k"];
+    if (k == 0) { k = c["vocab"]; }
+    let top = topk(logits, k);
+    let values = to_cpu(top[0]);
+    let ids = to_cpu(top[1]);
+    let softened = exp((values - values[0, 0]) / c["temperature"]);
+    let weights = [];
+    let total = 0.0;
+    let i = 0;
+    while (i < k) {
+        let w = softened[0, i];
+        array_push(weights, w);
+        total = total + w;
+        i = i + 1;
+    }
+    // Sorted largest first, so the nucleus is a prefix.
+    let kept = 0;
+    let mass = 0.0;
+    while (kept < k) {
+        mass = mass + weights[kept];
+        kept = kept + 1;
+        if (mass >= c["top_p"] * total) { k = kept; }
+    }
+    let draw = sample_value(random()) * mass;
+    let j = 0;
+    let cumulative = weights[0];
+    while (draw >= cumulative) {
+        if (j + 1 >= kept) { return ids[0, j]; }
+        j = j + 1;
+        cumulative = cumulative + weights[j];
+    }
+    return ids[0, j];
+}
+
+// Generation for a runner: `prompt` token ids in, [tokens, reason] out, where reason is "stop"
+// (a token in c["stops"], kept as the last token) or "length" (`max_new` tokens). Tokens are
+// picked by qwen_pick. Sizes the KV cache to the prompt plus `max_new`.
+fn qwen_run(prompt, max_new, layers, m, c, dev, token) {
+    let n = array_length(prompt);
+    assert(n > 0, "qwen_run: empty prompt");
+    assert(max_new > 0, "qwen_run: max_new must be positive");
+    assert(n + max_new <= c["max_positions"], "qwen_run: prompt and max_new exceed max_position_embeddings");
+    c["capacity"] = n + max_new + 1;
+    let ks = [];
+    let vs = [];
+    let l = 0;
+    while (l < array_length(layers)) {
+        array_push(ks, qwen_empty(c, dev, token));
+        array_push(vs, qwen_empty(c, dev, token));
+        l = l + 1;
+    }
+    let ranges = [];
+    let last = qwen_prefill(prompt, ks, vs, layers, m, c, dev, token, ranges);
+    let out = [];
+    let reason = "";
+    while (reason == "") {
+        let id = qwen_pick(qwen_logits(last, m), c);
+        kv_settle(ranges);
+        ranges = [];
+        array_push(out, id);
+        if (qwen_member(c["stops"], id)) { reason = "stop"; }
+        else { if (array_length(out) == max_new) { reason = "length"; } }
+        if (reason == "") {
+            last = qwen_stack([id], n + array_length(out) - 1, ks, vs, layers, m, c, dev, token, false, ranges);
+        }
+    }
+    return [out, reason];
+}

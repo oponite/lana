@@ -1135,7 +1135,8 @@ mod tests {
                     0.0
                 }
             );
-            let changed = tensor::tensor_elementwise_scalar(&vm.heap, &tensor, 1.0, 0).unwrap();
+            let changed =
+                tensor::tensor_elementwise_scalar(&vm.heap, &tensor, 1.0, 0, false).unwrap();
             assert_eq!(tensor_get_real(&changed, 0), 2.25);
             assert_eq!(tensor_get_real(captured, 0), 1.25);
             let ValueKind::Array(original) = shape.kind else {

@@ -552,7 +552,10 @@ fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut vm = lana_vm::Vm::new(&chunk);
+    // The process exits when this command returns, and the OS reclaims the VM's memory and device
+    // buffers at once; tearing the VM down first only delays exit (about 0.65 s after a 17 GB
+    // model). Output is flushed as usual, and callers still remove their temporary files.
+    let mut vm = std::mem::ManuallyDrop::new(lana_vm::Vm::new(&chunk));
     vm.seed(seed);
     if let Some(workers) = workers {
         if vm.set_worker_count(workers) != LanaError::Ok {
@@ -595,8 +598,10 @@ fn run_command(args: &[String]) -> ExitCode {
                 .unwrap_or("UNKNOWN");
             opcodes.push_str(&format!("\"{name}\":{count}"));
         }
+        let [dispatches, uploads, upload_bytes, reads, waits] = lana_vm::metal::totals::snapshot();
+        let [hits, misses, bytes_loaded, evictions] = lana_vm::tensor_cache::totals::snapshot();
         eprintln!(
-            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"opcodes\":{{{}}}}}",
+            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"device\":{{\"dispatches\":{dispatches},\"uploads\":{uploads},\"upload_bytes\":{upload_bytes},\"reads\":{reads},\"waits\":{waits}}},\"cache\":{{\"hits\":{hits},\"misses\":{misses},\"bytes_loaded\":{bytes_loaded},\"evictions\":{evictions}}},\"opcodes\":{{{}}}}}",
             vm.instruction_count(),
             vm.state_transition_count(),
             vm.allocation_count(),
@@ -1035,7 +1040,7 @@ fn debug_command(args: &[String]) -> ExitCode {
 }
 
 /// Serialize a program's returned state distribution as JSON or Graphviz DOT,
-/// mirroring `inspect_command` in `6aacbde2f67f:tools/c/cli.c` (LIP-002).
+/// following the `docs/authority/SPEC.md` inspection contract.
 fn inspect_command(args: &[String]) -> ExitCode {
     // args[0] == "inspect", args[1] == path, optional `--format json|dot`.
     if args.len() < 2 {
@@ -1173,6 +1178,16 @@ fn json_quote(text: &str) -> String {
 
 fn new_project(directory: &str) -> ExitCode {
     let root = Path::new(directory);
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if !packages::name(name) {
+        eprintln!(
+            "new: project name {name:?} must use lowercase letters, digits, '-', '_', or '.'"
+        );
+        return ExitCode::from(1);
+    }
     if root.exists()
         || std::fs::create_dir_all(root.join("src")).is_err()
         || std::fs::create_dir_all(root.join("tests")).is_err()
@@ -1180,9 +1195,12 @@ fn new_project(directory: &str) -> ExitCode {
         eprintln!("new: cannot create {directory}");
         return ExitCode::from(1);
     }
+    let manifest = format!(
+        "schema = 1\nname = \"{name}\"\nversion = \"0.1.0\"\nentry = \"src/main.lana\"\n\n[dependencies]\n"
+    );
     let files = [
-        ("lana.toml", "schema = 1\nname = \"hello-lana\"\nversion = \"0.1.0\"\nentry = \"src/main.lana\"\n\n[dependencies]\n"),
-        ("src/belief.lana", "fn label() { return \"confirmed\"; }\n"),
+        ("lana.toml", manifest.as_str()),
+        ("src/belief.lana", "fn label() {\n    return \"confirmed\";\n}\n"),
         ("src/main.lana", "import \"./belief.lana\" as belief;\n\nprint(belief.label());\n"),
         ("tests/main_test.lana", "import \"../src/belief.lana\" as belief;\n\nassert(belief.label() == \"confirmed\", \"belief label\");\n"),
     ];

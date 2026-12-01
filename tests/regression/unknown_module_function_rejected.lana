@@ -1,0 +1,3 @@
+// A qualified call must name one of the imported module's exports.
+import "./import_math.lana" as math;
+print(math.twise(2));

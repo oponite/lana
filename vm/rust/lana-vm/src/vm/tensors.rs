@@ -1,9 +1,9 @@
-//! Tensor host calls (LIP-004, LIP-027): construction, shape, elementwise,
+//! Tensor host calls (docs/authority/SPEC.md tensor and dtype contracts): construction, shape, elementwise,
 //! reductions, matmul, and device transfer.
 
 use super::*;
 
-/// LIP-027: parse an optional trailing dtype string argument (the last of
+/// docs/authority/SPEC.md dtype contract: parse an optional trailing dtype string argument (the last of
 /// `argc` arguments). Returns `None` for an invalid dtype string; callers must
 /// already have checked argc is 1 or 2.
 fn tensor_optional_dtype(arguments: &[Value], argc: usize) -> Option<TensorDtype> {
@@ -14,6 +14,90 @@ fn tensor_optional_dtype(arguments: &[Value], argc: usize) -> Option<TensorDtype
         return None;
     };
     TensorDtype::from_str(s)
+}
+
+/// D039: a storage-only `u32` tensor reaches only the operations SPEC lists, so
+/// every tensor-computing host call rejects it, and any request for a `u32` result.
+/// `gather` (whose indices reject `u32` themselves) and `concat` copy words exactly (D053).
+pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
+    matches!(
+        host_id,
+        LANA_HOST_TENSOR_ZEROS
+            | LANA_HOST_TENSOR_ONES
+            | LANA_HOST_TENSOR_EYE
+            | LANA_HOST_TENSOR_CAST
+            | LANA_HOST_TENSOR_TRANSPOSE
+            | LANA_HOST_TENSOR_EXP
+            | LANA_HOST_TENSOR_LOG
+            | LANA_HOST_TENSOR_SQRT
+            | LANA_HOST_TENSOR_RELU
+            | LANA_HOST_TENSOR_SOFTMAX
+            | LANA_HOST_TENSOR_LOGSUMEXP
+            | LANA_HOST_TENSOR_ARGMAX
+            | LANA_HOST_TENSOR_COMPARE
+            | LANA_HOST_TENSOR_SELECT
+            | LANA_HOST_CHOLESKY_SOLVE
+            | LANA_HOST_RANDOM_UNIFORM
+            | LANA_HOST_RANDOM_NORMAL
+            | LANA_HOST_TENSOR_ADD
+            | LANA_HOST_TENSOR_SUB
+            | LANA_HOST_TENSOR_MUL
+            | LANA_HOST_TENSOR_DIV
+            | LANA_HOST_TENSOR_MATMUL
+            | LANA_HOST_GPU_MATMUL
+            | LANA_HOST_TENSOR_SUM
+            | LANA_HOST_TENSOR_MEAN
+            | LANA_HOST_TENSOR_MAX
+            | LANA_HOST_TENSOR_MIN
+            | LANA_HOST_TENSOR_COMPLEX
+            | LANA_HOST_DENSITY_OPERATOR
+            | LANA_HOST_POVM
+            | LANA_HOST_CHANNEL
+            | LANA_HOST_OBSERVABLE
+            | LANA_HOST_TENSOR_PRODUCT
+            | LANA_HOST_PARTIAL_TRACE
+            | LANA_HOST_MEASURE_WITH
+            | LANA_HOST_APPLY_TO
+            | LANA_HOST_EXPECT
+            | LANA_HOST_MIX
+            | LANA_HOST_TRACE_DISTANCE
+            | LANA_HOST_IS_SEPARABLE
+            | LANA_HOST_TO_STATE
+            | LANA_HOST_GRAD
+            | LANA_HOST_VJP
+            | LANA_HOST_SGD
+            | LANA_HOST_ADAM
+            | LANA_HOST_TRAIN
+            | LANA_HOST_MCMC
+            | LANA_HOST_VI
+            | LANA_HOST_SMC
+            | LANA_HOST_INFER
+            | LANA_HOST_UPDATE
+            | LANA_HOST_RESUME
+            | LANA_HOST_STATE_TENSOR
+            | LANA_HOST_ROPE
+            | LANA_HOST_ATTENTION
+            | LANA_HOST_TOPK
+    ) && arguments.iter().any(|value| {
+        holds_u32(value, 4) || matches!(&value.kind, ValueKind::String(s) if &**s == "u32")
+    })
+}
+
+/// Whether `value` is, or contains within `depth` arrays or maps, a `u32` tensor.
+// shortcut: stops at depth 4 and skips a container already locked (a cycle); a deeper u32 reaches the numeric path as exact integers.
+pub(super) fn holds_u32(value: &Value, depth: u32) -> bool {
+    match &value.kind {
+        ValueKind::Tensor(t) => t.dtype == TensorDtype::U32,
+        ValueKind::Array(array) if depth > 0 => array
+            .try_lock()
+            .is_ok_and(|array| array.items.iter().any(|item| holds_u32(item, depth - 1))),
+        ValueKind::Map(map) if depth > 0 => map.try_lock().is_ok_and(|map| {
+            map.entries
+                .iter()
+                .any(|entry| holds_u32(&entry.value, depth - 1))
+        }),
+        _ => false,
+    }
 }
 
 impl Vm<'_> {
@@ -153,7 +237,12 @@ impl Vm<'_> {
                 match tensor::tensor_cast(&alloc, t, dtype) {
                     Ok(t) => {
                         *out = Value::tensor(Arc::new(t));
-                        LanaError::Ok
+                        // D060: the cotangent passes through, converted to the input's dtype.
+                        if arguments[0].derivation.is_some() {
+                            self.ad_record(21, &arguments[0], None, -1, out)
+                        } else {
+                            LanaError::Ok
+                        }
                     }
                     Err(error) => error,
                 }
@@ -497,7 +586,7 @@ impl Vm<'_> {
                     return LanaError::Type;
                 };
                 *out = Value::string(Arc::from(if tensor.device == TensorDevice::Metal {
-                    "metal"
+                    crate::metal::backend_name()
                 } else {
                     "cpu"
                 }));
@@ -515,10 +604,9 @@ impl Vm<'_> {
                 else {
                     return LanaError::Type;
                 };
-                let target = match &**device {
-                    "cpu" => TensorDevice::Cpu,
-                    "metal" => TensorDevice::Metal,
-                    _ => return LanaError::InvalidParameters,
+                let target = match crate::metal::parse_device(device) {
+                    Ok(target) => target,
+                    Err(error) => return error,
                 };
                 if target == TensorDevice::Metal {
                     let shared = &token.shared;
@@ -534,23 +622,28 @@ impl Vm<'_> {
                         return LanaError::UnsupportedOperation;
                     }
                 }
-                let result = self.tensor_copy_contiguous(source);
+                // D045: a whole contiguous CPU tensor is uploaded from its own storage, which it
+                // keeps; the result then holds only the device copy.
+                let result = if target == TensorDevice::Metal
+                    && source.device == TensorDevice::Cpu
+                    && tensor::whole_contiguous(source)
+                {
+                    source.try_clone(&self.heap.clone()).map(Arc::new)
+                } else {
+                    self.tensor_copy_contiguous(source)
+                };
                 match result {
                     Ok(mut tensor) => {
                         if target == TensorDevice::Metal {
-                            let charge = match self.heap.reserve(source.data.len()) {
-                                Ok(charge) => charge,
-                                Err(error) => return error,
-                            };
-                            let Some(buffer) = crate::metal::ResidentBuffer::new(&tensor.data)
-                            else {
-                                return LanaError::UnsupportedOperation;
-                            };
                             let tensor_mut =
                                 Arc::get_mut(&mut tensor).expect("new tensor is unique");
-                            tensor_mut.metal_buffer = Some(Arc::new(buffer));
-                            tensor_mut.metal_charge = Some(Arc::new(charge));
                             tensor_mut.device = target;
+                            tensor_mut.device_grants = vec![token.clone()];
+                            if let Err(error) =
+                                tensor::promote_device(&self.heap.clone(), tensor_mut)
+                            {
+                                return error;
+                            }
                         } else {
                             Arc::get_mut(&mut tensor)
                                 .expect("new tensor is unique")
@@ -569,17 +662,15 @@ impl Vm<'_> {
                 let ValueKind::Tensor(source) = &arguments[0].kind else {
                     return LanaError::Type;
                 };
+                // D046: the explicit read reports a failed queued dispatch itself.
+                if let Some(Err(error)) = source.device_buffer.as_ref().map(|b| b.ready()) {
+                    return error;
+                }
                 match self.tensor_copy_contiguous(source) {
                     Ok(mut tensor) => {
                         let tensor_mut = Arc::get_mut(&mut tensor).expect("new tensor is unique");
-                        if let Some(buffer) = &source.metal_buffer {
-                            buffer.copy_into(
-                                Arc::get_mut(&mut tensor_mut.data)
-                                    .expect("new tensor buffer is unique"),
-                            );
-                        }
-                        tensor_mut.metal_buffer = None;
-                        tensor_mut.metal_charge = None;
+                        tensor_mut.device_buffer = None;
+                        tensor_mut.device_charge = None;
                         tensor_mut.device = TensorDevice::Cpu;
                         *out = Value::tensor(tensor);
                         LanaError::Ok
@@ -714,7 +805,7 @@ impl Vm<'_> {
                         Err(error) => error,
                     };
                 }
-                // LIP-027: optional out_dtype: named parameter. Defaults to the
+                // docs/authority/SPEC.md dtype contract: optional out_dtype: named parameter. Defaults to the
                 // input dtype when both match, else the higher-precision operand.
                 let out_dtype = if argc == 3 {
                     let ValueKind::String(s) = &arguments[2].kind else {
@@ -737,26 +828,8 @@ impl Vm<'_> {
                 }
                 LanaError::Ok
             }
-            LANA_HOST_GPU_MATMUL => {
-                if argc != 3 {
-                    return LanaError::Type;
-                }
-                let (ValueKind::Tensor(a), ValueKind::Tensor(b), ValueKind::String(precision)) =
-                    (&arguments[0].kind, &arguments[1].kind, &arguments[2].kind)
-                else {
-                    return LanaError::Type;
-                };
-                if &**precision != "float32" {
-                    return LanaError::Type;
-                }
-                let alloc = self.heap.clone();
-                let t = match tensor::tensor_gpu_matmul(&alloc, a, b) {
-                    Ok(t) => t,
-                    Err(error) => return error,
-                };
-                *out = Value::tensor(Arc::new(t));
-                LanaError::Ok
-            }
+            // D041: retired. The ID stays so old bytecode loads, but it never reaches the GPU.
+            LANA_HOST_GPU_MATMUL => LanaError::Capability,
             LANA_HOST_TENSOR_SUM
             | LANA_HOST_TENSOR_MEAN
             | LANA_HOST_TENSOR_MAX
@@ -839,6 +912,478 @@ impl Vm<'_> {
                     return error;
                 }
                 *out = Value::tensor(Arc::new(t));
+                LanaError::Ok
+            }
+            LANA_HOST_GPTQ_MATMUL => {
+                if argc != 3 && argc != 4 {
+                    return LanaError::Type;
+                }
+                // D047: with slots, qweight and scales may be arrays of per-expert tensors.
+                if argc == 4
+                    && matches!(arguments[1].kind, ValueKind::Array(_))
+                    && matches!(arguments[2].kind, ValueKind::Array(_))
+                {
+                    let (ValueKind::Tensor(x), ValueKind::Tensor(slots)) =
+                        (&arguments[0].kind, &arguments[3].kind)
+                    else {
+                        return LanaError::Type;
+                    };
+                    let mut lists: [Vec<Arc<Tensor>>; 2] = [Vec::new(), Vec::new()];
+                    for (list, argument) in lists.iter_mut().zip(&arguments[1..3]) {
+                        let ValueKind::Array(array) = &argument.kind else {
+                            unreachable!("checked above")
+                        };
+                        // One array at a time: both arguments may be the same array.
+                        let Ok(array) = array.lock() else {
+                            return LanaError::Type;
+                        };
+                        for item in &array.items {
+                            let ValueKind::Tensor(t) = &item.kind else {
+                                return LanaError::Type;
+                            };
+                            list.push(t.clone());
+                        }
+                    }
+                    let q: Vec<&Tensor> = lists[0].iter().map(|t| &**t).collect();
+                    let s: Vec<&Tensor> = lists[1].iter().map(|t| &**t).collect();
+                    if q.is_empty() || s.is_empty() {
+                        return LanaError::InvalidParameters;
+                    }
+                    return match tensor::tensor_gptq_matmul_experts(
+                        &self.heap.clone(),
+                        x,
+                        &q,
+                        &s,
+                        slots,
+                    ) {
+                        Ok(t) => {
+                            *out = Value::tensor(Arc::new(t));
+                            LanaError::Ok
+                        }
+                        Err(error) => error,
+                    };
+                }
+                let mut tensors = [None; 4];
+                for (slot, argument) in tensors.iter_mut().zip(arguments) {
+                    let ValueKind::Tensor(t) = &argument.kind else {
+                        return LanaError::Type;
+                    };
+                    *slot = Some(&**t);
+                }
+                let [Some(x), Some(qweight), Some(scales), slots] = tensors else {
+                    unreachable!("argc checked")
+                };
+                match tensor::tensor_gptq_matmul(&self.heap.clone(), x, qweight, scales, slots) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_AFFINE_MATMUL => {
+                if argc != 4 && argc != 5 {
+                    return LanaError::Type;
+                }
+                // D052: with slots, w, scales, and biases may be arrays of per-expert tensors.
+                if argc == 5
+                    && arguments[1..4]
+                        .iter()
+                        .all(|a| matches!(a.kind, ValueKind::Array(_)))
+                {
+                    let (ValueKind::Tensor(x), ValueKind::Tensor(slots)) =
+                        (&arguments[0].kind, &arguments[4].kind)
+                    else {
+                        return LanaError::Type;
+                    };
+                    let mut lists: [Vec<Arc<Tensor>>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+                    for (list, argument) in lists.iter_mut().zip(&arguments[1..4]) {
+                        let ValueKind::Array(array) = &argument.kind else {
+                            unreachable!("checked above")
+                        };
+                        // One array at a time: arguments may be the same array.
+                        let Ok(array) = array.lock() else {
+                            return LanaError::Type;
+                        };
+                        for item in &array.items {
+                            let ValueKind::Tensor(t) = &item.kind else {
+                                return LanaError::Type;
+                            };
+                            list.push(t.clone());
+                        }
+                    }
+                    let [w, s, b] = lists
+                        .each_ref()
+                        .map(|l| l.iter().map(|t| &**t).collect::<Vec<&Tensor>>());
+                    if w.is_empty() || s.is_empty() || b.is_empty() {
+                        return LanaError::InvalidParameters;
+                    }
+                    return match tensor::tensor_affine_matmul_experts(
+                        &self.heap.clone(),
+                        x,
+                        &w,
+                        &s,
+                        &b,
+                        slots,
+                    ) {
+                        Ok(t) => {
+                            *out = Value::tensor(Arc::new(t));
+                            LanaError::Ok
+                        }
+                        Err(error) => error,
+                    };
+                }
+                let mut tensors = [None; 5];
+                for (slot, argument) in tensors.iter_mut().zip(arguments) {
+                    let ValueKind::Tensor(t) = &argument.kind else {
+                        return LanaError::Type;
+                    };
+                    *slot = Some(&**t);
+                }
+                let [Some(x), Some(w), Some(scales), Some(biases), slots] = tensors else {
+                    unreachable!("argc checked")
+                };
+                match tensor::tensor_affine_matmul(&self.heap.clone(), x, w, scales, biases, slots)
+                {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_CONCAT => {
+                if argc != 3 {
+                    return LanaError::Type;
+                }
+                let (ValueKind::Tensor(a), ValueKind::Tensor(b)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                match tensor::tensor_concat(&self.heap.clone(), a, b, &arguments[2]) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_ROPE => {
+                if argc != 3 {
+                    return LanaError::Type;
+                }
+                let (ValueKind::Tensor(x), ValueKind::Tensor(positions)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                match tensor::tensor_rope(&self.heap.clone(), x, positions, &arguments[2]) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_ATTENTION => {
+                if argc != 4 {
+                    return LanaError::Type;
+                }
+                // D049: keys and values may be arrays of blocks.
+                if matches!(arguments[1].kind, ValueKind::Array(_))
+                    && matches!(arguments[2].kind, ValueKind::Array(_))
+                {
+                    let (ValueKind::Tensor(q), ValueKind::Tensor(positions)) =
+                        (&arguments[0].kind, &arguments[3].kind)
+                    else {
+                        return LanaError::Type;
+                    };
+                    let mut lists: [Vec<Arc<Tensor>>; 2] = [Vec::new(), Vec::new()];
+                    for (list, argument) in lists.iter_mut().zip(&arguments[1..3]) {
+                        let ValueKind::Array(array) = &argument.kind else {
+                            unreachable!("checked above")
+                        };
+                        // One array at a time: both arguments may be the same array.
+                        let Ok(array) = array.lock() else {
+                            return LanaError::Type;
+                        };
+                        for item in &array.items {
+                            let ValueKind::Tensor(t) = &item.kind else {
+                                return LanaError::Type;
+                            };
+                            list.push(t.clone());
+                        }
+                    }
+                    let ks: Vec<&Tensor> = lists[0].iter().map(|t| &**t).collect();
+                    let vs: Vec<&Tensor> = lists[1].iter().map(|t| &**t).collect();
+                    return match tensor::tensor_attention_blocks(
+                        &self.heap.clone(),
+                        q,
+                        &ks,
+                        &vs,
+                        positions,
+                    ) {
+                        Ok(t) => {
+                            *out = Value::tensor(Arc::new(t));
+                            LanaError::Ok
+                        }
+                        Err(error) => error,
+                    };
+                }
+                let (
+                    ValueKind::Tensor(q),
+                    ValueKind::Tensor(k),
+                    ValueKind::Tensor(v),
+                    ValueKind::Tensor(positions),
+                ) = (
+                    &arguments[0].kind,
+                    &arguments[1].kind,
+                    &arguments[2].kind,
+                    &arguments[3].kind,
+                )
+                else {
+                    return LanaError::Type;
+                };
+                match tensor::tensor_attention(&self.heap.clone(), q, k, v, positions) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_RMS_NORM | LANA_HOST_SILU_MUL => {
+                let rms = host_id == LANA_HOST_RMS_NORM;
+                if argc != if rms { 3 } else { 2 } {
+                    return LanaError::Type;
+                }
+                let (ValueKind::Tensor(a), ValueKind::Tensor(b)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                let heap = self.heap.clone();
+                let result = if rms {
+                    tensor::tensor_rms_norm(&heap, a, b, &arguments[2])
+                } else {
+                    tensor::tensor_silu_mul(&heap, a, b)
+                };
+                match result {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_SAFETENSORS_INDEX => {
+                let (1, ValueKind::String(path)) = (argc, &arguments[0].kind) else {
+                    return LanaError::Type;
+                };
+                // A virtual file system holds only text, as for read_tensor.
+                if self.virtual_fs.is_some() {
+                    return LanaError::Io;
+                }
+                match self.safetensors_index(path) {
+                    Ok(index) => {
+                        *out = index;
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_READ_TENSOR => {
+                if argc != 4 {
+                    return LanaError::Type;
+                }
+                let (ValueKind::String(path), ValueKind::String(dtype)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                let dtype = match TensorDtype::from_str(dtype) {
+                    Some(
+                        d @ (TensorDtype::F32
+                        | TensorDtype::F16
+                        | TensorDtype::Bf16
+                        | TensorDtype::U32),
+                    ) => d,
+                    _ => return LanaError::Type,
+                };
+                // A virtual file system holds only text.
+                if self.virtual_fs.is_some() {
+                    return LanaError::Io;
+                }
+                match tensor::tensor_read_file(
+                    &self.heap.clone(),
+                    path,
+                    dtype,
+                    &arguments[2],
+                    &arguments[3],
+                ) {
+                    Ok(t) => {
+                        *out = Value::tensor(Arc::new(t));
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
+            LANA_HOST_TENSOR_CACHE => {
+                if argc != 3 {
+                    return LanaError::Type;
+                }
+                let (
+                    ValueKind::Number(budget),
+                    ValueKind::String(device),
+                    ValueKind::Capability(token),
+                ) = (&arguments[0].kind, &arguments[1].kind, &arguments[2].kind)
+                else {
+                    return LanaError::Type;
+                };
+                if !(budget.fract() == 0.0 && *budget >= 1.0 && *budget <= usize::MAX as f64) {
+                    return LanaError::InvalidParameters;
+                }
+                // D047: the device and token follow to_device.
+                let parsed = match crate::metal::parse_device(device) {
+                    Ok(parsed) => parsed,
+                    Err(error) => return error,
+                };
+                let (device, grants) = match parsed {
+                    TensorDevice::Cpu => (TensorDevice::Cpu, Vec::new()),
+                    TensorDevice::Metal => {
+                        let shared = &token.shared;
+                        let named_gpu = matches!(&shared.base_snapshot.kind, ValueKind::String(name) if &**name == "gpu");
+                        if !named_gpu
+                            || !capability_allows_locked(shared, token, LANA_CAPABILITY_READ)
+                        {
+                            return LanaError::Capability;
+                        }
+                        if !crate::metal::metal_available() {
+                            return LanaError::UnsupportedOperation;
+                        }
+                        (TensorDevice::Metal, vec![token.clone()])
+                    }
+                };
+                let cache = crate::tensor_cache::TensorCache::new(*budget as usize, device, grants);
+                *out = Value {
+                    kind: ValueKind::TensorCache(Arc::new(Mutex::new(cache))),
+                    ..Value::null()
+                };
+                LanaError::Ok
+            }
+            LANA_HOST_CACHE_GET => {
+                if argc != 5 {
+                    return LanaError::Type;
+                }
+                let (ValueKind::TensorCache(cache), ValueKind::String(path)) =
+                    (&arguments[0].kind, &arguments[1].kind)
+                else {
+                    return LanaError::Type;
+                };
+                let dtype_of = |v: &Value| match &v.kind {
+                    ValueKind::String(d) => match TensorDtype::from_str(d) {
+                        Some(
+                            d @ (TensorDtype::F32
+                            | TensorDtype::F16
+                            | TensorDtype::Bf16
+                            | TensorDtype::U32),
+                        ) => Ok(d),
+                        _ => Err(LanaError::Type),
+                    },
+                    _ => Err(LanaError::Type),
+                };
+                // D048: an array of offsets takes arrays of dtypes and shapes and returns an array.
+                let array_form = matches!(arguments[4].kind, ValueKind::Array(_));
+                let mut lists: [Vec<Value>; 3] = Default::default();
+                if array_form {
+                    for (list, argument) in lists.iter_mut().zip(&arguments[2..5]) {
+                        let ValueKind::Array(array) = &argument.kind else {
+                            return LanaError::InvalidParameters;
+                        };
+                        // One array at a time: arguments may be the same array.
+                        let Ok(array) = array.lock() else {
+                            return LanaError::Type;
+                        };
+                        list.extend(array.items.iter().cloned());
+                    }
+                    let n = lists[2].len();
+                    if n == 0 || lists[0].len() != n || lists[1].len() != n {
+                        return LanaError::InvalidParameters;
+                    }
+                } else {
+                    for (list, argument) in lists.iter_mut().zip(&arguments[2..5]) {
+                        list.push(argument.clone());
+                    }
+                }
+                let mut regions = Vec::with_capacity(lists[2].len());
+                for ((dtype, shape), offset) in lists[0].iter().zip(&lists[1]).zip(&lists[2]) {
+                    match dtype_of(dtype) {
+                        Ok(dtype) => regions.push((dtype, shape, offset)),
+                        Err(error) => return error,
+                    }
+                }
+                // A virtual file system holds only text, as for read_tensor.
+                if self.virtual_fs.is_some() {
+                    return LanaError::Io;
+                }
+                let Ok(mut cache) = cache.lock() else {
+                    return LanaError::UnsupportedOperation;
+                };
+                let tensors = match cache.get_many(&self.heap.clone(), path, &regions) {
+                    Ok(tensors) => tensors,
+                    Err(error) => return error,
+                };
+                drop(cache);
+                if !array_form {
+                    *out = Value::tensor(tensors.into_iter().next().expect("one region"));
+                    return LanaError::Ok;
+                }
+                let mut items = match self.allocate_array_items(tensors.len()) {
+                    Ok(items) => items,
+                    Err(error) => return error,
+                };
+                if let Err(error) = items.extend(tensors.into_iter().map(Value::tensor)) {
+                    return error;
+                }
+                *out = Value::array(Arc::new(Mutex::new(match Array::from_buffer(items) {
+                    Ok(array) => array,
+                    Err(error) => return error,
+                })));
+                LanaError::Ok
+            }
+            LANA_HOST_TOPK => {
+                if argc != 2 {
+                    return LanaError::Type;
+                }
+                let ValueKind::Tensor(x) = &arguments[0].kind else {
+                    return LanaError::Type;
+                };
+                let (values, indices) =
+                    match tensor::tensor_topk(&self.heap.clone(), x, &arguments[1]) {
+                        Ok(pair) => pair,
+                        Err(error) => return error,
+                    };
+                let indices = Value::tensor(Arc::new(indices));
+                let mut values = Value::tensor(Arc::new(values));
+                // D061: the values' cotangent returns to the positions the indices picked.
+                if arguments[0].derivation.is_some() {
+                    let error = self.ad_record(22, &arguments[0], Some(&indices), -1, &mut values);
+                    if error != LanaError::Ok {
+                        return error;
+                    }
+                }
+                let mut items = match self.allocate_array_items(2) {
+                    Ok(items) => items,
+                    Err(error) => return error,
+                };
+                if let Err(error) = items.extend([values, indices]) {
+                    return error;
+                }
+                *out = Value::array(Arc::new(Mutex::new(match Array::from_buffer(items) {
+                    Ok(array) => array,
+                    Err(error) => return error,
+                })));
                 LanaError::Ok
             }
             LANA_HOST_TENSOR_COMPLEX => {

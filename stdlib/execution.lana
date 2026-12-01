@@ -1,4 +1,4 @@
-// std/execution — origin-bound webhook plans (LIP-029).
+// std/execution — origin-bound webhook plans (docs/authority/SPEC.md execution contract).
 // Planning is pure. A plan cannot send a request on its own.
 
 fn finite_number(value) {

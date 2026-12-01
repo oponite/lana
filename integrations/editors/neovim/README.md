@@ -12,7 +12,7 @@ require("lana").setup({ cmd = { "/absolute/path/to/lana", "lsp" } })
 
 The current Lana 4.1 server diagnoses saved files and unsaved buffers.
 It also provides hover, completion, definition, references, and rename.
-The plugin checks that the configured executable reports Lana 3.x or 4.x with
+The plugin checks that the configured executable reports Lana 3.0 or later with
 LABC v2-v6 before starting the server.
 
 Run the version-gate regression from the repository root:

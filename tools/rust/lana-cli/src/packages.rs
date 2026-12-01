@@ -55,7 +55,7 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
         }
     })
 }
-fn name(value: &str) -> bool {
+pub(crate) fn name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 100
         && value != "."

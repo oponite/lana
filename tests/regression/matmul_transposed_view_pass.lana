@@ -1,0 +1,11 @@
+// Views whose row stride is shorter than a row are packed before BLAS.
+let a = tensor([[1.0, 2.0]]);
+let b = tensor([[0.5], [-0.3]]);
+let inner = matmul(transpose(b), transpose(a));
+let outer = matmul(tensor([[1.0], [2.0]]), transpose(b));
+assert(inner[0, 0] > -0.1000001, "inner"); assert(inner[0, 0] < -0.0999999, "inner");
+assert(outer[1, 1] > -0.6000001, "outer"); assert(outer[1, 1] < -0.5999999, "outer");
+fn f(w) { return sum(matmul(w, tensor([[0.5], [-0.3]]))); }
+let g = grad(f, tensor([[0.9, 0.1], [-0.2, 0.8]]));
+assert(g[0, 0] == 0.5, "grad 00"); assert(g[1, 1] == -0.3, "grad 11");
+print("MATMUL_TRANSPOSED_PASS");

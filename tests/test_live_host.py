@@ -8,7 +8,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = Path(sys.argv[1]).resolve()
-SOURCE = ROOT / "examples/live.lana"
+SOURCE_TEXT = '''let source = live_register("source", information(possibility([1, 2, 3])));
+let doubled = live_register("doubled", source * 2);
+let other = live_register("other", information(possibility([10, 20])));
+print("LIVE_READY");
+'''
 sys.path.insert(0, str(ROOT / "integrations/python/src"))
 from lana_integrations import Lana  # noqa: E402
 
@@ -19,8 +23,10 @@ def check(result):
 
 
 with tempfile.TemporaryDirectory() as directory:
+    source = Path(directory) / "live.lana"
+    source.write_text(SOURCE_TEXT, encoding="utf-8")
     labc = Path(directory) / "live.labc"
-    subprocess.run([CLI, "compile", SOURCE, "-o", labc], check=True, capture_output=True, text=True)
+    subprocess.run([CLI, "compile", source, "-o", labc], check=True, capture_output=True, text=True)
 
     with subprocess.Popen([CLI, "bridge-worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as worker:
@@ -29,7 +35,7 @@ with tempfile.TemporaryDirectory() as directory:
             worker.stdin.flush()
             return json.loads(worker.stdout.readline())
 
-        started = send("start_live", path=str(SOURCE))
+        started = send("start_live", path=str(source))
         first = check(started)["handle"]
         assert started["stdout"] == "LIVE_READY\n"
         second = check(send("start_live_labc", path=str(labc)))["handle"]
@@ -52,7 +58,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert send("inspect_live", handle=first, name="source")["error"]["code"] == "LANA_ERR_NOT_FOUND"
         worker.stdin.close()
 
-    with subprocess.Popen([CLI, "live", SOURCE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen([CLI, "live", source], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8", bufsize=1) as session:
         first = check(json.loads(session.stdout.readline()))["handle"]
 
@@ -71,7 +77,7 @@ with tempfile.TemporaryDirectory() as directory:
         session.stdin.flush()
 
     with Lana(executable=CLI) as lana:
-        started = lana.start_live(SOURCE)
+        started = lana.start_live(source)
         assert started.ok and started.stdout == "LIVE_READY\n", started
         handle = started.value["handle"]
         assert lana.observe_live(handle, "source", {"tag": "possibility", "dependency_id": "1",
@@ -81,8 +87,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert lana.inspect_live(handle, "source").error["code"] == "LANA_ERR_NOT_FOUND"
 
     with Lana(executable=CLI) as first_worker, Lana(executable=CLI) as second_worker:
-        first = first_worker.start_live(SOURCE).value["handle"]
-        second = second_worker.start_live(SOURCE).value["handle"]
+        first = first_worker.start_live(source).value["handle"]
+        second = second_worker.start_live(source).value["handle"]
         assert first != second
         assert second_worker.inspect_live(first, "source").error["code"] == "LANA_ERR_NOT_FOUND"
 

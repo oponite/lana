@@ -1,0 +1,13 @@
+// This reader constructs no laws: all Information comes from the reopened store.
+store_open(args()[0]);
+let values = dataset_values(dataset_snapshot("q", null));
+if (args()[1] == "sample_possibility") {
+    print(sample_value(sample(values[0].choices)));
+}
+let draws = array_new(0);
+let i = 0;
+while (i < 128) {
+    array_push(draws, sample_value(sample(values[0].value)));
+    i = i + 1;
+}
+print(json_stringify(draws));

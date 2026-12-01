@@ -19,7 +19,9 @@ from .evidence import validate_evidence
 
 SCHEMA_VERSION = 1
 DEFAULT_TIMEOUT_SECONDS = 30.0
-_VERSION_PATTERN = re.compile(r"^Lana ([34]\.\d+\.\d+) \(LABC v([2-6]),")
+# Lana 3.0 or later: a MAJOR release changes semantics or LABC loading (VERSIONING.md), not this
+# protocol, and the LABC range below is what the bridge actually depends on.
+_VERSION_PATTERN = re.compile(r"^Lana ((?:[3-9]|[1-9]\d+)\.\d+\.\d+) \(LABC v([2-6]),")
 _USIZE_MAX = (1 << (8 * struct.calcsize("P"))) - 1
 
 
@@ -122,7 +124,7 @@ class BridgeRunner:
         if completed.returncode != 0 or match is None:
             detail = output or completed.stderr.strip() or "no version output"
             raise LanaCompatibilityError(
-                f"expected Lana 3.x or 4.x with supported LABC; got: {detail}"
+                f"expected Lana 3.0 or later with LABC v2-v6; got: {detail}"
             )
         self.labc_version = int(match.group(2))
         return match.group(1)

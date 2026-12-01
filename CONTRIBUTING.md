@@ -56,7 +56,7 @@ python3 tests/run.py --no-build --filter 'bootstrap|local_install'
 
 Add source regressions to `tests/regression/` and register them in
 `tests/cases.json`. The bootstrap check compares two compiler outputs with the
-checked assembly. Its limits are 512 MiB and 50,000,000 instructions (LIP-034).
+checked assembly. Its limits are 512 MiB and 50,000,000 instructions (D035).
 
 Published LABC v1-v2 bytecode and assembly fixtures are checked by
 `lana_legacy_bytecode` in `tests/run.py`. Rust loader fuzzing lives in `fuzz/`.
@@ -118,14 +118,16 @@ directory. Test-only binaries never replace the normal installation.
 Release CI checks archive digests and runs both installed macOS slices after
 extraction. It also rebuilds source archives in a clean directory. Signing and
 notarization remain deferred. Release acceptance requires the gates in
-[AGENTS.md](AGENTS.md) and the [release checklist](docs/dev/RELEASE_CHECKLIST.md).
-Branch protection uses the check names in
-[.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md).
+[AGENTS.md](AGENTS.md) and the [release checklist](docs/maintainers/RELEASE_CHECKLIST.md).
+Required branch-protection check contexts come from the live repository ruleset.
+Workflow job names are implementation evidence, not ruleset authority.
 
 ## Change process
 
-1. Language, bytecode, or VM changes require an accepted LIP (`docs/lip/`).
-2. Bug fixes, documentation, and tooling do not.
+1. Update the highest applicable authority before intentionally changing the
+   language, compiler contract, bytecode, or VM behavior.
+2. Record implemented design decisions in `DECISIONS.md` when their rationale
+   or compatibility boundary is not already clear from the authority document.
 3. Every source, bytecode, compiler, or VM change requires focused regression
    coverage.
 
@@ -139,6 +141,6 @@ Prefer existing patterns before adding dependencies.
 
 ## References
 
-- [Governance](GOVERNANCE.md)
-- [Versioning](VERSIONING.md)
-- [LIP process](docs/lip/README.md)
+- [Governance](docs/maintainers/GOVERNANCE.md)
+- [Versioning](docs/maintainers/VERSIONING.md)
+- [Implemented decisions](docs/maintainers/DECISIONS.md)

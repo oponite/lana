@@ -1,0 +1,9 @@
+// A number on the left of - and / keeps its operand order.
+let x = tensor([0.5, -0.25]);
+let a = 1.0 - x;
+let b = 2.0 / x;
+assert(a[0] == 0.5, "1 - x [0]"); assert(a[1] == 1.25, "1 - x [1]");
+assert(b[0] == 4.0, "2 / x [0]"); assert(b[1] == -8.0, "2 / x [1]");
+let c = x - 1.0;
+assert(c[0] == -0.5, "x - 1 unchanged");
+print("TENSOR_SCALAR_LEFT_PASS");
