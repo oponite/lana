@@ -42,6 +42,9 @@ Autodiff and tensor correctness.
   Gradients and trained parameters stay on the GPU and match the CPU within
   `1e-4`. Several reverse rules previously failed with
   `LANA_ERR_INVALID_PARAMETERS`, and `train` failed with `LANA_ERR_CAPABILITY`.
+- GPU training keeps gradients, optimizer state, and step history on the GPU
+  (D063). Ten `sgd` steps on a 1024x1024 layer take 0.076 s, from 0.76 s.
+  Gather, indexing, and `topk` gradients still compute on the CPU.
 - A call to an undefined function is a compile error (`unknown function foo`).
   It previously compiled and failed with `LANA_ERR_FORMAT` only when the call
   ran, so a call on a path that never ran went unnoticed; such programs no longer

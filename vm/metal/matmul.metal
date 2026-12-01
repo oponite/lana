@@ -25,7 +25,7 @@ kernel void sgemm(const device float* A [[buffer(0)]],
 }
 
 // Match Rust f64::max for NaN and signed zero.
-// op uses the tensor_unary_math codes: 0 exp, 2 sqrt, 3 relu. Rejections mirror the host's f64 checks.
+// op uses the tensor_unary_math codes: 0 exp, 2 sqrt, 3 relu, 4 step (relu's mask, D063). Rejections mirror the host's f64 checks.
 kernel void resident_unary(const device float* x [[buffer(0)]], device float* y [[buffer(1)]], constant uint& n [[buffer(2)]], device atomic_uint* status [[buffer(3)]], constant uint& op [[buffer(4)]], uint i [[thread_position_in_grid]]) {
     if (i >= n) { return; }
     float v = x[i];
@@ -38,6 +38,11 @@ kernel void resident_unary(const device float* x [[buffer(0)]], device float* y 
         // Bitwise sign test: a negative subnormal fails on the host although FTZ would make it -0 here.
         reject = isnan(v) || isinf(v) || as_type<uint>(v) > 0x80000000u;
         y[i] = precise::sqrt(v);
+    } else if (op == 4) {
+        // Bitwise: a positive subnormal counts as positive, as on the host, despite FTZ.
+        uint b = as_type<uint>(v);
+        reject = isnan(v);
+        y[i] = (b != 0u && b <= 0x7f800000u) ? 1.0f : 0.0f;
     } else {
         y[i] = fmax(v, 0.0f);
         reject = !isfinite(y[i]);

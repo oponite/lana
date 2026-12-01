@@ -1151,6 +1151,17 @@ pub fn tensor_reshape(
     shape_value: &Value,
 ) -> Result<Value, LanaError> {
     let shape = tensor_shape_from_array(alloc, shape_value)?;
+    Ok(Value::tensor(Arc::new(tensor_reshape_dims(
+        alloc, source, &shape,
+    )?)))
+}
+
+/// `tensor_reshape` with the shape as dimensions.
+pub fn tensor_reshape_dims(
+    alloc: &crate::heap::Heap,
+    source: &Tensor,
+    shape: &[usize],
+) -> Result<Tensor, LanaError> {
     let count = shape
         .iter()
         .try_fold(1usize, |n, d| n.checked_mul(*d))
@@ -1166,11 +1177,9 @@ pub fn tensor_reshape(
         for axis in (1..shape.len()).rev() {
             strides[axis - 1] = strides[axis] * shape[axis];
         }
-        return Ok(Value::tensor(Arc::new(
-            source.view(alloc, &shape, &strides, 0)?,
-        )));
+        return source.view(alloc, shape, &strides, 0);
     }
-    let mut result = tensor_new_dtype(alloc, shape.len(), &shape, source.dtype)?;
+    let mut result = tensor_new_dtype(alloc, shape.len(), shape, source.dtype)?;
     result.is_state = source.is_state;
     inherit_device(&mut result, &[source])?;
     for linear in 0..count {
@@ -1188,7 +1197,7 @@ pub fn tensor_reshape(
         tensor_set_imag(&mut result, linear, tensor_get_imag(source, index));
     }
     promote_device(alloc, &mut result)?;
-    Ok(Value::tensor(Arc::new(result)))
+    Ok(result)
 }
 
 pub fn tensor_transpose(alloc: &crate::heap::Heap, source: &Tensor) -> Result<Value, LanaError> {
@@ -1245,7 +1254,10 @@ fn copied_or<'t>(copies: &'t [Option<Tensor>], tensors: &[&'t Tensor]) -> Vec<&'
 /// one strided-copy kernel into a new contiguous device tensor, so the caller's device path takes
 /// it instead of reading the view element by element on the host. `None` when `t` needs no copy:
 /// it is not a device view, or its sizes exceed the kernel's u32 indexing.
-fn device_view_copy(alloc: &crate::heap::Heap, t: &Tensor) -> Result<Option<Tensor>, LanaError> {
+pub(crate) fn device_view_copy(
+    alloc: &crate::heap::Heap,
+    t: &Tensor,
+) -> Result<Option<Tensor>, LanaError> {
     if t.device != TensorDevice::Metal
         || t.device_buffer.is_none()
         || t.is_complex
@@ -1391,13 +1403,18 @@ pub fn tensor_unary_math(
     inherit_device(&mut result, &[source])?;
     for i in 0..tensor_element_count(source) {
         let value = tensor_get_real(source, logical_index(source, i));
-        if (operation == 1 && value <= 0.0) || (operation == 2 && value < 0.0) {
+        if (operation == 1 && value <= 0.0)
+            || (operation == 2 && value < 0.0)
+            || (operation == 4 && value.is_nan())
+        {
             return Err(LanaError::InvalidParameters);
         }
         let computed = match operation {
             0 => value.exp(),
             1 => value.ln(),
             2 => value.sqrt(),
+            // D063: relu's mask, internal to the reverse rule.
+            4 => (value > 0.0) as u8 as f64,
             _ => value.max(0.0),
         };
         if !computed.is_finite() {
@@ -3304,6 +3321,56 @@ pub fn tensor_negate(alloc: &crate::heap::Heap, t: &Tensor) -> Result<Tensor, La
     Ok(r)
 }
 
+/// D063: `t` broadcast to `shape` (numpy rules), materialized on `t`'s device through a
+/// stride-0 view.
+pub(crate) fn tensor_broadcast_to(
+    alloc: &crate::heap::Heap,
+    t: &Tensor,
+    shape: &[usize],
+) -> Result<Tensor, LanaError> {
+    if t.ndim > shape.len() {
+        return Err(LanaError::InvalidParameters);
+    }
+    let lead = shape.len() - t.ndim;
+    let mut strides = vec![0usize; shape.len()];
+    for axis in 0..t.ndim {
+        let size = t.shape[axis];
+        if size != 1 && size != shape[lead + axis] {
+            return Err(LanaError::InvalidParameters);
+        }
+        strides[lead + axis] = if size == 1 { 0 } else { t.strides[axis] };
+    }
+    let view = t.view(alloc, shape, &strides, t.offset)?;
+    match device_view_copy(alloc, &view)? {
+        Some(copy) => Ok(copy),
+        None => Ok(view),
+    }
+}
+
+/// D063: a cotangent reduced over `axis` (or all axes when `axis < 0`) reshaped back to
+/// `like`'s rank with that axis kept as 1, ready to broadcast.
+pub(crate) fn tensor_keepdim(
+    alloc: &crate::heap::Heap,
+    g: &Tensor,
+    like: &Tensor,
+    axis: i32,
+) -> Result<Tensor, LanaError> {
+    let shape: Vec<usize> = (0..like.ndim)
+        .map(|i| {
+            if axis < 0 || i == axis as usize {
+                1
+            } else {
+                like.shape[i]
+            }
+        })
+        .collect();
+    let g = match device_view_copy(alloc, g)? {
+        Some(copy) => copy,
+        None => g.try_clone(alloc)?,
+    };
+    tensor_reshape_dims(alloc, &g, &shape)
+}
+
 /// Sum `g` over the broadcast dimensions so the result has `target`'s shape,
 /// mirroring `tensor_unbroadcast`. `g` is a contiguous base tensor; `target`
 /// supplies only its shape.
@@ -3312,6 +3379,30 @@ pub fn tensor_unbroadcast(
     g: &Tensor,
     target: &Tensor,
 ) -> Result<Tensor, LanaError> {
+    if g.shape == target.shape {
+        return g.try_clone(alloc);
+    }
+    // D063: a device cotangent sums its broadcast axes on the device.
+    if g.device != TensorDevice::Cpu {
+        let axis_sum = |t: &Tensor, axis: usize| -> Result<Tensor, LanaError> {
+            match tensor_reduce_axis(alloc, t, 0, &Value::number(axis as f64))?.kind {
+                ValueKind::Tensor(r) => r.try_clone(alloc),
+                _ => Err(LanaError::Type),
+            }
+        };
+        let mut r = g.try_clone(alloc)?;
+        for _ in 0..g.ndim - target.ndim {
+            r = axis_sum(&r, 0)?;
+        }
+        for axis in (0..target.ndim).rev() {
+            if target.shape[axis] == 1 && r.shape[axis] != 1 {
+                let mut shape = r.shape.clone();
+                shape[axis] = 1;
+                r = tensor_reshape_dims(alloc, &axis_sum(&r, axis)?, &shape)?;
+            }
+        }
+        return Ok(r);
+    }
     let out_ndim = target.ndim;
     let mut r = tensor_new(alloc, out_ndim, &target.shape, false)?;
     let total = tensor_element_count(g);
@@ -5330,6 +5421,38 @@ mod resident_tests {
             panic!("tensor expected")
         };
         assert_eq!(tensor_get_real(&relu, 0), 0.);
+    }
+    #[test]
+    fn resident_step_matches_host() {
+        let heap = crate::heap::Heap::new(1024 * 1024);
+        for value in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -0.0,
+            0.0,
+            -3.,
+            2.,
+            1e-40,
+        ] {
+            let mut input = tensor_new_dtype(&heap, 2, &[1, 1], TensorDtype::F32).unwrap();
+            tensor_set_real(&mut input, 0, value);
+            let reference = tensor_unary_math(&heap, &input, 4);
+            input.device = TensorDevice::Metal;
+            input.device_grants = vec![test_grant()];
+            promote_device(&heap, &mut input).unwrap();
+            let actual = settled(tensor_unary_math(&heap, &input, 4));
+            match (reference, actual) {
+                (Ok(a), Ok(b)) => {
+                    let (ValueKind::Tensor(a), ValueKind::Tensor(b)) = (a.kind, b.kind) else {
+                        panic!()
+                    };
+                    assert_eq!(tensor_get_real(&a, 0), tensor_get_real(&b, 0), "{value}");
+                }
+                (Err(a), Err(b)) => assert_eq!(a, b),
+                _ => panic!("CPU/GPU mismatch for {value}"),
+            }
+        }
     }
     #[test]
     fn resident_relu_special_values_and_view() {

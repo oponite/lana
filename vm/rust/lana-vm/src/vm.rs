@@ -3276,6 +3276,48 @@ impl<'a> Vm<'a> {
             Some(d) if d != TensorDtype::Complex => d,
             _ => TensorDtype::F64,
         };
+        // D063: a device cotangent accumulates on the device, in its value's dtype.
+        let on_device = seed.device != TensorDevice::Cpu
+            || node
+                .ad_grad
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|g| g.device != TensorDevice::Cpu);
+        if on_device && !seed.is_complex {
+            let mut contribution = match if seed.dtype == dtype {
+                seed.try_clone(&self.heap)
+            } else {
+                tensor::tensor_cast(&self.heap, seed, dtype)
+            } {
+                Ok(t) => t,
+                Err(error) => return error,
+            };
+            let mut guard = node.ad_grad.lock().unwrap();
+            let sum = match guard.take() {
+                // The rules index a cotangent as contiguous, so a device view is copied first.
+                None => tensor::device_view_copy(&self.heap, &contribution)
+                    .map(|copy| copy.unwrap_or(contribution)),
+                Some(mut total) => {
+                    let placed = if total.device == TensorDevice::Cpu {
+                        self.ad_place(&total, &contribution).map(|t| total = t)
+                    } else {
+                        self.ad_place(&contribution, &total)
+                            .map(|t| contribution = t)
+                    };
+                    placed.and_then(|_| {
+                        tensor::tensor_elementwise(&self.heap, &total, &contribution, 0)
+                    })
+                }
+            };
+            return match sum {
+                Ok(t) => {
+                    *guard = Some(t);
+                    LanaError::Ok
+                }
+                Err(error) => error,
+            };
+        }
         {
             let mut guard = node.ad_grad.lock().unwrap();
             if guard.is_none() {
@@ -3295,6 +3337,149 @@ impl<'a> Vm<'a> {
             }
         }
         LanaError::Ok
+    }
+
+    /// D063: the reverse rules for a device cotangent, as device tensor operations. `None`
+    /// leaves the rule to the CPU path (gather, indexing, topk, STATE rules, 1-D matmul).
+    fn ad_propagate_device(
+        &mut self,
+        node: &Arc<Derivation>,
+        seed: &Tensor,
+    ) -> Option<Result<(), LanaError>> {
+        let a = node.ad_a.as_ref()?;
+        if a.device != seed.device || a.dtype != seed.dtype || seed.is_complex {
+            return None;
+        }
+        let heap = self.heap.clone();
+        let h = &heap;
+        let value_tensor = |v: Result<Value, LanaError>| -> Result<Tensor, LanaError> {
+            match v?.kind {
+                ValueKind::Tensor(t) => t.try_clone(h),
+                _ => Err(LanaError::Type),
+            }
+        };
+        let mul = |x: &Tensor, y: &Tensor| tensor::tensor_elementwise(h, x, y, 2);
+        let axis_value = Value::number(node.ad_axis as f64);
+        let rule = || -> Result<(Option<Tensor>, Option<Tensor>), LanaError> {
+            Ok(match node.ad_op {
+                0..=3 => {
+                    let b = node.ad_b.as_ref().ok_or(LanaError::Type)?;
+                    let (ga, gb) = match node.ad_op {
+                        0 => (seed.try_clone(h)?, seed.try_clone(h)?),
+                        1 => (
+                            seed.try_clone(h)?,
+                            tensor::tensor_elementwise_scalar(h, seed, -1.0, 2, false)?,
+                        ),
+                        2 => (mul(seed, b)?, mul(seed, a)?),
+                        _ => {
+                            let ga = tensor::tensor_elementwise(h, seed, b, 3)?;
+                            let gb = tensor::tensor_elementwise(h, &mul(seed, a)?, &mul(b, b)?, 3)?;
+                            (
+                                ga,
+                                tensor::tensor_elementwise_scalar(h, &gb, -1.0, 2, false)?,
+                            )
+                        }
+                    };
+                    let ga = match node.ad_a_deriv {
+                        Some(_) => Some(tensor::tensor_unbroadcast(h, &ga, a)?),
+                        None => None,
+                    };
+                    let gb = match node.ad_b_deriv {
+                        Some(_) => Some(tensor::tensor_unbroadcast(h, &gb, b)?),
+                        None => None,
+                    };
+                    (ga, gb)
+                }
+                4 if a.ndim >= 2 && node.ad_b.as_ref().is_some_and(|b| b.ndim >= 2) => {
+                    return Err(LanaError::Ok)
+                }
+                5 | 6 => {
+                    let n = if node.ad_axis < 0 {
+                        tensor::tensor_element_count(a)
+                    } else {
+                        a.shape[node.ad_axis as usize]
+                    };
+                    let kept = tensor::tensor_keepdim(h, seed, a, node.ad_axis)?;
+                    let mut ga = tensor::tensor_broadcast_to(h, &kept, &a.shape)?;
+                    if node.ad_op == 6 {
+                        ga = tensor::tensor_elementwise_scalar(h, &ga, 1.0 / n as f64, 2, false)?;
+                    }
+                    (Some(ga), None)
+                }
+                10 => {
+                    let g = match tensor::device_view_copy(h, seed)? {
+                        Some(copy) => copy,
+                        None => seed.try_clone(h)?,
+                    };
+                    (Some(tensor::tensor_reshape_dims(h, &g, &a.shape)?), None)
+                }
+                11 if seed.ndim >= 2 => (Some(tensor::tensor_transpose_last_two(h, seed)?), None),
+                12 => (
+                    Some(mul(
+                        seed,
+                        &value_tensor(tensor::tensor_unary_math(h, a, 0))?,
+                    )?),
+                    None,
+                ),
+                13 => (Some(tensor::tensor_elementwise(h, seed, a, 3)?), None),
+                14 => {
+                    let root = value_tensor(tensor::tensor_unary_math(h, a, 2))?;
+                    let g = tensor::tensor_elementwise(h, seed, &root, 3)?;
+                    (
+                        Some(tensor::tensor_elementwise_scalar(h, &g, 0.5, 2, false)?),
+                        None,
+                    )
+                }
+                15 => (
+                    Some(mul(
+                        seed,
+                        &value_tensor(tensor::tensor_unary_math(h, a, 4))?,
+                    )?),
+                    None,
+                ),
+                16 => {
+                    let s =
+                        value_tensor(tensor::tensor_softmax_like(h, a, Some(&axis_value), false))?;
+                    let dot = value_tensor(tensor::tensor_reduce_axis(
+                        h,
+                        &mul(seed, &s)?,
+                        0,
+                        &axis_value,
+                    ))?;
+                    let dot = tensor::tensor_keepdim(h, &dot, a, node.ad_axis)?;
+                    (
+                        Some(mul(&s, &tensor::tensor_elementwise(h, seed, &dot, 1)?)?),
+                        None,
+                    )
+                }
+                17 => {
+                    let s =
+                        value_tensor(tensor::tensor_softmax_like(h, a, Some(&axis_value), false))?;
+                    let kept = tensor::tensor_keepdim(h, seed, a, node.ad_axis)?;
+                    (Some(mul(&s, &kept)?), None)
+                }
+                _ => return Err(LanaError::Ok),
+            })
+        };
+        let (ga, gb) = match rule() {
+            Ok(pair) => pair,
+            // Not a device rule: the CPU path handles it.
+            Err(LanaError::Ok) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        if let (Some(g), Some(d)) = (ga, &node.ad_a_deriv) {
+            let error = self.ad_accumulate(d, &g, Some(a.dtype));
+            if error != LanaError::Ok {
+                return Some(Err(error));
+            }
+        }
+        if let (Some(g), Some(d), Some(b)) = (gb, &node.ad_b_deriv, &node.ad_b) {
+            let error = self.ad_accumulate(d, &g, Some(b.dtype));
+            if error != LanaError::Ok {
+                return Some(Err(error));
+            }
+        }
+        Some(Ok(()))
     }
 
     /// Apply `node`'s reverse-mode rule to its total output cotangent `seed`,
@@ -3327,6 +3512,14 @@ impl<'a> Vm<'a> {
             }
             _ => seed,
         };
+        if seed.device != TensorDevice::Cpu {
+            if let Some(result) = self.ad_propagate_device(node, seed) {
+                return match result {
+                    Ok(()) => LanaError::Ok,
+                    Err(error) => error,
+                };
+            }
+        }
         match node.ad_op {
             0..=3 => {
                 let a = node.ad_a.as_ref().unwrap();
@@ -4182,22 +4375,31 @@ impl<'a> Vm<'a> {
             }
         };
         let count = tensor::tensor_element_count(&grad);
-        for e in 0..count {
-            if !tensor_get_real(&grad, e).is_finite() || !tensor_get_imag(&grad, e).is_finite() {
-                return LanaError::InvalidParameters;
-            }
-        }
-        let mut result_tensor = {
-            let alloc = self.heap.clone();
-            match tensor::tensor_new_dtype(&alloc, grad.ndim, &grad.shape, grad.dtype) {
-                Ok(t) => t,
+        let mut result_tensor = if grad.device != TensorDevice::Cpu {
+            // D063: a device gradient stays where it is, checked by one reduction.
+            match self.device_all_finite(&grad) {
+                Ok(true) => grad,
+                Ok(false) => return LanaError::InvalidParameters,
                 Err(error) => return error,
             }
-        };
-        {
-            let data = Arc::get_mut(&mut result_tensor.data).unwrap();
+        } else {
+            for e in 0..count {
+                if !tensor_get_real(&grad, e).is_finite() || !tensor_get_imag(&grad, e).is_finite()
+                {
+                    return LanaError::InvalidParameters;
+                }
+            }
+            let mut copy = {
+                let alloc = self.heap.clone();
+                match tensor::tensor_new_dtype(&alloc, grad.ndim, &grad.shape, grad.dtype) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                }
+            };
+            let data = Arc::get_mut(&mut copy.data).unwrap();
             data.copy_from_slice(&grad.data[..count * tensor::tensor_elem_bytes(&grad)]);
-        }
+            copy
+        };
         let mut leaf_value = Value::tensor(leaf.ad_a.as_ref().unwrap().clone());
         leaf_value.derivation = Some(leaf.clone());
         self.derivation_sequence += 1;
@@ -4355,6 +4557,116 @@ impl<'a> Vm<'a> {
         host.device = TensorDevice::Cpu;
         let host = self.ad_place(t, &host)?;
         Ok(Arc::new(self.ad_place(&host, t)?))
+    }
+
+    /// D063: whether every element of a device tensor is finite, by one device reduction
+    /// (`sum(t * 0)` is NaN exactly when an element is NaN or infinite) and one scalar read.
+    fn device_all_finite(&self, t: &Tensor) -> Result<bool, LanaError> {
+        // An axis sum reduces on the device; a whole-tensor sum to a number stays on the host (D044).
+        let zeroed = tensor::tensor_elementwise_scalar(&self.heap, t, 0.0, 2, false)?;
+        let flat = tensor::tensor_reshape_dims(
+            &self.heap,
+            &zeroed,
+            &[tensor::tensor_element_count(&zeroed)],
+        )?;
+        let axis = Value::number(0.0);
+        Ok(
+            match tensor::tensor_reduce_axis(&self.heap, &flat, 0, &axis)?.kind {
+                ValueKind::Number(n) => n.is_finite(),
+                ValueKind::Tensor(s) => tensor_get_real(&s, s.offset).is_finite(),
+                _ => false,
+            },
+        )
+    }
+
+    /// A training-history copy: a device tensor is immutable and is kept by reference (D063).
+    fn train_snapshot(&mut self, t: &Tensor) -> Result<Arc<Tensor>, LanaError> {
+        if t.device != TensorDevice::Cpu {
+            return Ok(Arc::new(t.try_clone(&self.heap)?));
+        }
+        self.tensor_copy_contiguous(t)
+    }
+
+    /// D063: add one example's gradient to the device batch gradient.
+    fn train_device_add(
+        &self,
+        total: Option<Tensor>,
+        grad: &Tensor,
+        params: &Tensor,
+    ) -> Result<Tensor, LanaError> {
+        let grad = if grad.device == params.device {
+            grad.try_clone(&self.heap)?
+        } else {
+            self.ad_place(grad, params)?
+        };
+        match total {
+            None => Ok(grad),
+            Some(total) => tensor::tensor_elementwise(&self.heap, &total, &grad, 0),
+        }
+    }
+
+    /// D063: one `sgd` or `adam` step on device parameters, as device tensor operations,
+    /// with the same formulas as the CPU loops. Optimizer state moves to the device on first use.
+    #[allow(clippy::too_many_arguments)]
+    fn train_device_update(
+        &self,
+        o: &crate::value::Optimizer,
+        params: &Tensor,
+        batch_grad: Option<&Tensor>,
+        m: &mut Option<Arc<Tensor>>,
+        v: &mut Option<Arc<Tensor>>,
+        velocity: &mut Option<Arc<Tensor>>,
+        adam_t: &mut usize,
+    ) -> Result<Tensor, LanaError> {
+        let h = &self.heap;
+        let g = batch_grad.ok_or(LanaError::InvalidParameters)?;
+        if !self.device_all_finite(g)? {
+            return Err(LanaError::InvalidParameters);
+        }
+        let scale = |t: &Tensor, s: f64| tensor::tensor_elementwise_scalar(h, t, s, 2, false);
+        let op = |x: &Tensor, y: &Tensor, code: u32| tensor::tensor_elementwise(h, x, y, code);
+        let state = |s: &Option<Arc<Tensor>>| -> Result<Option<Tensor>, LanaError> {
+            match s {
+                Some(t) if t.device == TensorDevice::Cpu => Ok(Some(self.ad_place(t, params)?)),
+                Some(t) => Ok(Some(t.try_clone(h)?)),
+                None => Ok(None),
+            }
+        };
+        if &*o.name == "adam" {
+            *adam_t += 1;
+            let bc1 = 1.0 - o.beta1.powf(*adam_t as f64);
+            let bc2 = 1.0 - o.beta2.powf(*adam_t as f64);
+            let gm = scale(g, 1.0 - o.beta1)?;
+            let new_m = match state(m)? {
+                Some(prev) => op(&scale(&prev, o.beta1)?, &gm, 0)?,
+                None => gm,
+            };
+            let gv = scale(&op(g, g, 2)?, 1.0 - o.beta2)?;
+            let new_v = match state(v)? {
+                Some(prev) => op(&scale(&prev, o.beta2)?, &gv, 0)?,
+                None => gv,
+            };
+            let root = match tensor::tensor_unary_math(h, &scale(&new_v, 1.0 / bc2)?, 2)?.kind {
+                ValueKind::Tensor(r) => r.try_clone(h)?,
+                _ => return Err(LanaError::Type),
+            };
+            let denom = tensor::tensor_elementwise_scalar(h, &root, o.epsilon, 0, false)?;
+            let step = scale(&op(&scale(&new_m, 1.0 / bc1)?, &denom, 3)?, o.learning_rate)?;
+            *m = Some(Arc::new(new_m));
+            *v = Some(Arc::new(new_v));
+            op(params, &step, 1)
+        } else if o.momentum != 0.0 {
+            let lg = scale(g, o.learning_rate)?;
+            let new_velocity = match state(velocity)? {
+                Some(prev) => op(&scale(&prev, o.momentum)?, &lg, 1)?,
+                None => scale(&lg, -1.0)?,
+            };
+            let next = op(params, &new_velocity, 0)?;
+            *velocity = Some(Arc::new(new_velocity));
+            Ok(next)
+        } else {
+            op(params, &scale(g, o.learning_rate)?, 1)
+        }
     }
 
     fn tensor_copy_contiguous(&mut self, t: &Tensor) -> Result<Arc<Tensor>, LanaError> {
@@ -4628,6 +4940,10 @@ impl<'a> Vm<'a> {
             velocity = Some(Arc::new(vel));
         }
 
+        let device = params.device != TensorDevice::Cpu;
+
+        let mut dev_bg: Option<Tensor>;
+
         let mut batch_grad = {
             let alloc = self.heap.clone();
             Arc::new(tensor::tensor_new_dtype(
@@ -4652,7 +4968,9 @@ impl<'a> Vm<'a> {
                 }
                 let batch_actual = batch_end - batch_start;
 
-                {
+                dev_bg = None;
+
+                if !device {
                     let bg = Arc::get_mut(&mut batch_grad).unwrap();
                     for k in 0..param_count * param_components {
                         tensor_set_real(bg, k, 0.0);
@@ -4760,7 +5078,9 @@ impl<'a> Vm<'a> {
                             )?
                         }
                     };
-                    {
+                    if device {
+                        dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
+                    } else {
                         let bg = Arc::get_mut(&mut batch_grad).unwrap();
                         for k in 0..param_count * param_components {
                             if !tensor_get_real(&grad, k).is_finite() {
@@ -4784,7 +5104,17 @@ impl<'a> Vm<'a> {
                     )?)
                 };
                 Arc::get_mut(&mut new_params).unwrap().is_state = params.is_state;
-                if is_adam {
+                if device {
+                    new_params = Arc::new(self.train_device_update(
+                        &optimizer,
+                        &params,
+                        dev_bg.as_ref(),
+                        &mut m,
+                        &mut v,
+                        &mut velocity,
+                        &mut adam_t,
+                    )?);
+                } else if is_adam {
                     adam_t += 1;
                     let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
                     let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
@@ -4850,7 +5180,10 @@ impl<'a> Vm<'a> {
 
                 let mut pre_value = Value::tensor(params.clone());
                 pre_value.derivation = params_deriv.clone();
-                let grad_snap = self.tensor_copy_contiguous(&batch_grad)?;
+                let grad_snap = match dev_bg.as_ref() {
+                    Some(g) => Arc::new(g.try_clone(&self.heap)?),
+                    None => self.tensor_copy_contiguous(&batch_grad)?,
+                };
                 let grad_value = Value::tensor(grad_snap);
                 let inputs = [&pre_value, &grad_value];
                 let details = format!("epoch={} batch={}", epoch, batch_start / batch);
@@ -4883,13 +5216,13 @@ impl<'a> Vm<'a> {
 
                 let mut state_map = Map::new(&self.heap, 3)?;
                 if is_adam {
-                    let m_snap = self.tensor_copy_contiguous(m.as_ref().unwrap())?;
-                    let v_snap = self.tensor_copy_contiguous(v.as_ref().unwrap())?;
+                    let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
+                    let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
                     state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
                     state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
                     state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
                 } else if let Some(vel) = velocity.as_ref() {
-                    let vel_snap = self.tensor_copy_contiguous(vel)?;
+                    let vel_snap = self.train_snapshot(vel)?;
                     state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
                 }
                 step_map.set(
@@ -5051,15 +5384,15 @@ impl<'a> Vm<'a> {
                 let ValueKind::Number(t) = t_value.kind else {
                     return Err(LanaError::Type);
                 };
-                m = Some(self.tensor_copy_contiguous(m_tensor)?);
-                v = Some(self.tensor_copy_contiguous(v_tensor)?);
+                m = Some(self.train_snapshot(m_tensor)?);
+                v = Some(self.train_snapshot(v_tensor)?);
                 adam_t = t as usize;
             } else if optimizer.momentum != 0.0 {
                 let vel_value = vel_value.ok_or(LanaError::Type)?;
                 let ValueKind::Tensor(vel_tensor) = &vel_value.kind else {
                     return Err(LanaError::Type);
                 };
-                velocity = Some(self.tensor_copy_contiguous(vel_tensor)?);
+                velocity = Some(self.train_snapshot(vel_tensor)?);
             }
             let params_value = last_map
                 .lock()
@@ -5110,6 +5443,10 @@ impl<'a> Vm<'a> {
         let mut params = prior.params.clone();
         let param_count = tensor::tensor_element_count(&params);
 
+        let device = params.device != TensorDevice::Cpu;
+
+        let mut dev_bg: Option<Tensor>;
+
         let mut batch_grad = {
             let alloc = self.heap.clone();
             Arc::new(tensor::tensor_new_dtype(
@@ -5133,7 +5470,8 @@ impl<'a> Vm<'a> {
         }
 
         for step in 0..step_count {
-            {
+            dev_bg = None;
+            if !device {
                 let bg = Arc::get_mut(&mut batch_grad).unwrap();
                 for k in 0..param_count {
                     tensor_set_real(bg, k, 0.0);
@@ -5249,7 +5587,9 @@ impl<'a> Vm<'a> {
                         )?
                     }
                 };
-                {
+                if device {
+                    dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
+                } else {
                     let bg = Arc::get_mut(&mut batch_grad).unwrap();
                     for k in 0..param_count {
                         if !tensor_get_real(&grad, k).is_finite() {
@@ -5276,7 +5616,17 @@ impl<'a> Vm<'a> {
                     },
                 )?)
             };
-            if is_adam {
+            if device {
+                new_params = Arc::new(self.train_device_update(
+                    &optimizer,
+                    &params,
+                    dev_bg.as_ref(),
+                    &mut m,
+                    &mut v,
+                    &mut velocity,
+                    &mut adam_t,
+                )?);
+            } else if is_adam {
                 adam_t += 1;
                 let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
                 let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
@@ -5341,7 +5691,10 @@ impl<'a> Vm<'a> {
 
             let mut pre_value = Value::tensor(params.clone());
             pre_value.derivation = params_deriv.clone();
-            let grad_snap = self.tensor_copy_contiguous(&batch_grad)?;
+            let grad_snap = match dev_bg.as_ref() {
+                Some(g) => Arc::new(g.try_clone(&self.heap)?),
+                None => self.tensor_copy_contiguous(&batch_grad)?,
+            };
             let grad_value = Value::tensor(grad_snap);
             let inputs = [&pre_value, &grad_value];
             let details = format!("epoch={} batch={}", prior_count + step, 0usize);
@@ -5374,13 +5727,13 @@ impl<'a> Vm<'a> {
 
             let mut state_map = Map::new(&self.heap, 3)?;
             if is_adam {
-                let m_snap = self.tensor_copy_contiguous(m.as_ref().unwrap())?;
-                let v_snap = self.tensor_copy_contiguous(v.as_ref().unwrap())?;
+                let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
+                let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
                 state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
                 state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
                 state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
             } else if let Some(vel) = velocity.as_ref() {
-                let vel_snap = self.tensor_copy_contiguous(vel)?;
+                let vel_snap = self.train_snapshot(vel)?;
                 state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
             }
             step_map.set(
@@ -5641,15 +5994,15 @@ impl<'a> Vm<'a> {
             let ValueKind::Number(t) = t_value.kind else {
                 return Err(LanaError::Type);
             };
-            m = Some(self.tensor_copy_contiguous(m_tensor)?);
-            v = Some(self.tensor_copy_contiguous(v_tensor)?);
+            m = Some(self.train_snapshot(m_tensor)?);
+            v = Some(self.train_snapshot(v_tensor)?);
             adam_t = t as usize;
         } else if optimizer.momentum != 0.0 {
             let vel_value = vel_value.ok_or(LanaError::Type)?;
             let ValueKind::Tensor(vel_tensor) = &vel_value.kind else {
                 return Err(LanaError::Type);
             };
-            velocity = Some(self.tensor_copy_contiguous(vel_tensor)?);
+            velocity = Some(self.train_snapshot(vel_tensor)?);
         }
         let params_value = step_map
             .lock()
@@ -5664,6 +6017,10 @@ impl<'a> Vm<'a> {
         params_deriv = params_value.derivation.clone();
 
         let param_count = tensor::tensor_element_count(&params);
+
+        let device = params.device != TensorDevice::Cpu;
+
+        let mut dev_bg: Option<Tensor>;
 
         let mut batch_grad = {
             let alloc = self.heap.clone();
@@ -5698,7 +6055,9 @@ impl<'a> Vm<'a> {
             }
             let batch_actual = batch_end - batch_start;
 
-            {
+            dev_bg = None;
+
+            if !device {
                 let bg = Arc::get_mut(&mut batch_grad).unwrap();
                 for k in 0..param_count {
                     tensor_set_real(bg, k, 0.0);
@@ -5814,7 +6173,9 @@ impl<'a> Vm<'a> {
                         )?
                     }
                 };
-                {
+                if device {
+                    dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
+                } else {
                     let bg = Arc::get_mut(&mut batch_grad).unwrap();
                     for k in 0..param_count {
                         if !tensor_get_real(&grad, k).is_finite() {
@@ -5841,7 +6202,17 @@ impl<'a> Vm<'a> {
                     },
                 )?)
             };
-            if is_adam {
+            if device {
+                new_params = Arc::new(self.train_device_update(
+                    &optimizer,
+                    &params,
+                    dev_bg.as_ref(),
+                    &mut m,
+                    &mut v,
+                    &mut velocity,
+                    &mut adam_t,
+                )?);
+            } else if is_adam {
                 adam_t += 1;
                 let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
                 let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
@@ -5925,7 +6296,10 @@ impl<'a> Vm<'a> {
 
             let mut pre_value = Value::tensor(params.clone());
             pre_value.derivation = params_deriv.clone();
-            let grad_snap = self.tensor_copy_contiguous(&batch_grad)?;
+            let grad_snap = match dev_bg.as_ref() {
+                Some(g) => Arc::new(g.try_clone(&self.heap)?),
+                None => self.tensor_copy_contiguous(&batch_grad)?,
+            };
             let grad_value = Value::tensor(grad_snap);
             let inputs = [&pre_value, &grad_value];
             let details = format!("epoch={} batch={}", epoch, batch_index);
@@ -5954,13 +6328,13 @@ impl<'a> Vm<'a> {
 
             let mut state_map = Map::new(&self.heap, 3)?;
             if is_adam {
-                let m_snap = self.tensor_copy_contiguous(m.as_ref().unwrap())?;
-                let v_snap = self.tensor_copy_contiguous(v.as_ref().unwrap())?;
+                let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
+                let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
                 state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
                 state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
                 state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
             } else if let Some(vel) = velocity.as_ref() {
-                let vel_snap = self.tensor_copy_contiguous(vel)?;
+                let vel_snap = self.train_snapshot(vel)?;
                 state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
             }
             step_map.set(

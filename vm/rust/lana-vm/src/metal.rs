@@ -1039,7 +1039,7 @@ pub fn settle() -> Option<lana_bytecode::LanaError> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum Op<'a> {
     Matmul(&'a ResidentBuffer, usize, usize, usize),
-    /// `tensor_unary_math` code (0 exp, 2 sqrt, 3 relu) and element count.
+    /// `tensor_unary_math` code (0 exp, 2 sqrt, 3 relu, 4 step) and element count.
     Unary(u32, usize),
     /// `tensor_reduce` code (0 sum, 1 mean, 2 max, 3 min) or 4 softmax: `(code, rows, k, inner)`
     /// reduces the middle axis of `[rows / inner, k, inner]` (D044); softmax needs `inner = 1`.
@@ -1178,7 +1178,7 @@ fn op_kernel(a: &ResidentBuffer, op: &Op<'_>, count: usize) -> Option<&'static s
             "sgemm"
         }
         Op::Unary(code, n) => {
-            if !matches!(code, 0 | 2 | 3) || a.len() != n.checked_mul(4)? {
+            if !matches!(code, 0 | 2 | 3 | 4) || a.len() != n.checked_mul(4)? {
                 return None;
             }
             "resident_unary"

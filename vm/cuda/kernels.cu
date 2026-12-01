@@ -23,7 +23,7 @@ __global__ void sgemm(const float* A, const float* B, float* C, unsigned M, unsi
     C[row * N + col] = acc;
 }
 
-// op uses the tensor_unary_math codes: 0 exp, 2 sqrt, 3 relu. Rejections mirror the host's f64 checks.
+// op uses the tensor_unary_math codes: 0 exp, 2 sqrt, 3 relu, 4 step (relu's mask, D063). Rejections mirror the host's f64 checks.
 __global__ void resident_unary(const float* x, float* y, unsigned n, unsigned* status, unsigned op) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) { return; }
@@ -35,6 +35,10 @@ __global__ void resident_unary(const float* x, float* y, unsigned n, unsigned* s
     } else if (op == 2) {
         reject = isnan(v) || isinf(v) || __float_as_uint(v) > 0x80000000u;
         y[i] = sqrtf(v);
+    } else if (op == 4) {
+        unsigned b = __float_as_uint(v);
+        reject = isnan(v);
+        y[i] = (b != 0u && b <= 0x7f800000u) ? 1.0f : 0.0f;
     } else {
         y[i] = fmaxf(v, 0.0f);
         reject = !isfinite(y[i]);
