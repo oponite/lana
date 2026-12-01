@@ -19,6 +19,12 @@ Autodiff and tensor correctness.
   transposed vectors. These previously aborted the process inside BLAS.
 - Accept STATE tensors in `measure_with` through the differentiable
   measurement path.
+- `sample` on a value whose type is known only at run time, such as a function
+  parameter, now accepts any information value. Sampling a distribution or
+  joint this way previously failed with `LANA_ERR_TYPE`; an unweighted
+  possibility now fails with `LANA_ERR_UNSUPPORTED_OPERATION` instead of
+  `LANA_ERR_TYPE`. State-distribution draws are unchanged for the same seed.
+  Programs that sample this way now compile to LABC v5 instead of v2.
 
 ## 4.2.0
 
