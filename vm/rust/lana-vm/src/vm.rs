@@ -3170,8 +3170,13 @@ impl<'a> Vm<'a> {
     /// consumers have accumulated into its `ad_grad`. Cost is linear in the
     /// recorded graph and needs no native recursion. Inputs are explored left
     /// then right, so the summation order is deterministic.
-    fn ad_backward(&mut self, root: &Arc<Derivation>, seed: &Tensor) -> LanaError {
-        let error = self.ad_accumulate(root, seed);
+    fn ad_backward(
+        &mut self,
+        root: &Arc<Derivation>,
+        seed: &Tensor,
+        dtype: Option<TensorDtype>,
+    ) -> LanaError {
+        let error = self.ad_accumulate(root, seed, dtype);
         if error != LanaError::Ok {
             return error;
         }
@@ -3225,13 +3230,25 @@ impl<'a> Vm<'a> {
     }
 
     /// Add `seed` into `node`'s accumulated cotangent, allocating it on first use.
-    fn ad_accumulate(&mut self, node: &Arc<Derivation>, seed: &Tensor) -> LanaError {
+    /// `dtype` is the dtype of the value `node` computed (D060): a real cotangent is held, and
+    /// rounded on each addition, in that dtype. `None` keeps f64; a complex side stays complex.
+    fn ad_accumulate(
+        &mut self,
+        node: &Arc<Derivation>,
+        seed: &Tensor,
+        dtype: Option<TensorDtype>,
+    ) -> LanaError {
         let count = tensor::tensor_element_count(seed);
+        let dtype = match dtype {
+            _ if seed.is_complex => TensorDtype::Complex,
+            Some(d) if d != TensorDtype::Complex => d,
+            _ => TensorDtype::F64,
+        };
         {
             let mut guard = node.ad_grad.lock().unwrap();
             if guard.is_none() {
                 let alloc = self.heap.clone();
-                let t = match tensor::tensor_new(&alloc, seed.ndim, &seed.shape, seed.is_complex) {
+                let t = match tensor::tensor_new_dtype(&alloc, seed.ndim, &seed.shape, dtype) {
                     Ok(t) => t,
                     Err(error) => return error,
                 };
@@ -3251,6 +3268,22 @@ impl<'a> Vm<'a> {
     /// Apply `node`'s reverse-mode rule to its total output cotangent `seed`,
     /// accumulating the contributions into its input derivations.
     fn ad_propagate(&mut self, node: &Arc<Derivation>, seed: &Tensor) -> LanaError {
+        // Rules combine the cotangent with the stored inputs, so it arrives in their dtype (D060).
+        let converted;
+        let seed = match node.ad_a.as_ref() {
+            Some(a)
+                if matches!(a.dtype, TensorDtype::F32 | TensorDtype::F64)
+                    && matches!(seed.dtype, TensorDtype::F32 | TensorDtype::F64)
+                    && a.dtype != seed.dtype =>
+            {
+                converted = match tensor::tensor_cast(&self.heap, seed, a.dtype) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                };
+                &converted
+            }
+            _ => seed,
+        };
         match node.ad_op {
             0..=3 => {
                 let a = node.ad_a.as_ref().unwrap();
@@ -3330,13 +3363,15 @@ impl<'a> Vm<'a> {
                     (ga_u, gb_u)
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_accumulate(a_deriv, &ga_u);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga_u, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_accumulate(b_deriv, &gb_u);
+                    let error =
+                        self.ad_accumulate(b_deriv, &gb_u, node.ad_b.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3437,13 +3472,15 @@ impl<'a> Vm<'a> {
                     }
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_accumulate(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_accumulate(b_deriv, &gb);
+                    let error =
+                        self.ad_accumulate(b_deriv, &gb, node.ad_b.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3466,7 +3503,8 @@ impl<'a> Vm<'a> {
                     }
                 };
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_accumulate(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3516,7 +3554,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, linear, tensor_get_real(seed, source_index));
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_accumulate(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3559,7 +3597,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, i, tensor_get_real(seed, seed_index) * derivative);
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_accumulate(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3625,7 +3663,7 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_accumulate(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3675,7 +3713,7 @@ impl<'a> Vm<'a> {
                     tensor_set_real(&mut ga, source_linear, value);
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_accumulate(a_deriv, &ga);
+                    return self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3724,13 +3762,14 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_accumulate(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    return self.ad_accumulate(b_deriv, &db);
+                    return self.ad_accumulate(b_deriv, &db, node.ad_b.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3758,7 +3797,7 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    return self.ad_accumulate(a_deriv, &g);
+                    return self.ad_accumulate(a_deriv, &g, node.ad_a.as_ref().map(|t| t.dtype));
                 }
                 LanaError::Ok
             }
@@ -3864,13 +3903,15 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_accumulate(a_deriv, &ga);
+                    let error =
+                        self.ad_accumulate(a_deriv, &ga, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 if let Some(b_deriv) = &node.ad_b_deriv {
-                    let error = self.ad_accumulate(b_deriv, &gb);
+                    let error =
+                        self.ad_accumulate(b_deriv, &gb, node.ad_b.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3911,7 +3952,8 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_accumulate(a_deriv, &gs);
+                    let error =
+                        self.ad_accumulate(a_deriv, &gs, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
@@ -3963,12 +4005,19 @@ impl<'a> Vm<'a> {
                     }
                 }
                 if let Some(a_deriv) = &node.ad_a_deriv {
-                    let error = self.ad_accumulate(a_deriv, &gs);
+                    let error =
+                        self.ad_accumulate(a_deriv, &gs, node.ad_a.as_ref().map(|t| t.dtype));
                     if error != LanaError::Ok {
                         return error;
                     }
                 }
                 LanaError::Ok
+            }
+            21 => {
+                let Some(a_deriv) = &node.ad_a_deriv else {
+                    return LanaError::Ok;
+                };
+                self.ad_accumulate(a_deriv, seed, node.ad_a.as_ref().map(|t| t.dtype))
             }
             _ => LanaError::Type,
         }
@@ -3993,6 +4042,9 @@ impl<'a> Vm<'a> {
         };
         if x_tensor.is_complex && !x_tensor.is_state {
             return LanaError::Type;
+        }
+        if !x_tensor.is_complex && !matches!(x_tensor.dtype, TensorDtype::F32 | TensorDtype::F64) {
+            return LanaError::UnsupportedOperation;
         }
         if function_index as usize >= self.chunk.functions.len() {
             return LanaError::Type;
@@ -4056,14 +4108,13 @@ impl<'a> Vm<'a> {
             } else {
                 let a = leaf.ad_a.as_ref().unwrap();
                 let alloc = self.heap.clone();
-                match tensor::tensor_new(&alloc, a.ndim, &a.shape, a.is_complex) {
+                match tensor::tensor_new_dtype(&alloc, a.ndim, &a.shape, a.dtype) {
                     Ok(t) => t,
                     Err(error) => return error,
                 }
             }
         };
         let count = tensor::tensor_element_count(&grad);
-        let components = if grad.is_complex { 2 } else { 1 };
         for e in 0..count {
             if !tensor_get_real(&grad, e).is_finite() || !tensor_get_imag(&grad, e).is_finite() {
                 return LanaError::InvalidParameters;
@@ -4071,14 +4122,14 @@ impl<'a> Vm<'a> {
         }
         let mut result_tensor = {
             let alloc = self.heap.clone();
-            match tensor::tensor_new(&alloc, grad.ndim, &grad.shape, grad.is_complex) {
+            match tensor::tensor_new_dtype(&alloc, grad.ndim, &grad.shape, grad.dtype) {
                 Ok(t) => t,
                 Err(error) => return error,
             }
         };
         {
             let data = Arc::get_mut(&mut result_tensor.data).unwrap();
-            data.copy_from_slice(&grad.data[..count * components * 8]);
+            data.copy_from_slice(&grad.data[..count * tensor::tensor_elem_bytes(&grad)]);
         }
         let mut leaf_value = Value::tensor(leaf.ad_a.as_ref().unwrap().clone());
         leaf_value.derivation = Some(leaf.clone());
@@ -4149,7 +4200,7 @@ impl<'a> Vm<'a> {
         };
         tensor_set_real(&mut seed, 0, 1.0);
         if let Some(derivation) = &result.derivation {
-            let error = self.ad_backward(derivation, &seed);
+            let error = self.ad_backward(derivation, &seed, None);
             if error != LanaError::Ok {
                 return error;
             }
@@ -4210,7 +4261,7 @@ impl<'a> Vm<'a> {
             }
         }
         if let Some(derivation) = &result.derivation {
-            let error = self.ad_backward(derivation, &seed);
+            let error = self.ad_backward(derivation, &seed, Some(result_tensor.dtype));
             if error != LanaError::Ok {
                 return error;
             }
@@ -4602,7 +4653,7 @@ impl<'a> Vm<'a> {
                     };
                     tensor_set_real(&mut seed, 0, 1.0 / batch_actual as f64);
                     if let Some(derivation) = &y.derivation {
-                        let error = self.ad_backward(derivation, &seed);
+                        let error = self.ad_backward(derivation, &seed, None);
                         if error != LanaError::Ok {
                             return Err(error);
                         }
@@ -5052,7 +5103,7 @@ impl<'a> Vm<'a> {
                 };
                 tensor_set_real(&mut seed, 0, 1.0 / dataset_size as f64);
                 if let Some(derivation) = &y.derivation {
-                    let error = self.ad_backward(derivation, &seed);
+                    let error = self.ad_backward(derivation, &seed, None);
                     if error != LanaError::Ok {
                         return Err(error);
                     }
@@ -5596,7 +5647,7 @@ impl<'a> Vm<'a> {
                 };
                 tensor_set_real(&mut seed, 0, 1.0 / batch_actual as f64);
                 if let Some(derivation) = &y.derivation {
-                    let error = self.ad_backward(derivation, &seed);
+                    let error = self.ad_backward(derivation, &seed, None);
                     if error != LanaError::Ok {
                         return Err(error);
                     }

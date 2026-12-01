@@ -25,6 +25,10 @@ Autodiff and tensor correctness.
   possibility now fails with `LANA_ERR_UNSUPPORTED_OPERATION` instead of
   `LANA_ERR_TYPE`. State-distribution draws are unchanged for the same seed.
   Programs that sample this way now compile to LABC v5 instead of v2.
+- `grad` and `vjp` accept `f32` CPU tensors and return `f32` gradients (D060).
+  These previously failed with `LANA_ERR_TYPE` or returned `f64`. `cast` is now
+  differentiable. `f16` and `bf16` inputs fail with
+  `LANA_ERR_UNSUPPORTED_OPERATION`.
 
 ## 4.2.0
 

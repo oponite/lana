@@ -237,7 +237,12 @@ impl Vm<'_> {
                 match tensor::tensor_cast(&alloc, t, dtype) {
                     Ok(t) => {
                         *out = Value::tensor(Arc::new(t));
-                        LanaError::Ok
+                        // D060: the cotangent passes through, converted to the input's dtype.
+                        if arguments[0].derivation.is_some() {
+                            self.ad_record(21, &arguments[0], None, -1, out)
+                        } else {
+                            LanaError::Ok
+                        }
                     }
                     Err(error) => error,
                 }

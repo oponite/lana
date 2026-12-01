@@ -1720,7 +1720,12 @@ differentiated numbers (such as a full `sum`), indexing and slicing, and
 through an operation without a reverse-mode rule fails with
 `LANA_ERR_UNSUPPORTED_OPERATION` instead of returning a zero gradient. Each
 derivation node is visited once per backward pass, so gradient cost is linear
-in the recorded graph. STATE-tensor operations preserve density validity and
+in the recorded graph. Gradients of `f64` and `f32` CPU tensors are supported:
+every cotangent has the dtype of the value it differentiates, a contribution to
+an operation input is converted to that input's dtype, and the result of `grad`
+or `vjp` has the dtype of its input. `cast` is differentiable; its cotangent
+passes through converted to the input dtype. Inputs of other dtypes fail with
+`LANA_ERR_UNSUPPORTED_OPERATION`. STATE-tensor operations preserve density validity and
 differentiate through tensor product, channel application, expectation,
 mixture, and the supported measurement path: `measure_with(s, povm)` on a STATE
 tensor `s` returns real outcome probabilities `Tr(rho E_i)` that are
