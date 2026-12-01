@@ -1364,14 +1364,20 @@ impl Vm<'_> {
                         Ok(pair) => pair,
                         Err(error) => return error,
                     };
+                let indices = Value::tensor(Arc::new(indices));
+                let mut values = Value::tensor(Arc::new(values));
+                // D061: the values' cotangent returns to the positions the indices picked.
+                if arguments[0].derivation.is_some() {
+                    let error = self.ad_record(22, &arguments[0], Some(&indices), -1, &mut values);
+                    if error != LanaError::Ok {
+                        return error;
+                    }
+                }
                 let mut items = match self.allocate_array_items(2) {
                     Ok(items) => items,
                     Err(error) => return error,
                 };
-                if let Err(error) = items.extend([
-                    Value::tensor(Arc::new(values)),
-                    Value::tensor(Arc::new(indices)),
-                ]) {
+                if let Err(error) = items.extend([values, indices]) {
                     return error;
                 }
                 *out = Value::array(Arc::new(Mutex::new(match Array::from_buffer(items) {

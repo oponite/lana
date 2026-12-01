@@ -1715,8 +1715,9 @@ automatic differentiation only for pure differentiable functions. The
 derivation graph is the tape; gradients retain provenance. Unsupported
 operations, impure functions, and shape mismatches fail without a partial
 gradient. Tensor arithmetic with a number operand on either side, arithmetic on
-differentiated numbers (such as a full `sum`), indexing and slicing, and
-`matmul` are differentiable. A differentiated output that depends on the input
+differentiated numbers (such as a full `sum`), indexing and slicing, `matmul`, and
+the values of `topk` are differentiable; `topk` returns each value's
+cotangent to the position its index picked. A differentiated output that depends on the input
 through an operation without a reverse-mode rule fails with
 `LANA_ERR_UNSUPPORTED_OPERATION` instead of returning a zero gradient. Each
 derivation node is visited once per backward pass, so gradient cost is linear

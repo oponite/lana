@@ -35,6 +35,9 @@ Autodiff and tensor correctness.
 - `sgd(learning_rate)` defaults to momentum `0` (plain gradient descent), as in
   PyTorch. The unspecified default was `0.9`. Programs that relied on it must
   pass `sgd(learning_rate, 0.9)`; their training results change otherwise.
+- Differentiate through `topk` values (D061). Gradients through `topk`
+  previously were a silent zero. An operation that returns tensors in an array
+  without a reverse rule now fails with `LANA_ERR_UNSUPPORTED_OPERATION`.
 
 ## 4.2.0
 

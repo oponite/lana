@@ -4013,6 +4013,30 @@ impl<'a> Vm<'a> {
                 }
                 LanaError::Ok
             }
+            22 => {
+                let Some(a_deriv) = &node.ad_a_deriv else {
+                    return LanaError::Ok;
+                };
+                let a = node.ad_a.as_ref().unwrap();
+                let indices = node.ad_b.as_ref().unwrap();
+                let width = a.shape.last().copied().unwrap_or(0);
+                let k = indices.shape.last().copied().unwrap_or(0);
+                let rows = tensor::tensor_element_count(indices) / k.max(1);
+                let mut ga = match tensor::tensor_new_dtype(&self.heap, a.ndim, &a.shape, a.dtype) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                };
+                for r in 0..rows {
+                    for j in 0..k {
+                        let index = tensor_get_real(indices, indices.offset + r * k + j) as usize;
+                        let at = r * width + index;
+                        let sum = tensor_get_real(&ga, at)
+                            + tensor_get_real(seed, seed.offset + r * k + j);
+                        tensor_set_real(&mut ga, at, sum);
+                    }
+                }
+                self.ad_accumulate(a_deriv, &ga, Some(a.dtype))
+            }
             21 => {
                 let Some(a_deriv) = &node.ad_a_deriv else {
                     return LanaError::Ok;
@@ -8895,8 +8919,16 @@ impl<'a> Vm<'a> {
                 // legitimately leave the tape.
                 if error == LanaError::Ok
                     && self.ad_recording
-                    && matches!(out.kind, ValueKind::Number(_) | ValueKind::Tensor(_))
-                    && !carries_autodiff(&out)
+                    && match &out.kind {
+                        ValueKind::Number(_) | ValueKind::Tensor(_) => !carries_autodiff(&out),
+                        // An array of tensors must carry the tape on at least one of them.
+                        ValueKind::Array(array) => {
+                            let items = &array.lock().unwrap().items;
+                            items.iter().any(|v| matches!(v.kind, ValueKind::Tensor(_)))
+                                && !items.iter().any(contains_autodiff)
+                        }
+                        _ => false,
+                    }
                     && !matches!(
                         host_id,
                         LANA_HOST_TENSOR_DTYPE
