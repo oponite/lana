@@ -3103,16 +3103,13 @@ impl<'a> Vm<'a> {
         // A number operand is recorded as a 0-d tensor that adopts the other
         // operand's dtype (docs/authority/SPEC.md: a scalar adopts the tensor
         // dtype), so the elementwise reverse rules apply unchanged.
-        let peer_dtype = |v: Option<&Value>| match v.and_then(value_tensor) {
-            Some(t) => t.dtype,
-            None => TensorDtype::F64,
-        };
-        let a_tensor = match self.ad_operand(a, peer_dtype(b)) {
+        let peer = |v: Option<&Value>| v.and_then(value_tensor).cloned();
+        let a_tensor = match self.ad_operand(a, peer(b)) {
             Ok(t) => t,
             Err(error) => return error,
         };
         let b_tensor = match b {
-            Some(bv) => match self.ad_operand(bv, peer_dtype(Some(a))) {
+            Some(bv) => match self.ad_operand(bv, peer(Some(a))) {
                 Ok(t) => Some(t),
                 Err(error) => return error,
             },
@@ -3152,16 +3149,51 @@ impl<'a> Vm<'a> {
         LanaError::Ok
     }
 
-    fn ad_operand(&self, value: &Value, dtype: TensorDtype) -> Result<Arc<Tensor>, LanaError> {
+    fn ad_operand(
+        &self,
+        value: &Value,
+        peer: Option<Arc<Tensor>>,
+    ) -> Result<Arc<Tensor>, LanaError> {
         if let Some(t) = value_tensor(value) {
             return Ok(t.clone());
         }
         let ValueKind::Number(n) = value.kind else {
             return Err(LanaError::Type);
         };
+        let dtype = peer.as_ref().map_or(TensorDtype::F64, |p| p.dtype);
         let mut t = tensor::tensor_new_dtype(&self.heap, 0, &[], dtype)?;
         tensor_set_real(&mut t, 0, n);
-        Ok(Arc::new(t))
+        match peer {
+            Some(p) => Ok(Arc::new(self.ad_place(&t, &p)?)),
+            None => Ok(Arc::new(t)),
+        }
+    }
+
+    /// A copy of `t` on `like`'s device (D062): device placement retains `like`'s
+    /// capabilities and goes through `promote_device`; a device tensor comes back to the CPU.
+    /// Cotangents accumulate on the CPU, so rules and results move to their inputs' device here.
+    fn ad_place(&self, t: &Tensor, like: &Tensor) -> Result<Tensor, LanaError> {
+        if t.device == like.device {
+            return t.try_clone(&self.heap);
+        }
+        let mut copy = tensor::tensor_new_dtype(&self.heap, t.ndim, &t.shape, t.dtype)?;
+        let count = tensor::tensor_element_count(t);
+        for lin in 0..count {
+            let mut rem = lin;
+            let mut index = t.offset;
+            for d in (0..t.ndim).rev() {
+                index += (if t.shape[d] == 0 { 0 } else { rem % t.shape[d] }) * t.strides[d];
+                rem /= t.shape[d];
+            }
+            tensor_set_real(&mut copy, lin, tensor_get_real(t, index));
+        }
+        copy.is_state = t.is_state;
+        if like.device != TensorDevice::Cpu {
+            copy.device = like.device;
+            copy.device_grants = like.device_grants.clone();
+            tensor::promote_device(&self.heap, &mut copy)?;
+        }
+        Ok(copy)
     }
 
     /// Reverse-mode backward pass. `seed` is the cotangent of `root`'s output.
@@ -3281,6 +3313,17 @@ impl<'a> Vm<'a> {
                     Err(error) => return error,
                 };
                 &converted
+            }
+            _ => seed,
+        };
+        let placed;
+        let seed = match node.ad_a.as_ref() {
+            Some(a) if a.device != seed.device && !seed.is_complex => {
+                placed = match self.ad_place(seed, a) {
+                    Ok(t) => t,
+                    Err(error) => return error,
+                };
+                &placed
             }
             _ => seed,
         };
@@ -4190,6 +4233,13 @@ impl<'a> Vm<'a> {
             Ok(node) => node,
             Err(error) => return error,
         };
+        let leaf_tensor = leaf.ad_a.as_ref().unwrap();
+        if leaf_tensor.device != result_tensor.device {
+            result_tensor = match self.ad_place(&result_tensor, leaf_tensor) {
+                Ok(t) => t,
+                Err(error) => return error,
+            };
+        }
         let mut grad_value = Value::tensor(Arc::new(result_tensor));
         grad_value.derivation = Some(grad_deriv);
         *out = grad_value;
@@ -4295,6 +4345,18 @@ impl<'a> Vm<'a> {
 
     /// Copy a tensor (possibly a view) into a fresh contiguous base tensor,
     /// mirroring `tensor_copy_contiguous` in `6aacbde2f67f:vm/c/vm.c`.
+    /// A contiguous copy of training parameters that keeps a device tensor on its device,
+    /// with its capabilities (D062).
+    fn train_params_copy(&mut self, t: &Tensor) -> Result<Arc<Tensor>, LanaError> {
+        if t.device == TensorDevice::Cpu {
+            return self.tensor_copy_contiguous(t);
+        }
+        let mut host = tensor::tensor_new_dtype(&self.heap, 0, &[], t.dtype)?;
+        host.device = TensorDevice::Cpu;
+        let host = self.ad_place(t, &host)?;
+        Ok(Arc::new(self.ad_place(&host, t)?))
+    }
+
     fn tensor_copy_contiguous(&mut self, t: &Tensor) -> Result<Arc<Tensor>, LanaError> {
         let alloc = self.heap.clone();
         let mut copy = tensor::tensor_new_dtype(&alloc, t.ndim, &t.shape, t.dtype)?;
@@ -4545,7 +4607,7 @@ impl<'a> Vm<'a> {
         }
         let epoch_count = epochs as usize;
 
-        let mut params = self.tensor_copy_contiguous(initial_params_tensor)?;
+        let mut params = self.train_params_copy(initial_params_tensor)?;
         let param_count = tensor::tensor_element_count(&params);
         let param_components = if params.is_complex { 2 } else { 1 };
 
@@ -4780,6 +4842,10 @@ impl<'a> Vm<'a> {
                             tensor_get_real(&params, k) - optimizer.learning_rate * bg_cur,
                         );
                     }
+                }
+
+                if params.device != TensorDevice::Cpu {
+                    new_params = Arc::new(self.ad_place(&new_params, &params)?);
                 }
 
                 let mut pre_value = Value::tensor(params.clone());
@@ -5269,6 +5335,10 @@ impl<'a> Vm<'a> {
                 }
             }
 
+            if params.device != TensorDevice::Cpu {
+                new_params = Arc::new(self.ad_place(&new_params, &params)?);
+            }
+
             let mut pre_value = Value::tensor(params.clone());
             pre_value.derivation = params_deriv.clone();
             let grad_snap = self.tensor_copy_contiguous(&batch_grad)?;
@@ -5590,7 +5660,7 @@ impl<'a> Vm<'a> {
         let ValueKind::Tensor(params_tensor) = &params_value.kind else {
             return Err(LanaError::Type);
         };
-        let mut params = self.tensor_copy_contiguous(params_tensor)?;
+        let mut params = self.train_params_copy(params_tensor)?;
         params_deriv = params_value.derivation.clone();
 
         let param_count = tensor::tensor_element_count(&params);
@@ -5847,6 +5917,10 @@ impl<'a> Vm<'a> {
                         return Err(LanaError::InvalidParameters);
                     }
                 }
+            }
+
+            if params.device != TensorDevice::Cpu {
+                new_params = Arc::new(self.ad_place(&new_params, &params)?);
             }
 
             let mut pre_value = Value::tensor(params.clone());

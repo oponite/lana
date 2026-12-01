@@ -1,5 +1,6 @@
 [
   {"name": "metal_resident_chain", "command": ["{python}", "{root}/tests/test_metal_resident.py", "{cli}"]},
+  {"name": "gpu_training", "command": ["{python}", "{root}/tests/test_gpu_training.py", "{cli}"], "contains": ["GPU_TRAINING_"], "timeout": 300},
   {"name": "metal_rmsnorm_silu", "command": ["{python}", "{root}/tests/test_metal_rmsnorm_silu.py", "{cli}"]},
   {"name": "tensor_u32_storage", "command": ["{python}", "{root}/tests/test_tensor_u32.py", "{cli}"], "contains": ["TENSOR_U32_PASS"]},
   {"name": "gptq_matmul_reference", "command": ["{python}", "{root}/tests/test_gptq_matmul.py", "{cli}"], "timeout": 300},

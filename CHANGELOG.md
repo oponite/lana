@@ -38,6 +38,10 @@ Autodiff and tensor correctness.
 - Differentiate through `topk` values (D061). Gradients through `topk`
   previously were a silent zero. An operation that returns tensors in an array
   without a reverse rule now fails with `LANA_ERR_UNSUPPORTED_OPERATION`.
+- `grad`, `vjp`, `train`, `update`, and `resume` work on GPU tensors (D062).
+  Gradients and trained parameters stay on the GPU and match the CPU within
+  `1e-4`. Several reverse rules previously failed with
+  `LANA_ERR_INVALID_PARAMETERS`, and `train` failed with `LANA_ERR_CAPABILITY`.
 - Calling a field name as a function, such as `params(r)` or `p(s)`, is a
   compile error that names the field form (`r.params`). It previously compiled
   and failed at run time with `LANA_ERR_FORMAT`. A program's own function with

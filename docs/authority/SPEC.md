@@ -1728,7 +1728,9 @@ or `vjp` has the dtype of its input. `cast` is differentiable; its cotangent
 passes through converted to the input dtype. Inputs of other dtypes fail with
 `LANA_ERR_UNSUPPORTED_OPERATION`. `train`, `update`, and `resume` keep
 parameters, gradients, and optimizer state in the dtype of the initial
-parameters. STATE-tensor operations preserve density validity and
+parameters. A gradient of a device tensor is returned on that device, and
+training from device parameters keeps each step's parameters on that device,
+retaining their `gpu` capabilities. STATE-tensor operations preserve density validity and
 differentiate through tensor product, channel application, expectation,
 mixture, and the supported measurement path: `measure_with(s, povm)` on a STATE
 tensor `s` returns real outcome probabilities `Tr(rho E_i)` that are
