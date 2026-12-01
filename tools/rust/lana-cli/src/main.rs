@@ -1200,9 +1200,9 @@ fn new_project(directory: &str) -> ExitCode {
     );
     let files = [
         ("lana.toml", manifest.as_str()),
-        ("src/belief.lana", "fn label() {\n    return \"confirmed\"\n}\n"),
-        ("src/main.lana", "import \"./belief.lana\" as belief\n\nprint(belief.label())\n"),
-        ("tests/main_test.lana", "import \"../src/belief.lana\" as belief\n\nassert(belief.label() == \"confirmed\", \"belief label\")\n"),
+        ("src/belief.lana", "fn label() {\n    return \"confirmed\";\n}\n"),
+        ("src/main.lana", "import \"./belief.lana\" as belief;\n\nprint(belief.label());\n"),
+        ("tests/main_test.lana", "import \"../src/belief.lana\" as belief;\n\nassert(belief.label() == \"confirmed\", \"belief label\");\n"),
     ];
     for (path, contents) in files {
         if std::fs::write(root.join(path), contents).is_err() {

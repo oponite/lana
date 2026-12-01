@@ -28,14 +28,8 @@ Decimal number literals accept an optional `e` or `E` exponent with an optional
 sign and required digits, such as `1e-5` and `2.5E+3`. An incomplete exponent
 is a lexical error.
 
-A statement ends at a `;`, a `}`, the end of the file, or a line break outside
-`( )` and `[ ]` (D036). Each `{` starts a fresh level. `;` is optional and is
-needed only to place two statements on one line. A binary operator, call `(`,
-index `[`, or field `.` that begins a line outside brackets starts a new
-statement; end the line with the operator to continue an expression. Required
-tokens such as `else` and a type declaration's `|` continue across a line
-break. `return` before a line break, `;`, or `}` returns `null`. A statement
-that does not end raises `LANA_ERR_PARSE`.
+Every statement ends with `;`; a line break never ends a statement. `return;`
+returns `null`. A missing `;` raises `LANA_ERR_PARSE`.
 
 ## Provenance expressions
 
