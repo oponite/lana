@@ -54,13 +54,15 @@ if GPU:
         'let x = to_device(tensor([[1, 2, 3], [4, 5, 6]], dtype: "f32"), "gpu", token);\n'  # 1 upload, 24 bytes
         "let y = x + x;\n"  # 1 dispatch
         "let z = sum(y, 0);\n"  # 1 dispatch, queued with the first (D046)
-        "print(to_cpu(y));\n"  # 6 reads; one wait for both dispatches
+        "print(to_cpu(y));\n"  # 6 reads; at most one wait for both dispatches
         "print(y[1, 2]);\n"  # 1 read
         "print(to_cpu(x));\n"  # 6 reads: an uploaded tensor keeps no CPU copy (D045)
         "print(to_cpu(z));\n"  # 3 reads
     )
     out, device, _ = run(source)
-    assert device == {"dispatches": 2, "uploads": 1, "upload_bytes": 24, "reads": 16, "waits": 1}, device
+    # A wait counts only when the device has not finished yet: at most one, none on a fast device.
+    waits = device.pop("waits")
+    assert device == {"dispatches": 2, "uploads": 1, "upload_bytes": 24, "reads": 16} and waits <= 1, (device, waits)
     plain, none, _ = run(source, stats=False)
     assert none is None and plain == out, "--stats changed the program output"
     print(f"device stats: {device}")

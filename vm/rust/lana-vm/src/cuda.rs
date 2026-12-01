@@ -2,9 +2,14 @@
 //! `available`, `limits`, `flush`). The driver (`libcuda.so.1`) is loaded at run time, so a machine
 //! without it reports the GPU unavailable; kernels come from PTX compiled by build.rs.
 //!
-//! Buffers are CUDA managed memory, which the CPU reads directly once the work writing them has
-//! completed, as Metal's shared buffers are read. Work is queued on one stream for the process, so
-//! every dispatch sees the results of the ones before it, from any thread. As on Metal (D046), a
+//! Buffers are device memory. Data moves by explicit copies on a per-thread copy stream that never
+//! waits for queued compute: uploads and file reads go in before `new`/`read_file` return (file
+//! reads through a pinned staging buffer), and a CPU read copies the finished buffer back once.
+//! Managed memory, used first, cost about 3 GB of page migration per real-model run (D058).
+//! Allocations come from the device's stream-ordered pool: a free is queued on the compute stream
+//! after the work already there, so it never waits for the device (cuMemFree would). Work
+//! is queued on one compute stream for the process, so every dispatch sees the results of the ones
+//! before it, from any thread. As on Metal (D046), a
 //! batch of up to 64 dispatches shares a status buffer; a batch is closed by recording an event, and
 //! a read waits for the event of the newest batch it depends on.
 
@@ -23,7 +28,14 @@ type Handle = *mut c_void;
 
 const SUCCESS: CuResult = 0;
 const NOT_READY: CuResult = 600;
-const MEM_ATTACH_GLOBAL: u32 = 1;
+/// CU_STREAM_NON_BLOCKING: the stream never synchronizes with the legacy default stream.
+const STREAM_NON_BLOCKING: u32 = 1;
+/// CUmemPool_attribute values.
+const POOL_RELEASE_THRESHOLD: i32 = 4;
+const POOL_RESERVED_CURRENT: i32 = 5;
+const POOL_USED_CURRENT: i32 = 7;
+/// File reads stage through a pinned buffer of this size per thread.
+const STAGE_BYTES: usize = 8 << 20;
 const EVENT_DISABLE_TIMING: u32 = 2;
 const BATCH_OPS: usize = 64;
 
@@ -34,10 +46,15 @@ struct Api {
     _lib: libloading::Library,
     ctx_set_current: unsafe extern "C" fn(Handle) -> CuResult,
     module_get_function: unsafe extern "C" fn(*mut Handle, Handle, *const i8) -> CuResult,
-    mem_alloc_managed: unsafe extern "C" fn(*mut CuPtr, usize, u32) -> CuResult,
-    mem_free: unsafe extern "C" fn(CuPtr) -> CuResult,
+    mem_alloc: unsafe extern "C" fn(*mut CuPtr, usize, Handle) -> CuResult,
+    mem_alloc_host: unsafe extern "C" fn(*mut *mut c_void, usize) -> CuResult,
+    memcpy_htod: unsafe extern "C" fn(CuPtr, *const c_void, usize, Handle) -> CuResult,
+    memcpy_dtoh: unsafe extern "C" fn(*mut c_void, CuPtr, usize, Handle) -> CuResult,
+    stream_create: unsafe extern "C" fn(*mut Handle, u32) -> CuResult,
+    stream_synchronize: unsafe extern "C" fn(Handle) -> CuResult,
+    mem_free: unsafe extern "C" fn(CuPtr, Handle) -> CuResult,
+    pool_get_attribute: unsafe extern "C" fn(Handle, i32, *mut c_void) -> CuResult,
     mem_get_info: unsafe extern "C" fn(*mut usize, *mut usize) -> CuResult,
-    mem_prefetch: unsafe extern "C" fn(CuPtr, usize, CuDevice, Handle) -> CuResult,
     launch: unsafe extern "C" fn(
         Handle,
         u32,
@@ -62,9 +79,9 @@ struct Api {
 struct Driver {
     api: Api,
     ctx: Handle,
-    device: CuDevice,
     module: Handle,
     stream: Handle,
+    pool: Handle,
     total: usize,
     functions: Mutex<std::collections::HashMap<&'static str, usize>>,
 }
@@ -95,16 +112,24 @@ unsafe fn open() -> Option<Driver> {
         sym!("cuDevicePrimaryCtxRetain");
     let module_load: unsafe extern "C" fn(*mut Handle, *const c_void) -> CuResult =
         sym!("cuModuleLoadData");
-    let stream_create: unsafe extern "C" fn(*mut Handle, u32) -> CuResult = sym!("cuStreamCreate");
     let total_mem: unsafe extern "C" fn(*mut usize, CuDevice) -> CuResult =
         sym!("cuDeviceTotalMem_v2");
+    let default_pool: unsafe extern "C" fn(*mut Handle, CuDevice) -> CuResult =
+        sym!("cuDeviceGetDefaultMemPool");
+    let pool_set: unsafe extern "C" fn(Handle, i32, *mut c_void) -> CuResult =
+        sym!("cuMemPoolSetAttribute");
     let api = Api {
         ctx_set_current: sym!("cuCtxSetCurrent"),
         module_get_function: sym!("cuModuleGetFunction"),
-        mem_alloc_managed: sym!("cuMemAllocManaged"),
-        mem_free: sym!("cuMemFree_v2"),
+        mem_alloc: sym!("cuMemAllocAsync"),
+        mem_alloc_host: sym!("cuMemAllocHost_v2"),
+        memcpy_htod: sym!("cuMemcpyHtoDAsync_v2"),
+        memcpy_dtoh: sym!("cuMemcpyDtoHAsync_v2"),
+        stream_create: sym!("cuStreamCreate"),
+        stream_synchronize: sym!("cuStreamSynchronize"),
+        mem_free: sym!("cuMemFreeAsync"),
+        pool_get_attribute: sym!("cuMemPoolGetAttribute"),
         mem_get_info: sym!("cuMemGetInfo_v2"),
-        mem_prefetch: sym!("cuMemPrefetchAsync"),
         launch: sym!("cuLaunchKernel"),
         event_create: sym!("cuEventCreate"),
         event_record: sym!("cuEventRecord"),
@@ -126,20 +151,33 @@ unsafe fn open() -> Option<Driver> {
     {
         return None;
     }
+    // The pool keeps freed memory for reuse instead of returning it at every synchronization;
+    // `limits` counts what it holds unused as free.
+    let mut pool = std::ptr::null_mut();
+    let mut keep_all = u64::MAX;
+    if default_pool(&mut pool, device) != SUCCESS
+        || pool_set(
+            pool,
+            POOL_RELEASE_THRESHOLD,
+            &mut keep_all as *mut u64 as *mut c_void,
+        ) != SUCCESS
+    {
+        return None;
+    }
     // The PTX must be NUL-terminated for cuModuleLoadData.
     let mut ptx = PTX.to_vec();
     ptx.push(0);
     if module_load(&mut module, ptx.as_ptr() as *const c_void) != SUCCESS
-        || stream_create(&mut stream, 0) != SUCCESS
+        || (api.stream_create)(&mut stream, STREAM_NON_BLOCKING) != SUCCESS
     {
         return None;
     }
     Some(Driver {
         api,
         ctx,
-        device,
         module,
         stream,
+        pool,
         total,
         functions: Mutex::new(std::collections::HashMap::new()),
     })
@@ -176,8 +214,9 @@ impl Driver {
         Some(f)
     }
 
-    /// Managed memory of at least 4 bytes; `None` when the device cannot allocate.
-    fn alloc(&self, len: usize) -> Option<CuPtr> {
+    /// Device memory of at least 4 bytes, usable in `stream`'s order (elsewhere once that stream
+    /// is synchronized); `None` when the device cannot allocate.
+    fn alloc(&self, len: usize, stream: Handle) -> Option<CuPtr> {
         #[cfg(test)]
         if super::probe::FAIL_ALLOCATION.with(|remaining| {
             let n = remaining.get();
@@ -189,10 +228,67 @@ impl Driver {
             return None;
         }
         let mut ptr = 0;
-        let status =
-            unsafe { (self.api.mem_alloc_managed)(&mut ptr, len.max(4), MEM_ATTACH_GLOBAL) };
+        let status = unsafe { (self.api.mem_alloc)(&mut ptr, len.max(4), stream) };
         (status == SUCCESS).then_some(ptr)
     }
+
+    /// Device memory for `upload`: allocated in this thread's copy stream, which the upload then
+    /// synchronizes.
+    fn alloc_copied(&self, len: usize) -> Option<CuPtr> {
+        self.alloc(len, copier(self)?.stream)
+    }
+}
+
+/// This thread's copy stream and pinned staging buffer, made on first use. Copies wait only for
+/// themselves, never for queued compute; a buffer copied in is complete before any later launch.
+struct Copier {
+    stream: Handle,
+    stage: *mut u8,
+}
+
+fn copier(d: &Driver) -> Option<&'static Copier> {
+    thread_local! {
+        static COPIER: OnceLock<Option<&'static Copier>> = const { OnceLock::new() };
+    }
+    COPIER.with(|c| {
+        *c.get_or_init(|| {
+            let mut stream = std::ptr::null_mut();
+            let mut stage = std::ptr::null_mut();
+            if unsafe { (d.api.stream_create)(&mut stream, STREAM_NON_BLOCKING) } != SUCCESS
+                || unsafe { (d.api.mem_alloc_host)(&mut stage, STAGE_BYTES) } != SUCCESS
+            {
+                return None;
+            }
+            // Kept for the thread's life; the readers (D055) and the VM thread live for the process.
+            Some(&*Box::leak(Box::new(Copier {
+                stream,
+                stage: stage as *mut u8,
+            })))
+        })
+    })
+}
+
+/// Copies `src` to device memory at `dst` and waits for the copy (and for any allocation queued
+/// in the copy stream, even when `src` is empty).
+fn upload(d: &Driver, dst: CuPtr, src: &[u8]) -> bool {
+    let Some(c) = copier(d) else { return false };
+    unsafe {
+        (src.is_empty()
+            || (d.api.memcpy_htod)(dst, src.as_ptr() as *const c_void, src.len(), c.stream)
+                == SUCCESS)
+            && (d.api.stream_synchronize)(c.stream) == SUCCESS
+    }
+}
+
+/// Copies `dst.len()` bytes of device memory at `src` to `dst` and waits for the copy.
+fn download(d: &Driver, dst: &mut [u8], src: CuPtr) -> bool {
+    let Some(c) = copier(d) else { return false };
+    dst.is_empty()
+        || unsafe {
+            (d.api.memcpy_dtoh)(dst.as_mut_ptr() as *mut c_void, src, dst.len(), c.stream)
+                == SUCCESS
+                && (d.api.stream_synchronize)(c.stream) == SUCCESS
+        }
 }
 
 pub struct ResidentBuffer {
@@ -202,9 +298,11 @@ pub struct ResidentBuffer {
     /// of each batch involved. Empty for uploads and file reads.
     checks: Vec<(Arc<Fence>, usize)>,
     ready: OnceLock<Result<(), LanaError>>,
+    /// The contents, copied back on the first CPU read.
+    host: OnceLock<Box<[u8]>>,
 }
 
-// The pointer is a managed allocation owned by this value.
+// The pointer is a device allocation owned by this value.
 unsafe impl Send for ResidentBuffer {}
 unsafe impl Sync for ResidentBuffer {}
 
@@ -230,11 +328,10 @@ impl Drop for ResidentBuffer {
 impl ResidentBuffer {
     pub fn new(bytes: &[u8]) -> Option<Self> {
         let d = current()?;
-        let ptr = d.alloc(bytes.len())?;
-        if !bytes.is_empty() {
-            // Managed memory is host-addressable; no work has seen this allocation yet.
-            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len()) };
-            unsafe { (d.api.mem_prefetch)(ptr, bytes.len(), d.device, d.stream) };
+        let ptr = d.alloc_copied(bytes.len())?;
+        if !upload(d, ptr, bytes) {
+            release(d, ptr);
+            return None;
         }
         #[cfg(test)]
         {
@@ -246,6 +343,7 @@ impl ResidentBuffer {
             len: bytes.len(),
             checks: Vec::new(),
             ready: OnceLock::new(),
+            host: OnceLock::new(),
         })
     }
 
@@ -257,18 +355,32 @@ impl ResidentBuffer {
     ) -> Option<std::io::Result<Self>> {
         use std::os::unix::fs::FileExt;
         let d = current()?;
-        let ptr = d.alloc(len)?;
+        let ptr = d.alloc_copied(len)?;
         let buffer = Self {
             ptr,
             len,
             checks: Vec::new(),
             ready: OnceLock::new(),
+            host: OnceLock::new(),
         };
-        let target = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, len) };
-        if let Err(error) = file.read_exact_at(target, offset) {
-            return Some(Err(error));
+        // Disk to the pinned stage, then one DMA per chunk: no page faults and no CPU copy. The
+        // empty upload first completes the allocation, so every exit can free it.
+        let c = copier(d)?;
+        if !upload(d, ptr, &[]) {
+            return None;
         }
-        unsafe { (d.api.mem_prefetch)(ptr, len, d.device, d.stream) };
+        let mut done = 0;
+        while done < len {
+            let n = (len - done).min(STAGE_BYTES);
+            let stage = unsafe { std::slice::from_raw_parts_mut(c.stage, n) };
+            if let Err(error) = file.read_exact_at(stage, offset + done as u64) {
+                return Some(Err(error));
+            }
+            if !upload(d, ptr + done as u64, stage) {
+                return None;
+            }
+            done += n;
+        }
         #[cfg(test)]
         super::probe::ALLOCATIONS.with(|v| v.set(v.get() + 1));
         Some(Ok(buffer))
@@ -286,7 +398,14 @@ impl ResidentBuffer {
         if let Err(error) = self.ready() {
             super::defer(error);
         }
-        unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.len) }
+        self.host.get_or_init(|| {
+            let mut host = vec![0u8; self.len].into_boxed_slice();
+            if !current().is_some_and(|d| download(d, &mut host, self.ptr)) {
+                // A failed copy reads as an unsupported operation, as a failed dispatch does.
+                super::defer(LanaError::UnsupportedOperation);
+            }
+            host
+        })
     }
 
     /// D046: waits for the device work that writes this buffer.
@@ -311,12 +430,13 @@ impl ResidentBuffer {
         let d = current()?;
         let (count, unit) = super::op_count(&op)?;
         let bytes = count.checked_mul(unit)?;
-        let output = d.alloc(bytes)?;
+        let output = d.alloc(bytes, d.stream)?;
         let mut out = ResidentBuffer {
             ptr: output,
             len: bytes,
             checks: Vec::new(),
             ready: OnceLock::new(),
+            host: OnceLock::new(),
         };
         let mut checks: Vec<(Arc<Fence>, usize)> = Vec::new();
         for input in super::op_inputs(a, &op) {
@@ -336,7 +456,7 @@ impl ResidentBuffer {
         // the batch completes.
         let scratch = op.scratch_bytes();
         let partial = if scratch > 0 {
-            Some(d.alloc(scratch)?)
+            Some(d.alloc(scratch, d.stream)?)
         } else {
             None
         };
@@ -434,11 +554,14 @@ fn address_table(d: &Driver, op: &Op<'_>) -> Option<Option<CuPtr>> {
             .collect(),
         _ => return None,
     };
-    let Some(ptr) = d.alloc(addresses.len() * 8) else {
+    let Some(ptr) = d.alloc_copied(addresses.len() * 8) else {
         return Some(None);
     };
-    // No work has seen this allocation yet.
-    unsafe { std::ptr::copy_nonoverlapping(addresses.as_ptr(), ptr as *mut u64, addresses.len()) };
+    let bytes: Vec<u8> = addresses.iter().flat_map(|a| a.to_le_bytes()).collect();
+    if !upload(d, ptr, &bytes) {
+        release(d, ptr);
+        return Some(None);
+    }
     Some(Some(ptr))
 }
 
@@ -658,8 +781,6 @@ struct FenceState {
     ops: usize,
     event: Option<Handle>,
     keep: Vec<Keep>,
-    /// Buffers dropped while this batch was open, freed once it completes.
-    released: Vec<CuPtr>,
 }
 
 unsafe impl Send for Fence {}
@@ -717,8 +838,11 @@ fn enqueue(
         q.closed.push_back(fence);
     }
     if q.open.is_none() {
-        let status = d.alloc(BATCH_OPS * 4)?;
-        unsafe { std::ptr::write_bytes(status as *mut u8, 0, BATCH_OPS * 4) };
+        let status = d.alloc_copied(BATCH_OPS * 4)?;
+        if !upload(d, status, &[0u8; BATCH_OPS * 4]) {
+            release(d, status);
+            return None;
+        }
         let seq = q.next;
         q.next += 1;
         q.open = Some(Arc::new(Fence {
@@ -728,7 +852,6 @@ fn enqueue(
                 ops: 0,
                 event: None,
                 keep: Vec::new(),
-                released: Vec::new(),
             }),
             done: OnceLock::new(),
         }));
@@ -791,9 +914,15 @@ fn complete(d: &Driver, fence: &Fence) {
             }
             if unsafe { (d.api.event_synchronize)(event) } == SUCCESS {
                 super::totals::add(&super::totals::DISPATCHES, state.ops as u64);
-                let words =
-                    unsafe { std::slice::from_raw_parts(fence.status as *const u32, state.ops) };
-                Ok(words.to_vec())
+                let mut bytes = vec![0u8; state.ops * 4];
+                if download(d, &mut bytes, fence.status) {
+                    Ok(bytes
+                        .chunks_exact(4)
+                        .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+                        .collect())
+                } else {
+                    Err(())
+                }
             } else {
                 Err(())
             }
@@ -808,10 +937,7 @@ fn complete(d: &Driver, fence: &Fence) {
     if let Some(event) = state.event.take() {
         unsafe { (d.api.event_destroy)(event) };
     }
-    for ptr in std::mem::take(&mut state.released) {
-        unsafe { (d.api.mem_free)(ptr) };
-    }
-    unsafe { (d.api.mem_free)(fence.status) };
+    release(d, fence.status);
 }
 
 impl Fence {
@@ -829,19 +955,10 @@ impl Fence {
     }
 }
 
-/// Frees `ptr` now when no batch is queued, or once the open and closed batches complete.
+/// Frees `ptr` in the compute stream's order: after every dispatch already queued, which may still
+/// read it (D047), and without waiting for them.
 fn release(d: &Driver, ptr: CuPtr) {
-    let q = queue().lock().unwrap();
-    let pending = q.open.clone().or_else(|| q.closed.back().cloned());
-    drop(q);
-    match pending {
-        Some(fence) if fence.done.get().is_none() => {
-            fence.state.lock().unwrap().released.push(ptr);
-        }
-        _ => unsafe {
-            (d.api.mem_free)(ptr);
-        },
-    }
+    unsafe { (d.api.mem_free)(ptr, d.stream) };
 }
 
 /// The error of the earliest failed dispatch in `0..=slot`, as on Metal.
@@ -890,5 +1007,20 @@ pub fn limits() -> Option<[u64; 3]> {
     if unsafe { (d.api.mem_get_info)(&mut free, &mut total) } != SUCCESS {
         return None;
     }
-    Some([d.total as u64, d.total as u64, (total - free) as u64])
+    // Memory the pool holds for reuse is free to Lana's allocations.
+    let (mut reserved, mut used) = (0u64, 0u64);
+    unsafe {
+        (d.api.pool_get_attribute)(
+            d.pool,
+            POOL_RESERVED_CURRENT,
+            &mut reserved as *mut u64 as *mut c_void,
+        );
+        (d.api.pool_get_attribute)(
+            d.pool,
+            POOL_USED_CURRENT,
+            &mut used as *mut u64 as *mut c_void,
+        );
+    }
+    let in_use = ((total - free) as u64).saturating_sub(reserved.saturating_sub(used));
+    Some([d.total as u64, d.total as u64, in_use])
 }

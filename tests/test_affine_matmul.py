@@ -187,7 +187,8 @@ if GPU:
     result = subprocess.run([CLI, "run", str(path), "--stats"], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
     totals = json.loads(re.search(r"LANAVM_STATS (\{.*\})", result.stderr).group(1))["device"]
-    assert totals["dispatches"] == 20 and totals["waits"] == 1, totals
+    # At most one wait for all 20: a wait counts only when the device has not finished yet.
+    assert totals["dispatches"] == 20 and totals["waits"] <= 1, totals
 
 x64, x3_64 = x.astype(np.float64), x3.astype(np.float64)
 W = [decode(words[e], scales[e], biases[e]) for e in range(E)]

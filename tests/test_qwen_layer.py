@@ -271,7 +271,7 @@ if METAL:
     # Waits: a direct qwen_layer call (no trace["ranges"]) checks the KV range after attention,
     # then the print waits for the MoE half: at most two per call, 1 + DECODE calls. A wait counts
     # only when the device has not finished yet, so a fast device waits fewer times.
-    assert 0 < device_totals["waits"] <= 2 * (1 + DECODE), device_totals
+    assert device_totals["waits"] <= 2 * (1 + DECODE), device_totals
     # Uploads beyond the weights: inputs, positions, rope tables and scalar operands only.
     extra = device_totals["upload_bytes"] - weight_bytes
     assert 0 <= extra < 0.01 * weight_bytes, (device_totals, weight_bytes)
