@@ -1285,7 +1285,7 @@ fn op_kernel(a: &ResidentBuffer, op: &Op<'_>, count: usize) -> Option<&'static s
             // depends only on the shape and the split, never on the token count.
             let split = op.scratch_bytes() > 0;
             let grouped = heads / kv_heads <= 8;
-            let name = match (attention_tile(d), split, grouped, half) {
+            match (attention_tile(d), split, grouped, half) {
                 (true, true, _, true) => match d {
                     64 => "resident_attention_tile_split_f16_64",
                     128 => "resident_attention_tile_split_f16_128",
@@ -1312,8 +1312,7 @@ fn op_kernel(a: &ResidentBuffer, op: &Op<'_>, count: usize) -> Option<&'static s
                 (false, false, true, false) => "resident_attention_heads_f32",
                 (false, false, false, true) => "resident_attention_f16",
                 (false, false, false, false) => "resident_attention_f32",
-            };
-            name
+            }
         }
         Op::Rope(table, tokens, _, pairs) => {
             if a.len() != count.checked_mul(4)?

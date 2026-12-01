@@ -5106,7 +5106,7 @@ impl<'a> Vm<'a> {
                 Arc::get_mut(&mut new_params).unwrap().is_state = params.is_state;
                 if device {
                     new_params = Arc::new(self.train_device_update(
-                        &optimizer,
+                        optimizer,
                         &params,
                         dev_bg.as_ref(),
                         &mut m,
@@ -5618,7 +5618,7 @@ impl<'a> Vm<'a> {
             };
             if device {
                 new_params = Arc::new(self.train_device_update(
-                    &optimizer,
+                    optimizer,
                     &params,
                     dev_bg.as_ref(),
                     &mut m,
@@ -25367,6 +25367,23 @@ mod tests {
         let mut vm = Vm::new(&chunk);
         assert_eq!(vm.run(), LanaError::Ok);
         assert_eq!(vm.result().unwrap().as_number(), 7.0);
+    }
+
+    #[test]
+    fn safetensors_index_without_arguments_is_a_type_error() {
+        // Found by lana_execution fuzzing: the call indexed its first argument before checking the count.
+        let bytes = include_bytes!(
+            "../../../../fuzz/corpus/lana_execution/safetensors_index_without_arguments"
+        );
+        let chunk = lana_bytecode::loader::load(bytes).unwrap();
+        let mut vm = Vm::new(&chunk);
+        let _ = vm.run();
+        let chunk = assembler::assemble(
+            ".function main 0 1\nHOST_CALL safetensors_index R0 0 R0\nRETURN R0\n",
+        )
+        .unwrap();
+        let mut vm = Vm::new(&chunk);
+        assert_eq!(vm.run(), LanaError::Type);
     }
 
     #[test]

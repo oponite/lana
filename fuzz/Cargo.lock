@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "lana-bytecode"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "lana-fuzz"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "lana-bytecode",
 ]
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "lana-vm"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "lana-bytecode",
  "libloading",

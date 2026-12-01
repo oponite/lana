@@ -676,8 +676,7 @@ impl Decoder {
                     ),
                     _ => None,
                 };
-                let value = self.leaf(tagged, identity, vm)?;
-                value
+                self.leaf(tagged, identity, vm)?
             }
         };
         value.derivation = evidence
