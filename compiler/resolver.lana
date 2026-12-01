@@ -1648,8 +1648,23 @@ fn builtin_call_type(node, resolved) {
     return builtin_result_type(node, resolved);
 }
 
+// Names read as fields (`r.params`, `s.p`); they are reserved but are not functions.
+fn record_field_name(name) {
+    if (name == "params") { return true; } if (name == "steps") { return true; }
+    if (name == "samples") { return true; } if (name == "history") { return true; }
+    if (name == "variance") { return true; } if (name == "p") { return true; }
+    if (name == "d") { return true; } if (name == "d_re") { return true; }
+    if (name == "d_im") { return true; }
+    return false;
+}
+
 fn resolve_call(node, environment) {
     if (map_has(environment, "__oo__")) { let object_call = oo_call(node, environment); if (object_call != null) { return object_call; } }
+    let user_function = false;
+    if (map_has(environment, "__function_ops__")) { user_function = map_has(environment["__function_ops__"], node[1]); }
+    if (record_field_name(node[1])) { if (!user_function) { if (!map_has(environment, node[1])) {
+        type_error(node, string_concat(string_concat(node[1], " is a field, not a function; write value."), node[1]));
+    } } }
     symbol_add_reference(environment, node[1], node[3], node[4]);
     let resolved = resolve_arguments(node[2], environment);
     let effect_value = arguments_effect(resolved);

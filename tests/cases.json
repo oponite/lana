@@ -194,5 +194,6 @@
   {"name": "native_autodiff_f32", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_f32_pass.lana"], "contains": ["AUTODIFF_F32_PASS"]},
   {"name": "native_autodiff_f16_rejected", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_f16_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_UNSUPPORTED_OPERATION"]},
   {"name": "native_training_f32", "command": ["{cli}", "run", "{root}/tests/regression/training_f32_pass.lana"], "contains": ["TRAINING_F32_PASS"]},
-  {"name": "native_autodiff_topk", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_topk_pass.lana"], "contains": ["AUTODIFF_TOPK_PASS"]}
+  {"name": "native_autodiff_topk", "command": ["{cli}", "run", "{root}/tests/regression/autodiff_topk_pass.lana"], "contains": ["AUTODIFF_TOPK_PASS"]},
+  {"name": "native_field_call_rejected", "command": ["{cli}", "run", "{root}/tests/regression/field_call_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "params is a field, not a function; write value.params"]}
 ]
