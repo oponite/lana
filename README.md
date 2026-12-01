@@ -75,9 +75,9 @@ See [`integrations/README.md`](integrations/README.md).
 Save a finite law in a dataset, reopen it, and use it as native Information:
 
 ```lana
-let saved = dataset_snapshot("beliefs", null)
-let rows = dataset_values(saved)
-let output = sample_value(sample(rows[0].value))
+let saved = dataset_snapshot("beliefs", null);
+let rows = dataset_values(saved);
+let output = sample_value(sample(rows[0].value));
 ```
 
 Loading and sampling leave the saved law unchanged. Sampling draws from the

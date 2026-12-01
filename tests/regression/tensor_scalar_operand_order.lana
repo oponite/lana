@@ -1,0 +1,7 @@
+// docs/authority/SPEC.md tensor contract: `number op tensor` computes number op element.
+let x = tensor([1, 4]);
+print(1 - x);
+print(8 / x);
+print(x - 1);
+print(x / 8);
+print("TENSOR_SCALAR_ORDER_PASS");

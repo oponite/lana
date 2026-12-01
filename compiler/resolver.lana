@@ -326,6 +326,15 @@ fn host_is_pure(name) {
     if (name == "tensor_compare") { return true; }
     if (name == "tensor_select") { return true; }
     if (name == "gather") { return true; }
+    if (name == "gptq_matmul") { return true; }
+    if (name == "affine_matmul") { return true; }
+    if (name == "concat") { return true; }
+    if (name == "rope") { return true; }
+    if (name == "attention") { return true; }
+    if (name == "topk") { return true; }
+    if (name == "rms_norm") { return true; }
+    if (name == "silu_mul") { return true; }
+    if (name == "tensor_cache") { return true; }
     if (name == "cholesky_solve") { return true; }
     if (name == "random_uniform") { return true; }
     if (name == "random_normal") { return true; }
@@ -342,7 +351,6 @@ fn host_is_pure(name) {
     if (name == "to_upper") { return true; } if (name == "to_lower") { return true; }
     if (name == "regex_compile") { return true; } if (name == "regex_match") { return true; }
     if (name == "regex_search") { return true; } if (name == "regex_replace") { return true; }
-    if (name == "gpu_matmul") { return true; }
     if (name == "density_operator") { return true; } if (name == "povm") { return true; }
     if (name == "channel") { return true; } if (name == "observable") { return true; }
     if (name == "tensor_product") { return true; } if (name == "partial_trace") { return true; }
@@ -377,6 +385,9 @@ fn host_effect(name) {
     if (name == "live_register") { return effects("mutation"); }
     if (name == "print") { return effects("io"); }
     if (name == "read_text") { return effects("io"); }
+    if (name == "read_tensor") { return effects("io"); }
+    if (name == "cache_get") { return effects("io"); }
+    if (name == "safetensors_index") { return effects("io"); }
     if (name == "write_text") { return effects("io"); }
     if (name == "directory_list") { return effects("io"); }
     if (name == "directory_create") { return effects("io"); }
@@ -541,6 +552,18 @@ fn host_type(name) {
     if (name == "tensor_compare") { return type_unknown(); }
     if (name == "tensor_select") { return type_unknown(); }
     if (name == "gather") { return type_unknown(); }
+    if (name == "gptq_matmul") { return type_unknown(); }
+    if (name == "affine_matmul") { return type_unknown(); }
+    if (name == "concat") { return type_unknown(); }
+    if (name == "rope") { return type_unknown(); }
+    if (name == "attention") { return type_unknown(); }
+    if (name == "topk") { return type_unknown(); }
+    if (name == "rms_norm") { return type_tensor(shape_dynamic()); }
+    if (name == "silu_mul") { return type_tensor(shape_dynamic()); }
+    if (name == "read_tensor") { return type_tensor(shape_dynamic()); }
+    if (name == "tensor_cache") { return type_ordinary("tensor_cache"); }
+    if (name == "cache_get") { return type_unknown(); }
+    if (name == "safetensors_index") { return type_unknown(); }
     if (name == "cholesky_solve") { return type_unknown(); }
     if (name == "random_uniform") { return type_unknown(); }
     if (name == "random_normal") { return type_unknown(); }
@@ -550,7 +573,6 @@ fn host_type(name) {
     if (name == "shape") { return type_ordinary("array"); }
     if (name == "ndim") { return type_ordinary("number"); }
     if (name == "matmul") { return type_ordinary("tensor"); }
-    if (name == "gpu_matmul") { return type_ordinary("tensor"); }
     if (name == "density_operator") { return type_ordinary("nqubit_state"); }
     if (name == "povm") { return type_ordinary("povm"); }
     if (name == "channel") { return type_ordinary("channel"); }
@@ -690,7 +712,7 @@ fn symbol_add_reference(environment, name, line, column) {
 // field count] and types maps a type name to its ordered variant names. It is
 // carried inside the environment under a reserved key so it flows through the
 // existing environment threading without changing signatures.
-fn type_registry_new() { return [map_new(), map_new(), map_new(), map_new(), compiler_fast_hosts(), compiler_reserved_calls(), map_new()]; }
+fn type_registry_new() { return [map_new(), map_new(), map_new(), map_new(), compiler_fast_hosts(), compiler_reserved_calls(), map_new(), host_call_registry(), map_new(), map_new()]; }
 
 fn type_registry_of(environment) {
     if (!map_has(environment, "__types__")) { return null; }
@@ -1321,6 +1343,71 @@ fn builtin_tensor_type(node, resolved) {
         require_certain_tensor(resolved[1][1], name, node);
         return type_tensor(shape_dynamic());
     }
+    if (name == "gptq_matmul") {
+        let count = array_length(resolved);
+        if (count != 3) { if (count != 4) { type_error(node, "gptq_matmul expects x, qweight, scales, and optional slots"); } }
+        let index = 0;
+        while (index < count) { require_certain_tensor(resolved[index][1], name, node); index = index + 1; }
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "affine_matmul") {
+        let count = array_length(resolved);
+        if (count != 4) { if (count != 5) { type_error(node, "affine_matmul expects x, w, scales, biases, and optional slots"); } }
+        let index = 0;
+        while (index < count) { require_certain_tensor(resolved[index][1], name, node); index = index + 1; }
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "concat") {
+        require_argument_count(name, resolved, 3);
+        require_certain_tensor(resolved[0][1], name, node);
+        require_certain_tensor(resolved[1][1], name, node);
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "rope") {
+        require_argument_count(name, resolved, 3);
+        require_certain_tensor(resolved[0][1], name, node);
+        require_certain_tensor(resolved[1][1], name, node);
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "attention") {
+        require_argument_count(name, resolved, 4);
+        let index = 0;
+        while (index < 4) { require_certain_tensor(resolved[index][1], name, node); index = index + 1; }
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "topk") {
+        require_argument_count(name, resolved, 2);
+        require_certain_tensor(resolved[0][1], name, node);
+        return type_unknown();
+    }
+    if (name == "rms_norm") {
+        require_argument_count(name, resolved, 3);
+        require_certain_tensor(resolved[0][1], name, node);
+        require_certain_tensor(resolved[1][1], name, node);
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "silu_mul") {
+        require_argument_count(name, resolved, 2);
+        require_certain_tensor(resolved[0][1], name, node);
+        require_certain_tensor(resolved[1][1], name, node);
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "read_tensor") {
+        require_argument_count(name, resolved, 4);
+        return type_tensor(shape_dynamic());
+    }
+    if (name == "safetensors_index") {
+        require_argument_count(name, resolved, 1);
+        return type_unknown();
+    }
+    if (name == "cache_get") {
+        require_argument_count(name, resolved, 5);
+        // D048: an array of offsets returns an array of tensors.
+        let offset_type = resolved[4][1];
+        if ((offset_type)[0] == "array") { return ["array", type_tensor(shape_dynamic())]; }
+        if ((offset_type)[0] == "ordinary") { if (offset_type[1] == "number") { return type_tensor(shape_dynamic()); } }
+        return type_unknown();
+    }
     if (name == "cholesky_solve") {
         require_argument_count(name, resolved, 2);
         require_certain_tensor(resolved[0][1], name, node);
@@ -1561,8 +1648,35 @@ fn builtin_call_type(node, resolved) {
     return builtin_result_type(node, resolved);
 }
 
+// Names read as fields (`r.params`, `s.p`); they are reserved but are not functions.
+fn record_field_name(name) {
+    if (name == "params") { return true; } if (name == "steps") { return true; }
+    if (name == "samples") { return true; } if (name == "history") { return true; }
+    if (name == "variance") { return true; } if (name == "p") { return true; }
+    if (name == "d") { return true; } if (name == "d_re") { return true; }
+    if (name == "d_im") { return true; }
+    return false;
+}
+
+fn call_name_qualified(name) {
+    let index = 0;
+    while (index < string_length(name)) { if (string_byte_at(name, index) == 46) { return true; } index = index + 1; }
+    return false;
+}
+
+fn call_name_alias(name) {
+    let index = 0;
+    while (index < string_length(name)) { if (string_byte_at(name, index) == 46) { return string_slice(name, 0, index); } index = index + 1; }
+    return name;
+}
+
 fn resolve_call(node, environment) {
     if (map_has(environment, "__oo__")) { let object_call = oo_call(node, environment); if (object_call != null) { return object_call; } }
+    let user_function = false;
+    if (map_has(environment, "__function_ops__")) { user_function = map_has(environment["__function_ops__"], node[1]); }
+    if (record_field_name(node[1])) { if (!user_function) { if (!map_has(environment, node[1])) {
+        type_error(node, string_concat(string_concat(node[1], " is a field, not a function; write value."), node[1]));
+    } } }
     symbol_add_reference(environment, node[1], node[3], node[4]);
     let resolved = resolve_arguments(node[2], environment);
     let effect_value = arguments_effect(resolved);
@@ -1658,7 +1772,7 @@ fn resolve_call(node, environment) {
         if (map_has(environment, "__function_ops__")) {
             if (map_has(map_get(environment, "__function_ops__"), fname)) {
                 if (list_uses_non_diff_op(map_get(map_get(environment, "__function_ops__"), fname))) {
-                    type_error(node, string_concat(node[1], " requires a differentiable function (max, min, and gpu_matmul are not differentiable)"));
+                    type_error(node, string_concat(node[1], " requires a differentiable function (max and min are not differentiable)"));
                 }
             }
         }
@@ -1705,6 +1819,14 @@ fn resolve_call(node, environment) {
             return typed(node, host_type(node[1]), effect_value);
         }
     }
+    // Only a known host call reaches here; any other name would fail when the call runs.
+    // A qualified call through an import alias must name one of that module's exports.
+    if (registry != null) { if (call_name_qualified(node[1])) { if (map_has(registry[9], call_name_alias(node[1]))) {
+        if (!map_has(registry[8], node[1])) { type_error(node, string_concat("unknown function ", node[1])); }
+    } } }
+    if (registry != null) { if (!call_name_qualified(node[1])) { if (!map_has(registry[7], node[1])) { if (!map_has(registry[5], node[1])) { if (!map_has(environment, node[1])) {
+        type_error(node, string_concat("unknown function ", node[1]));
+    } } } } }
     effect_value = effects_combine(effect_value, host_effect(node[1]));
     return typed(node, host_type(node[1]), effect_value);
 }
@@ -2447,8 +2569,7 @@ fn node_uses_op(node, op_name) {
 
 fn list_uses_non_diff_op(nodes) {
     if (list_uses_op(nodes, "max")) { return true; }
-    if (list_uses_op(nodes, "min")) { return true; }
-    return list_uses_op(nodes, "gpu_matmul");
+    return list_uses_op(nodes, "min");
 }
 
 fn resolve_function(node, box, registry, generators, asyncs, function_effects, uses_ad, function_ops) {
@@ -2518,10 +2639,13 @@ fn resolve_type_declaration(node, environment) {
     return null;
 }
 
-fn resolve_program_with_symbols(program, imported_objects, tracking) {
+fn resolve_program_with_symbols(program, imported_objects, tracking, import_names) {
     let box = symbol_box_new(); box[3] = tracking;
     if (tracking) { if (array_length(program) > 6) { box[1] = program[6]; } }
     let registry = type_registry_new(); registry[2] = imported_objects;
+    // Each import's exports ("alias.name") and the aliases, so a qualified call can be checked.
+    registry[8] = import_names; let alias_index = 0;
+    while (alias_index < array_length(program[3])) { registry[9][program[3][alias_index][1]] = true; alias_index = alias_index + 1; }
     oo_prepare(program, registry);
     let generators = map_new();
     let asyncs = map_new();
@@ -2863,6 +2987,19 @@ fn oo_prepare(program, registry) {
     return null;
 }
 
+fn host_call_registry() {
+    let names = "args,read_text,write_text,now,random,random_seed,floor,string_to_number,type_of,assert,map_new,map_has,map_get,map_set,map_keys,index_get,index_set,json_parse,json_stringify,string_length,string_byte_at,string_slice,string_concat,number_to_string,array_new,array_push,string_hex,string_join,array_length,string_unescape,path_resolve,directory_list,directory_create,path_exists,write_text_atomic,hash_update,hash_xor,store_open,store_put,store_get,store_delete,store_commit,store_scan,store_current_revision,future_message,policy_evaluate,policy_store_decision,ledger_append,ledger_query,csv_read,csv_write,lazy_bound,surprisal,tensor,tensor_complex,zeros,ones,eye,shape,ndim,dtype,cast,reshape,transpose,exp,log,sqrt,relu,softmax,logsumexp,argmax,tensor_compare,tensor_select,gather,cholesky_solve,random_uniform,random_normal,device,to_device,to_cpu,matmul,sum,mean,max,min,set_new,set_add,set_contains,set_union,set_intersect,set_difference,getenv,format,format_number,char_length,string_codepoint_slice,to_upper,to_lower,regex_compile,regex_match,regex_search,regex_replace,gptq_matmul,concat,rope,attention,topk,read_tensor,rms_norm,silu_mul,tensor_cache,cache_get,safetensors_index,affine_matmul,density_operator,povm,channel,observable,tensor_product,partial_trace,measure_with,apply_to,is_separable,to_state,grad,vjp,sgd,adam,train,update,resume,mcmc,vi,smc,infer,state_tensor,append,measure,transform,run_async,future_all,future_race,sleep,dataset,select,limit,sort,group_by,aggregate,join,materialize,explain,dataset_map,dataset_filter,dataset_explain,http_get,http_post,execution_capability,execution_authorize,execution_execute,socket_connect,socket_send,socket_recv,socket_close,dataset_materialize,core_entropy,core_conditional_entropy,core_mutual_information,core_forget_weights,core_assign_weights,core_identity_kernel,core_compose_kernels,core_kernel,core_network,core_infer,core_broja,dataset_source,dataset_query,dataset_apply,dataset_snapshot,dataset_values,dataset_evidence,dataset_exclusions,document_extract,snapshot,live_register,dataset_sqlite,rules_learn,rules_predict,rules_save,rules_add_counterexample,rules_inspect,rules_rollback,trees_fit,trees_predict,trees_explain,trees_save,trees_load,evaluation_walk_forward,";
+    let calls = map_new(); let start = 0; let index = 0;
+    while (index < string_length(names)) {
+        if (string_byte_at(names, index) == 44) {
+            map_set(calls, string_slice(names, start, index), true);
+            start = index + 1;
+        }
+        index = index + 1;
+    }
+    return calls;
+}
+
 fn compiler_fast_hosts() {
     let names = ["map_new", "map_has", "map_get", "map_set", "map_keys", "index_get", "index_set", "array_new", "array_length", "array_push", "string_length", "string_byte_at", "string_slice", "string_concat", "number_to_string", "string_hex", "string_join", "string_unescape", "type_of", "floor", "assert", "json_parse", "json_stringify"];
     let hosts = map_new(); let index = 0;
@@ -2871,7 +3008,7 @@ fn compiler_fast_hosts() {
 }
 
 fn compiler_reserved_calls() {
-    let names = "Branch,Conv,Dense,Dynamic,Layer,Model,OBJECT_NEW,OO_CALL,OO_SET,OO_STATIC_CALL,Relu,Residual,STATE,STATE_DIST,Self,Sequential,Tensor,adam,aggregate,append,append_complementary,append_full_redundancy,append_redundant,apply_to,argmax,args,array,array_length,array_new,array_push,assert,attenuate,bool,bootstrap,capability,cast,change,channel,char_length,cholesky_solve,claim,claim_proposition,claim_status,claim_value,condition,core_assign_weights,core_broja,core_compose_kernels,core_conditional_entropy,core_entropy,core_forget_weights,core_identity_kernel,core_infer,core_kernel,core_mutual_information,core_network,csv_read,csv_write,d,d_im,d_re,dataset,dataset_apply,dataset_evidence,dataset_exclusions,dataset_explain,dataset_filter,dataset_map,dataset_query,dataset_snapshot,dataset_values,dataset_source,dataset_sqlite,density_operator,derivation,device,directory_create,directory_list,document_extract,dtype,effect_status,execute_effect,execution_authorize,execution_capability,execution_execute,exp,expect,explain,eye,filter,floor,force,force_all,format,format_number,format_timestamp,future_all,future_message,future_race,gather,getenv,gpu_matmul,grad,grant,group_by,hash_update,history,http_get,http_post,index_get,index_set,infer,information,inspect_information,is_separable,join,join_all,json_parse,json_stringify,lazy,lazy_bound,ledger_append,ledger_query,limit,list,live_register,log,logsumexp,map,map_new,materialize,matmul,max,mcmc,mean,measure,measure_with,min,mix,ndim,next,now,null,number,number_to_string,observable,observe,ones,p,params,parse_timestamp,partial_trace,path_exists,planned_effect,policy_evaluate,policy_store_decision,povm,print,project,random,random_normal,random_seed,random_uniform,read_text,reduce,regex_compile,regex_match,regex_replace,regex_search,relu,rename,reshape,resolve,result_error,result_error_value,result_is_ok,result_ok,result_value,resume,revision,revoke,rules_add_counterexample,rules_inspect,rules_learn,rules_predict,rules_rollback,rules_save,run_async,sample,sample_metadata,sample_value,samples,select,set,set_add,set_contains,set_difference,set_intersect,set_new,set_union,sgd,shape,shared_at,shared_grant,shared_identity,shared_information,shared_observe,shared_revision,shared_revoke,shared_snapshot,shared_wait,sleep,smc,snapshot,socket_close,socket_connect,socket_recv,socket_send,softmax,sort,sqrt,state_tensor,steps,store_commit,store_current_revision,store_delete,store_get,store_open,store_put,store_scan,string,string_byte_at,string_codepoint_slice,string_concat,string_hex,string_join,string_length,string_slice,string_to_number,string_unescape,sum,support,surprisal,tensor,tensor_compare,tensor_complex,tensor_product,tensor_select,to_cpu,to_device,to_lower,to_state,to_upper,trace_distance,train,transform,transpose,trees_explain,trees_fit,trees_load,trees_predict,trees_save,type_of,update,validate,variance,velocity,vi,vjp,write_text,write_text_atomic,zeros,";
+    let names = "Branch,Conv,Dense,Dynamic,Layer,Model,OBJECT_NEW,OO_CALL,OO_SET,OO_STATIC_CALL,Relu,Residual,STATE,STATE_DIST,Self,Sequential,Tensor,adam,affine_matmul,aggregate,append,append_complementary,append_full_redundancy,append_redundant,apply_to,argmax,args,array,array_length,array_new,array_push,assert,attention,attenuate,bool,bootstrap,cache_get,capability,cast,change,channel,char_length,cholesky_solve,claim,claim_proposition,claim_status,claim_value,concat,condition,core_assign_weights,core_broja,core_compose_kernels,core_conditional_entropy,core_entropy,core_forget_weights,core_identity_kernel,core_infer,core_kernel,core_mutual_information,core_network,csv_read,csv_write,d,d_im,d_re,dataset,dataset_apply,dataset_evidence,dataset_exclusions,dataset_explain,dataset_filter,dataset_map,dataset_query,dataset_snapshot,dataset_values,dataset_source,dataset_sqlite,density_operator,derivation,device,directory_create,directory_list,document_extract,dtype,effect_status,execute_effect,execution_authorize,execution_capability,execution_execute,exp,expect,explain,eye,filter,floor,force,force_all,format,format_number,format_timestamp,future_all,future_message,future_race,gather,getenv,gptq_matmul,grad,grant,group_by,hash_update,history,http_get,http_post,index_get,index_set,infer,information,inspect_information,is_separable,join,join_all,json_parse,json_stringify,lazy,lazy_bound,ledger_append,ledger_query,limit,list,live_register,log,logsumexp,map,map_new,materialize,matmul,max,mcmc,mean,measure,measure_with,min,mix,ndim,next,now,null,number,number_to_string,observable,observe,ones,p,params,parse_timestamp,partial_trace,path_exists,planned_effect,policy_evaluate,policy_store_decision,povm,print,project,random,random_normal,random_seed,random_uniform,read_tensor,read_text,reduce,regex_compile,regex_match,regex_replace,regex_search,relu,rename,reshape,resolve,result_error,result_error_value,result_is_ok,result_ok,result_value,resume,revision,revoke,rms_norm,rope,rules_add_counterexample,rules_inspect,rules_learn,rules_predict,rules_rollback,rules_save,run_async,safetensors_index,sample,sample_metadata,sample_value,samples,select,set,set_add,set_contains,set_difference,set_intersect,set_new,set_union,sgd,shape,shared_at,shared_grant,shared_identity,shared_information,shared_observe,shared_revision,shared_revoke,shared_snapshot,shared_wait,silu_mul,sleep,smc,snapshot,socket_close,socket_connect,socket_recv,socket_send,softmax,sort,sqrt,state_tensor,steps,store_commit,store_current_revision,store_delete,store_get,store_open,store_put,store_scan,string,string_byte_at,string_codepoint_slice,string_concat,string_hex,string_join,string_length,string_slice,string_to_number,string_unescape,sum,support,surprisal,tensor,tensor_cache,tensor_compare,tensor_complex,tensor_product,tensor_select,to_cpu,to_device,to_lower,to_state,to_upper,topk,trace_distance,train,transform,transpose,trees_explain,trees_fit,trees_load,trees_predict,trees_save,type_of,update,validate,variance,velocity,vi,vjp,write_text,write_text_atomic,zeros,";
     let result = map_new(); let index = 0; let start = 0;
     while (index < string_length(names)) {
         if (string_byte_at(names, index) == 44) { result[string_slice(names, start, index)] = true; start = index + 1; }

@@ -1,0 +1,6 @@
+// D042: concat joins two tensors along an axis; a negative axis counts from the end.
+let a = tensor([[1, 2], [3, 4]], dtype: "f32");
+print(concat(a, tensor([[5, 6]], dtype: "f32"), 0));
+print(concat(a, tensor([[7], [8]], dtype: "f32"), -1));
+print(concat(tensor([1.5], dtype: "f16"), tensor([], dtype: "f16"), 0));
+print("TENSOR_CONCAT_PASS");

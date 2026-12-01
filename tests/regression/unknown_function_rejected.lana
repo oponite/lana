@@ -1,0 +1,3 @@
+// A call to an undefined function is a compile error, even on a path that never runs.
+if (false) { undefined_helper(1); }
+print("unreachable");

@@ -1,0 +1,18 @@
+// topk is differentiable (D061): the values' cotangent returns to the picked positions.
+// Expected router gradients come from central differences of the same function.
+fn near(x, y) { let d = x - y; if (d < 0.0) { d = 0.0 - d; } return d < 0.0001; }
+fn one(p) { return sum(topk(p, 1)[0]); }
+let g1 = grad(one, tensor([1.0, 3.0], dtype: "f32"));
+assert(near(g1[0], 0.0), "max only: 0"); assert(near(g1[1], 1.0), "max only: 1");
+fn router(p) {
+    let top = topk(p, 2);
+    let w = softmax(top[0], -1);
+    return sum(w * top[0] * top[0]);
+}
+let g = grad(router, tensor([[0.5, 2.0, -1.0, 1.5], [3.0, -2.0, 0.25, 0.0]], dtype: "f32"));
+assert(dtype(g) == "f32", "dtype");
+assert(near(g[0, 0], 0.0), "00"); assert(near(g[0, 1], 2.901094), "01");
+assert(near(g[0, 2], 0.0), "02"); assert(near(g[0, 3], 0.721366), "03");
+assert(near(g[1, 0], 6.144237), "10"); assert(near(g[1, 1], 0.0), "11");
+assert(near(g[1, 2], -0.474713), "12"); assert(near(g[1, 3], 0.0), "13");
+print("AUTODIFF_TOPK_PASS");

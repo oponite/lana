@@ -1,3 +1,21 @@
+# Migrating to Lana 4.3.0
+
+Published bytecode and store encoding are unchanged; old bytecode still loads.
+Three changes can stop a program that ran on 4.2.0:
+
+- `gpu_matmul` is retired (D041). Replace `gpu_matmul(a, b, ...)` with
+  `matmul(to_device(a, "gpu", token), to_device(b, "gpu", token))`, where
+  `token = grant(capability("gpu"), "use")`. Old bytecode that calls host ID 97
+  fails with `LANA_ERR_CAPABILITY`.
+- A call to an undefined function, or to a name an imported module does not
+  export, no longer compiles. Remove or fix the call; it could only fail when
+  it ran.
+- `sgd(learning_rate)` now means momentum `0`. Write `sgd(learning_rate, 0.9)`
+  to keep 4.2.0's training results.
+
+Calling a field name as a function (`params(r)`) is a compile error that names
+the field form (`r.params`); it previously failed at run time.
+
 # Migrating to Lana 4.2.0
 
 Published bytecode and store encoding are unchanged. Decimal exponent literals

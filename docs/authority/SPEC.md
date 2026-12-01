@@ -28,14 +28,8 @@ Decimal number literals accept an optional `e` or `E` exponent with an optional
 sign and required digits, such as `1e-5` and `2.5E+3`. An incomplete exponent
 is a lexical error.
 
-A statement ends at a `;`, a `}`, the end of the file, or a line break outside
-`( )` and `[ ]` (D036). Each `{` starts a fresh level. `;` is optional and is
-needed only to place two statements on one line. A binary operator, call `(`,
-index `[`, or field `.` that begins a line outside brackets starts a new
-statement; end the line with the operator to continue an expression. Required
-tokens such as `else` and a type declaration's `|` continue across a line
-break. `return` before a line break, `;`, or `}` returns `null`. A statement
-that does not end raises `LANA_ERR_PARSE`.
+Every statement ends with `;`; a line break never ends a statement. `return;`
+returns `null`. A missing `;` raises `LANA_ERR_PARSE`.
 
 ## Provenance expressions
 
@@ -1435,15 +1429,277 @@ semantics. Reductions accept an optional axis; negative axes count from the
 end. Tensor buffers, views, packing storage, and operation scratch count against
 the VM memory limit.
 
-Tensor dtypes are `f64`, `f32`, `f16`, `bf16`, and `complex`; `f64` is the
-default. Casts are explicit, f16/bf16 use round-to-nearest-even, and ordinary
+Tensor dtypes are `f64`, `f32`, `f16`, `bf16`, `complex`, and the storage-only
+`u32`; `f64` is the default. Casts are explicit, f16/bf16 use round-to-nearest-even, and ordinary
 element-wise arithmetic requires equal dtypes. A scalar adopts the tensor dtype.
 Mixed-dtype matrix multiplication chooses the higher-precision real output;
 f16 and bf16 accumulate in f32, while any f64 or complex input prevents silent
-downcast. Mixed-device arithmetic is an error. `to_device(t, "metal", token)`
-is the only CPU-to-Metal transfer and requires an authorized `gpu` capability;
-`to_cpu` is explicit. An explicit unavailable or unsupported device fails rather
-than falling back. Device storage and staging remain within the memory limit.
+downcast. Mixed-device arithmetic is an error. `to_device(t, device, token)`
+with `device` `"metal"`, `"cuda"`, or `"gpu"` is the only CPU-to-GPU transfer
+and requires an authorized `gpu` capability; `to_cpu` is explicit. `"gpu"`
+names this machine's GPU backend: Metal on macOS, CUDA on Linux with an Nvidia
+GPU and driver. `device(t)` reports the backend, `"metal"` or `"cuda"`, never
+`"gpu"`, and a device argument of any operation accepts the same names. An
+explicit unavailable or unsupported device fails rather than falling back.
+Every rule below stated for Metal applies to CUDA, a CUDA tensor, and CUDA
+results in the same way. Device storage and staging remain within the memory limit.
+`to_device` copies a tensor's values into device memory; the result holds no
+CPU copy, so device storage counts once against the memory limit, and the
+source tensor is unchanged. A device allocation that would take the device's
+memory in use past the working-set size the device recommends fails with
+`LANA_ERR_OOM`, as the memory limit does; this check can only refuse, never
+extend, the memory limit.
+Metal f32 kernels treat subnormal operands and results as zero of the same
+sign, so Metal and CPU values may differ where a subnormal is involved.
+Metal `exp`, `softmax`, sums, means, and matrix products may also differ from
+the CPU by rounding, because Metal rounds intermediate results to f32.
+Element-wise arithmetic, `sqrt`, `max`, and `min` agree apart from subnormals
+and the sign of zero.
+Apart from device availability, resource failures, and a revoked `gpu`
+capability, a Metal operation fails exactly when the same CPU operation fails.
+A zero divisor means only `+0` or `-0`.
+
+A tensor moved to Metal retains the `gpu` capability that authorized the
+transfer, and a Metal result retains the capabilities of all its Metal
+operands. Every operation that runs on Metal or produces a Metal tensor,
+including views and placing a host-computed result on Metal, first checks the
+capabilities its operands retain; if any is revoked, the operation returns
+`LANA_ERR_CAPABILITY` without a partial result. The check happens when the
+operation is requested. Revoking `gpu` therefore stops every GPU operation
+requested after the revocation, not only new transfers; operations requested
+before it were already authorized and complete. Operations that
+only read Metal values into host values, such as `to_cpu`, printing, element
+reads, and whole-tensor reductions to a number, remain allowed after
+revocation, so values already computed can be recovered.
+
+A Metal operation may return its result before the device has computed it.
+The device work then completes no later than the next operation that reads a
+Metal value into a host value. If a requested Metal operation fails on its
+data, for example with a slot outside its range or a NaN given to `topk`, that
+error is reported by the next read of a Metal value into a host value instead
+of by the operation itself. The reported error is the one of the earliest
+failing operation in request order, and the error code is the same as the CPU
+operation would return. Every read of a result of that failing operation, or of
+any later operation computed together with it, returns that error; no value
+computed from a failed operation ever reaches the host. Before printing, file
+or network I/O, starting or joining a task, or another effect outside the
+program's memory, the device work requested so far completes, and a failure in
+it that no read has reported yet is reported there instead. Type, shape, device,
+capability, and memory checks still fail at the operation itself. `to_device` is the
+only way onto the GPU: the former `gpu_matmul` built-in is retired, the
+compiler no longer accepts it, and existing bytecode that calls it fails with
+`LANA_ERR_CAPABILITY`.
+
+With `--stats`, `lana run` also reports totals for the whole run under
+`device`: `dispatches` is the number of device kernels completed; `uploads` and
+`upload_bytes` count tensors placed on a device and their bytes; `reads` counts
+elements of device-computed tensors read by the CPU, through `to_cpu`,
+printing, element reads, reductions to a number, or a CPU computation on device
+data. Device tensors, including those placed by `to_device`, hold no CPU
+copy, so every CPU read of one counts. `waits` counts the times the CPU waited
+for requested device work that had not finished. Under `cache`, totals over
+every tensor cache follow: `hits` and `misses` count `cache_get` calls that
+found or read their tensor, `bytes_loaded` counts the bytes misses read, and
+`evictions` counts entries a cache removed to make room. The totals are
+reported only on request and never change results or failures.
+
+A `u32` tensor holds raw 32-bit words, such as packed quantized weights. Every
+value given to `tensor(values, dtype: "u32")` must be an integer from 0 to
+4294967295; otherwise the call returns `LANA_ERR_INVALID_PARAMETERS`. A `u32`
+tensor supports `shape`, `ndim`, `dtype`, `device`, indexing, slicing,
+`reshape`, `to_device`, `to_cpu`, printing, `gather` (as `source`), `concat`,
+`gptq_matmul`, and `affine_matmul`, and an element reads as its exact integer. Every other operation on a `u32`
+tensor, including `cast`, returns `LANA_ERR_TYPE`.
+
+`gptq_matmul(x, qweight, scales)` multiplies f32 activations by GPTQ 4-bit
+weights without expanding them. `x` is f32 `[T, n]`, `qweight` is u32
+`[n/8, m]`, and `scales` is f16 `[n/128, m]`. Bits `4j` to `4j+3` of
+`qweight[r, o]` hold the unsigned value `q[8r+j, o]`. The weight is
+`w[i, o] = scales[i/128, o] * (q[i, o] - 8)`, and the result is f32 `[T, m]`
+with `y[t, o]` the sum over `i` of `x[t, i] * w[i, o]`. With a fourth argument
+`slots`, an f32 `[T, k]` tensor of expert indices, `qweight` is `[E, n/8, m]`,
+`scales` is `[E, n/128, m]`, and the result is f32 `[T, k, m]`, where row
+`[t, j]` uses expert `slots[t, j]`. Checks run in order: dtypes, then shapes
+and devices, then slots. A wrong dtype returns `LANA_ERR_TYPE`; a shape
+mismatch or mixed devices return `LANA_ERR_INVALID_PARAMETERS`. A non-integer
+slot returns `LANA_ERR_INVALID_PARAMETERS` and a slot outside `[0, E)` returns
+`LANA_ERR_KEY`; the first bad slot in row-major order decides which.
+Non-finite scales or inputs produce IEEE results, as in `matmul`. Metal results
+may differ from the CPU by f32 rounding, as for matrix products. With `slots`,
+`x` may also be f32 `[T, k, n]`; row `[t, j]` then multiplies `x[t, j]` instead
+of `x[t]`. With `slots`, `qweight` and `scales` may instead be arrays of `E`
+tensors, u32 `[n/8, m]` and f16 `[n/128, m]`, with `E` at least 1; slots then
+index the arrays, and the result is identical to that of the stacked form
+holding the same experts on the same device. A non-tensor element returns
+`LANA_ERR_TYPE`; arrays of different lengths or elements of different shapes
+return `LANA_ERR_INVALID_PARAMETERS`.
+
+`affine_matmul(x, w, scales, biases)` multiplies f32 activations by 4-bit
+affine weights stored in MLX's layout, without expanding them. `x` is f32
+`[T, n]`, `w` is u32 `[m, n/8]`, and `scales` and `biases` are bf16
+`[m, n/64]`. Bits `4j` to `4j+3` of `w[o, r]` hold the unsigned value
+`q[o, 8r+j]`. The weight is
+`w[o, i] = scales[o, i/64] * q[o, i] + biases[o, i/64]`, and the result is f32
+`[T, m]` with `y[t, o]` the sum over `i` of `x[t, i] * w[o, i]`. With a fifth
+argument `slots`, `w` is `[E, m, n/8]`, `scales` and `biases` are
+`[E, m, n/64]`, and `x`, `slots`, the result, the per-slot input form, and the
+array form, with `w`, `scales`, and `biases` each an array of `E` tensors of
+the unstacked shapes, are as for `gptq_matmul`. Checks, error codes, non-finite
+values, and Metal rounding are as for `gptq_matmul`.
+
+`topk(x, k)` selects the `k` largest values along the last axis of an f32
+tensor `x` with at least one dimension. `k` is an integer from 0 to the
+last-axis size, and the last-axis size is at most 2^24. It returns
+`[values, indices]`: `values` is f32 `[..., k]` on `x`'s device, and `indices`
+is f32 of the same shape, holding each value's position on the last axis. Each
+row is ordered by value descending, and equal values by lower position first;
+`+0` and `-0` are equal. Selection does not round, so the CPU and Metal give
+identical results for identical inputs; on Metal, an input that differs by
+rounding, such as a matmul result, can change which entries are selected. A
+wrong dtype returns `LANA_ERR_TYPE`. A NaN, a scalar `x`, or an invalid `k`
+returns `LANA_ERR_INVALID_PARAMETERS`.
+
+`rms_norm(x, weight, eps)` normalizes along the last axis. `x` is f32 with at
+least one dimension and a nonzero last-axis size `n`, `weight` is f16 or f32
+`[n]` on `x`'s device, and `eps` is a finite number that is zero or greater.
+Each row is `x / sqrt(s / n + eps) * weight`, where `s` is the sum of the
+squares of the row in f32 and an f16 weight converts exactly to f32. The
+result is f32 with `x`'s shape and device. Non-finite values give IEEE results.
+Metal results may differ from the CPU by f32 rounding, as for sums. A wrong
+dtype returns `LANA_ERR_TYPE`; any other invalid input returns
+`LANA_ERR_INVALID_PARAMETERS`.
+
+`silu_mul(g, u)` returns `g / (1 + exp(-g)) * u` element by element. `g` and
+`u` are f32 tensors with the same shape and device; there is no broadcasting.
+The result is f32 with that shape. Non-finite values give IEEE results. Metal
+results may differ from the CPU by rounding, as for `exp`. A wrong dtype returns `LANA_ERR_TYPE`; a shape or
+device mismatch returns `LANA_ERR_INVALID_PARAMETERS`.
+
+On one device, each row of the result of `gptq_matmul`, `affine_matmul`,
+`rms_norm`, and `attention` depends only on that row's inputs, not on how many rows the call
+holds. Processing tokens together or one at a time therefore gives identical
+results on the same device.
+
+`read_tensor(path, dtype, shape, offset)` reads a tensor from raw bytes.
+`dtype` is `"f32"`, `"f16"`, `"bf16"`, or `"u32"`; `shape` is an array of nonnegative
+integers; `offset` is a nonnegative integer byte position. It reads exactly the
+element count times the element size, starting at `offset`, as little-endian
+row-major values, and returns a contiguous CPU tensor. Values are taken as
+stored, including non-finite values and subnormals. The tensor counts against
+the memory limit before any byte is read. File access is the same as for
+`read_text`; a virtual file system holds only text, so there `read_tensor`
+returns `LANA_ERR_IO`. A missing or unreadable file returns `LANA_ERR_IO`. A
+file shorter than `offset` plus the byte count, an invalid shape, or an invalid
+offset returns `LANA_ERR_INVALID_PARAMETERS`. A non-string path, a non-string
+dtype, or another dtype returns `LANA_ERR_TYPE`.
+
+`safetensors_index(path)` reads the header of a safetensors file and returns a
+map from each tensor name to `[dtype, shape, offset]`: `dtype` is `"f16"`,
+`"bf16"`, `"f32"`, or `"u32"` (stored as `F16`, `BF16`, `F32`, `U32`), `shape` is an array of
+integers, and `offset` is the tensor's first byte counted from the start of the
+file, so the entry can be passed to `read_tensor` or `cache_get`. The
+`__metadata__` entry, if present, is returned under that key as a map of
+strings. It reads only the 8-byte header length and the header, never tensor
+data; the header counts against the memory limit before it is read. File access
+is as for `read_tensor`. A missing or unreadable file returns `LANA_ERR_IO`; a
+non-string path returns `LANA_ERR_TYPE`. A header length past the end of the
+file, a header that is not a JSON object, another dtype, a shape or offset that
+is not a list of nonnegative integers, data offsets outside the file or
+overlapping another tensor's, a byte count other than the element count times
+the element size, a repeated name, or non-string metadata returns
+`LANA_ERR_INVALID_PARAMETERS`.
+
+`tensor_cache(budget, device, token)` returns an empty tensor cache that holds
+at most `budget` bytes of tensors on `device`. `budget` is a positive integer,
+and `device` and `token` follow `to_device`: `"metal"` requires an authorized
+`gpu` capability, which the cache retains. Creating a cache allocates nothing.
+The cache is opaque: no equality, JSON serialization, or store persistence is
+defined. A program uses a cache only when it creates one; without one, tensors
+that do not fit are refused as before.
+
+`cache_get(cache, path, dtype, shape, offset)` returns the tensor
+`to_device(read_tensor(path, dtype, shape, offset), device, token)` would give,
+taken from the cache when it holds an entry with the same path string, dtype,
+shape, and offset (a hit), and otherwise read from the file into an entry (a
+miss). A hit returns the values read at the miss, even if the file has changed
+since. Every call makes its entry the most recently used. Before a miss reads,
+the cache removes least recently used entries until the new tensor fits within
+the budget; a removed entry's tensor stays valid for every value and queued
+operation that still holds it. A miss reads the file directly into the cache's
+device and checks the retained capabilities when it is requested, as other
+device operations do; a hit is allowed after revocation. A tensor larger than
+the budget returns `LANA_ERR_OOM`; this check and argument checks run before
+any entry is removed. Arguments fail as for `read_tensor`, and a non-cache
+first argument returns `LANA_ERR_TYPE`. If the read fails, the entries removed
+to make room stay removed, and the cache holds only tensors it read
+successfully.
+
+In the array form of `cache_get`, `offset` is an array of n ≥ 1 offsets, and
+`dtype` and `shape` are arrays of n dtypes and n shapes. It returns an array of
+n tensors: the same tensors, cache state, and totals as n single calls in
+order, where call i uses `dtype[i]`, `shape[i]`, and `offset[i]`. A region that
+appears twice is read once, and the second use is a hit. The misses of one
+call may be read concurrently. Every check of every region, including the
+budget and capability checks, runs before any entry is removed. If any read
+fails, the call fails, the entries removed to make room stay removed, and none
+of the call's misses are added. Arrays of different lengths, an empty array,
+or a non-array `dtype` or `shape` with an array `offset` return
+`LANA_ERR_INVALID_PARAMETERS`.
+
+`gather(source, indices, axis)` selects slices of `source` along `axis`.
+`indices` is a real tensor of integers on the device of `source`; a negative
+index counts from the end of the axis, and a negative axis counts from the end
+of `source`'s shape. The result has the shape of `source` with `axis` replaced
+by the shape of `indices`, the dtype and device of `source`, and is a new
+contiguous tensor; values are copied exactly. A non-number axis or a complex
+`indices` returns `LANA_ERR_TYPE`. A non-integer or non-finite index or axis, an
+axis outside `[-rank, rank)`, a device mismatch, or a result rank above the
+tensor rank limit returns `LANA_ERR_INVALID_PARAMETERS`; an index outside the
+axis returns `LANA_ERR_KEY`.
+
+`concat(a, b, axis)` joins two tensors along `axis`. Both must have the same
+dtype, device, and rank, and equal sizes on every other axis; a negative axis
+counts from the end. The result is a new contiguous tensor; values are copied
+exactly. A dtype mismatch
+returns `LANA_ERR_TYPE`; any other mismatch, or an axis outside
+`[-rank, rank)`, returns `LANA_ERR_INVALID_PARAMETERS`.
+
+`rope(x, positions, base)` applies rotary position embedding with half-split
+pairing. `x` is f32 `[T, H, D]` with `D` even, `positions` is f32 `[T]`, and
+`base` is a finite number greater than zero. For `i < D/2`, element `i` pairs
+with element `i + D/2`, and the angle is `positions[t] * base^(-2i/D)`. The
+result is `x[i] * cos - x[i + D/2] * sin` at `i`, and
+`x[i + D/2] * cos + x[i] * sin` at `i + D/2`. Angles, cosines, and sines are
+computed in f64 and rounded once to f32. Each position must be an integer from
+0 to 2^24 - 1. `positions` is on the device of `x` or on the CPU, and the
+result is on the device of `x`. A wrong dtype returns `LANA_ERR_TYPE`; any other
+invalid input, including `positions` on another device, returns
+`LANA_ERR_INVALID_PARAMETERS`.
+
+`attention(q, k, v, positions)` is causal grouped-query attention. `q` is f32
+`[T, Hq, D]`. `k` and `v` are `[S, Hkv, D]`, both f16 or both f32. `Hq` is a
+multiple of `Hkv`, and `positions` is f32 `[T]`. Query head `h` uses key/value
+head `h / (Hq / Hkv)`. Query `t` attends only to keys `j <= positions[t]`;
+later keys are excluded, not masked with infinity. Scores are
+`q . k_j * D^(-1/2)`, and the softmax subtracts the row maximum. The result is
+f32 `[T, Hq, D]`, the weighted sum of `v`. Each position must be an integer
+with `0 <= positions[t] < S`. `k` and `v` are on the device of `q`;
+`positions` is on the device of `q` or on the CPU, and the result is on the
+device of `q`. A wrong dtype returns `LANA_ERR_TYPE`; any other invalid input,
+including a tensor on another device, returns `LANA_ERR_INVALID_PARAMETERS`.
+Non-finite inputs produce IEEE results, as in `matmul`.
+
+`k` and `v` may instead be arrays of n ≥ 1 tensors, `k[i]` and `v[i]` both
+`[S_i, Hkv, D]`, all f16 or all f32. The result is identical to that of
+`attention` with `k` and `v` each joined along the first axis with `concat`, on
+the same device. Positions index the joined keys, so
+`0 <= positions[t] < S_1 + ... + S_n`. A non-tensor element returns
+`LANA_ERR_TYPE`. Arrays of different lengths, an empty array, or elements whose
+shapes differ other than in the first axis return
+`LANA_ERR_INVALID_PARAMETERS`.
+
+For `rope` and `attention`, Metal results may differ from the CPU by f32
+rounding.
 
 `density_operator`, `povm`, `channel`, and `observable` validate their defining
 matrix properties before publication. Density operators are Hermitian,
@@ -1459,18 +1715,31 @@ automatic differentiation only for pure differentiable functions. The
 derivation graph is the tape; gradients retain provenance. Unsupported
 operations, impure functions, and shape mismatches fail without a partial
 gradient. Tensor arithmetic with a number operand on either side, arithmetic on
-differentiated numbers (such as a full `sum`), indexing and slicing, and
-`matmul` are differentiable. A differentiated output that depends on the input
+differentiated numbers (such as a full `sum`), indexing and slicing, `matmul`, and
+the values of `topk` are differentiable; `topk` returns each value's
+cotangent to the position its index picked. A differentiated output that depends on the input
 through an operation without a reverse-mode rule fails with
 `LANA_ERR_UNSUPPORTED_OPERATION` instead of returning a zero gradient. Each
 derivation node is visited once per backward pass, so gradient cost is linear
-in the recorded graph. STATE-tensor operations preserve density validity and
+in the recorded graph. Gradients of `f64` and `f32` CPU tensors are supported:
+every cotangent has the dtype of the value it differentiates, a contribution to
+an operation input is converted to that input's dtype, and the result of `grad`
+or `vjp` has the dtype of its input. `cast` is differentiable; its cotangent
+passes through converted to the input dtype. Inputs of other dtypes fail with
+`LANA_ERR_UNSUPPORTED_OPERATION`. `train`, `update`, and `resume` keep
+parameters, gradients, and optimizer state in the dtype of the initial
+parameters. A gradient of a device tensor is returned on that device, and
+training from device parameters keeps each step's parameters on that device,
+retaining their `gpu` capabilities. Cotangents of device values, optimizer
+state, and the recorded step history stay on the device; a non-finite device
+gradient is detected by one device reduction. STATE-tensor operations preserve density validity and
 differentiate through tensor product, channel application, expectation,
 mixture, and the supported measurement path: `measure_with(s, povm)` on a STATE
 tensor `s` returns real outcome probabilities `Tr(rho E_i)` that are
 differentiable in `s`.
 
-`sgd` and `adam` create explicit optimizer values. `train(model, data, loss,
+`sgd` and `adam` create explicit optimizer values. `sgd(learning_rate, momentum)`
+defaults to learning rate `0.01` and momentum `0`. `train(model, data, loss,
 optimizer, initial_params, epochs:, batch_size:)` starts only from the supplied
 parameters and returns parameters plus ordered step history and replay data.
 `resume` continues from recorded optimizer, dataset, seed, and step state.

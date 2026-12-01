@@ -552,7 +552,10 @@ fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut vm = lana_vm::Vm::new(&chunk);
+    // The process exits when this command returns, and the OS reclaims the VM's memory and device
+    // buffers at once; tearing the VM down first only delays exit (about 0.65 s after a 17 GB
+    // model). Output is flushed as usual, and callers still remove their temporary files.
+    let mut vm = std::mem::ManuallyDrop::new(lana_vm::Vm::new(&chunk));
     vm.seed(seed);
     if let Some(workers) = workers {
         if vm.set_worker_count(workers) != LanaError::Ok {
@@ -595,8 +598,10 @@ fn run_command(args: &[String]) -> ExitCode {
                 .unwrap_or("UNKNOWN");
             opcodes.push_str(&format!("\"{name}\":{count}"));
         }
+        let [dispatches, uploads, upload_bytes, reads, waits] = lana_vm::metal::totals::snapshot();
+        let [hits, misses, bytes_loaded, evictions] = lana_vm::tensor_cache::totals::snapshot();
         eprintln!(
-            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"opcodes\":{{{}}}}}",
+            "LANAVM_STATS {{\"instructions\":{},\"state_transitions\":{},\"allocations\":{},\"allocated_bytes\":{},\"elapsed_ns\":0,\"device\":{{\"dispatches\":{dispatches},\"uploads\":{uploads},\"upload_bytes\":{upload_bytes},\"reads\":{reads},\"waits\":{waits}}},\"cache\":{{\"hits\":{hits},\"misses\":{misses},\"bytes_loaded\":{bytes_loaded},\"evictions\":{evictions}}},\"opcodes\":{{{}}}}}",
             vm.instruction_count(),
             vm.state_transition_count(),
             vm.allocation_count(),
@@ -1195,9 +1200,9 @@ fn new_project(directory: &str) -> ExitCode {
     );
     let files = [
         ("lana.toml", manifest.as_str()),
-        ("src/belief.lana", "fn label() {\n    return \"confirmed\"\n}\n"),
-        ("src/main.lana", "import \"./belief.lana\" as belief\n\nprint(belief.label())\n"),
-        ("tests/main_test.lana", "import \"../src/belief.lana\" as belief\n\nassert(belief.label() == \"confirmed\", \"belief label\")\n"),
+        ("src/belief.lana", "fn label() {\n    return \"confirmed\";\n}\n"),
+        ("src/main.lana", "import \"./belief.lana\" as belief;\n\nprint(belief.label());\n"),
+        ("tests/main_test.lana", "import \"../src/belief.lana\" as belief;\n\nassert(belief.label() == \"confirmed\", \"belief label\");\n"),
     ];
     for (path, contents) in files {
         if std::fs::write(root.join(path), contents).is_err() {

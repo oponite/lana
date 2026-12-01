@@ -161,7 +161,7 @@ threshold.
 ## Change rules
 
 - Preserve unrelated dirty work and inspect a file before writing it.
-- Lana uses lowercase `snake_case` and small explicit functions. Semicolons are optional (D036); keep them in `compiler/*.lana`, whose bundling strips `import ...;` lines.
+- Lana uses lowercase `snake_case`, semicolons, and small explicit functions.
 - Add language fixtures in
   `tests/regression/` and register them in `tests/cases.json`.
 - Never weaken compiler limits: 512 MiB and 50,000,000 instructions (D035). Exhaustion

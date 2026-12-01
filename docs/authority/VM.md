@@ -18,7 +18,46 @@ pack non-contiguous cores into accounted scratch. CPU binary64 uses the native
 backend selected for the platform; narrower real operations use the accumulation
 rules in `SPEC.md`. Metal is an explicit approximate backend and records device
 and precision in provenance. It never weakens validation, cancellation checks,
-or the global memory and instruction budgets.
+or the global memory and instruction budgets. All device work passes through one
+internal entry point that checks retained capabilities before any upload or
+dispatch; the entry point is backend-neutral so a later backend implements the
+same checks. Device work is queued and submitted in fixed-size batches; a full
+batch is submitted without waiting, so the device runs it while the next is
+encoded, and the VM waits only when a host read needs a device value or an
+instruction has an outside effect. Dispatches in a batch may overlap except
+where one reads a result an earlier one wrote. Queued work keeps the memory of its inputs and outputs charged against
+the memory limit until the device completes it, even when the program has
+dropped those tensors. Each queued operation records its own status, and the
+first failure in request order is reported at the read, as `SPEC.md` states.
+A tensor cache holds a reference to each entry's tensor; removing an entry
+drops only that reference, and the tensor's memory is released when its last
+holder, including queued work, releases it. On macOS a cache miss reads with
+the file-system cache bypassed, so file data does not also stay in memory
+outside the memory limit. An array-form `cache_get` reads its misses into
+separate buffers on a pool of 8 reader threads, started on first use and kept
+for the process, and the calling thread waits for all of them before it returns. On Metal, array-form `attention` reads the key and value
+blocks through a table of addresses without joining them when every block but
+the last holds a multiple of 256 rows; otherwise it joins them first, with the
+same result. Metal `attention` with head width 64, 128, or 256 uses the GPU
+matrix units, one 32-thread group per token, KV head, and tile of eight query
+heads; other widths use one 256-thread group per row or per KV head. The kernel
+depends only on the shape, so rows keep one result however a call is split.
+On Metal, `gather` and `concat` copy raw 16-bit words, so they run on the
+device for every device dtype. A device operation given a view of a device
+tensor (an indexed row, a slice, a transpose, or any offset or non-unit stride)
+first copies the view into a new contiguous tensor on the device and then runs
+as it would on a contiguous input; the copy is queued device work, checked and
+charged to the memory limit like any other, so a view never sends an operation
+to element-by-element host reads.
+On Metal, `matmul(x, transpose(w))` with f32 `x` and a contiguous f16 or f32
+`w` runs one SIMD group per output, summing each output in an order that
+depends only on the inner width; other products use tiled matrix kernels.
+`rope` and `attention` check their positions on the host, and `rope` builds its
+angle table there. CPU positions are read from host memory with no device read
+or wait; the table, and for `attention` a copy of the positions, are uploaded
+for the kernel and charged like any upload.
+`safetensors_index` reads the header length and the header with
+positioned reads, so its cost does not depend on the size of the tensor data.
 
 Reverse-mode differentiation reuses the derivation DAG and shared immutable
 operation metadata. Training history, optimizer state, inference state,
@@ -146,7 +185,7 @@ A class object has a task-local identity, field storage, and initialization stat
 
 `OO_AS_INTERFACE` keeps the same underlying value or class identity. It grants only promised methods, dispatches through the verified final method table, and grants no field access. Class transfer assigns fresh identities in the receiving task while preserving aliases and cycles. Live Information fields become immutable snapshots. Direct class serialization is unsupported.
 
-The collector traces frames, suspended work, host roots, Information graphs, plans, receipts, and task results. It reclaims unreachable classes, cycles, and immutable graphs. Minor collections trace young objects and remembered old objects. Write barriers protect old-to-young and stable-shared edges. Routine incremental work is limited to 128 units per safepoint. Full synchronous tracing handles severe pressure, invariant fallback, and shutdown. Scratch space and traversal cost count against VM budgets. Container pressure starts above three quarters of the memory limit. Class construction also checks at half the limit. These thresholds do not raise either limit.
+The collector traces frames, suspended work, host roots, Information graphs, plans, receipts, and task results. It reclaims unreachable classes, cycles, and immutable graphs. Minor collections trace young objects and remembered old objects. Write barriers protect old-to-young and stable-shared edges. Routine incremental work is limited to 128 units per safepoint. Full synchronous tracing handles severe pressure, invariant fallback, and shutdown. A tensor host call or tensor arithmetic refused at the memory limit runs one full collection, completes the thread's queued device work, and is retried once, since dead arrays and queued work may still hold tensors; these instructions have no effect before they succeed. Completing queued work early changes no result, and failures are still reported at the read. Scratch space and traversal cost count against VM budgets. Container pressure starts above three quarters of the memory limit. Class construction also checks at half the limit. These thresholds do not raise either limit.
 
 The Rust embedding API returns `Result<RootedValue, LanaError>`. A rooted handle keeps reachable class storage alive beyond VM teardown. Cloning the handle shares that root. Borrowed values and internal edges do not create embedding roots.
 

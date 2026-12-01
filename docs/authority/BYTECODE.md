@@ -124,6 +124,43 @@ Host ID 222 implements `dataset_values(snapshot)`, a pure reconstruction of
 native immutable rows from a validated dataset snapshot. It uses `HOST_CALL`;
 existing IDs, LABC layouts, and stored snapshot encodings remain unchanged.
 
+Host ID 223 implements `gptq_matmul` with three arguments, or four for the
+stacked-expert form (D039). It uses `HOST_CALL`; existing IDs and LABC layouts
+remain unchanged.
+
+Host ID 97 (`gpu_matmul`) is retired (D041). The ID keeps its place, so
+existing chunks still load and verify, but the call always fails with
+`LANA_ERR_CAPABILITY` and never reaches a device.
+
+Host IDs 224, 225, and 226 implement `concat`, `rope`, and `attention`
+(D042). They use `HOST_CALL`; existing IDs and LABC layouts remain unchanged.
+
+Host ID 227 implements `topk` (D043). It uses `HOST_CALL`; existing IDs and
+LABC layouts remain unchanged. Host ID 223 also accepts the per-slot
+`[T, k, n]` input form of `gptq_matmul`; its encoding is unchanged.
+
+Host ID 228 implements `read_tensor` (D044). It uses `HOST_CALL`; existing IDs
+and LABC layouts remain unchanged.
+
+Host IDs 229 and 230 implement `rms_norm` and `silu_mul` (D046). They use
+`HOST_CALL`; existing IDs and LABC layouts remain unchanged.
+
+Host IDs 231 and 232 implement `tensor_cache` and `cache_get` (D047). They use
+`HOST_CALL`; existing IDs and LABC layouts remain unchanged. Host ID 223 also
+accepts the array form of `gptq_matmul`; its encoding is unchanged.
+
+Host ID 232 also accepts the array form of `cache_get` (D048); its encoding is
+unchanged.
+
+Host ID 226 also accepts the array form of `attention` (D049); its encoding is
+unchanged.
+
+Host ID 233 implements `safetensors_index` (D050). It uses `HOST_CALL`;
+existing IDs and LABC layouts remain unchanged.
+
+Host ID 234 implements `affine_matmul` (D052). It uses `HOST_CALL`;
+existing IDs and LABC layouts remain unchanged.
+
 ## LABC v6 object encoding
 
 The Rust loader, assembler, disassembler, descriptor checks and static access

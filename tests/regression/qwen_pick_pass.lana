@@ -1,0 +1,29 @@
+// qwen_pick (tests/qwen/qwen3_moe.lana) on fixed logits: greedy, temperature sampling frequencies against
+// softmax, the top-p cut, top-k 1, and replay under the run's seed.
+import "../qwen/qwen3_moe.lana" as qwen;
+fn settings(temperature, k, p) {
+    let c = map_new();
+    c["temperature"] = temperature; c["sample_top_k"] = k; c["top_p"] = p; c["vocab"] = 4;
+    return c;
+}
+fn counts(logits, c, n) {
+    let seen = [0, 0, 0, 0];
+    let i = 0;
+    while (i < n) { let id = qwen.qwen_pick(logits, c); seen[id] = seen[id] + 1; i = i + 1; }
+    return seen;
+}
+fn near(x, y, tol) { let d = x - y; if (d < 0.0) { d = 0.0 - d; } return d <= tol; }
+let logits = tensor([[2.0, 1.0, 0.0, -1.0]], dtype: "f32");
+assert(qwen.qwen_pick(logits, settings(0, 0, 1)) == 0, "greedy");
+let all = counts(logits, settings(1, 0, 1), 4000);
+// softmax([2, 1, 0, -1]) = 0.6439, 0.2369, 0.0871, 0.0321
+assert(near(all[0] / 4000, 0.6439, 0.03), "p0"); assert(near(all[1] / 4000, 0.2369, 0.03), "p1");
+assert(near(all[2] / 4000, 0.0871, 0.02), "p2"); assert(near(all[3] / 4000, 0.0321, 0.015), "p3");
+// top_p 0.7 keeps the first two (0.6439 < 0.7 <= 0.8808), renormalized to 0.731 / 0.269.
+let nucleus = counts(logits, settings(1, 0, 0.7), 4000);
+assert(nucleus[2] == 0, "top_p cut 2"); assert(nucleus[3] == 0, "top_p cut 3");
+assert(near(nucleus[0] / 4000, 0.731, 0.03), "nucleus p0");
+let one = counts(logits, settings(1, 1, 1), 50);
+assert(one[0] == 50, "top_k 1");
+print(counts(logits, settings(1, 0, 1), 20));
+print("QWEN_PICK_PASS");
