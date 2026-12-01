@@ -21,7 +21,7 @@ The adapters select an executable in this order:
 3. The `lana` command on `PATH`.
 
 The adapter runs `lana version` before use.
-It accepts Lana 3.x or 4.x reporting LABC v2–v6.
+It accepts Lana 3.0 or later reporting LABC v2–v6.
 `BridgeRunner.version` contains the Lana version string.
 `BridgeRunner.labc_version` contains the reported LABC version as an integer.
 That reported version does not describe the full loader compatibility range.
