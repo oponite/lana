@@ -1,0 +1,3 @@
+// hash_xor is not a built-in ("xor" is a mode of hash_update), so calling it is a compile error.
+if (false) { print(hash_xor("a", "b")); }
+print("unreachable");

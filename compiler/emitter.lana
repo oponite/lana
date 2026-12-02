@@ -99,12 +99,7 @@ fn host_call_name(name) {
     if (name == "softmax") { return "tensor_softmax"; }
     if (name == "logsumexp") { return "tensor_logsumexp"; }
     if (name == "argmax") { return "tensor_argmax"; }
-    if (name == "tensor_compare") { return "tensor_compare"; }
-    if (name == "tensor_select") { return "tensor_select"; }
     if (name == "gather") { return "tensor_gather"; }
-    if (name == "cholesky_solve") { return "cholesky_solve"; }
-    if (name == "random_uniform") { return "random_uniform"; }
-    if (name == "random_normal") { return "random_normal"; }
     if (name == "device") { return "tensor_device"; }
     if (name == "to_device") { return "tensor_to_device"; }
     if (name == "to_cpu") { return "tensor_to_cpu"; }
@@ -121,7 +116,6 @@ fn host_call_name(name) {
     if (name == "join") { return "dataset_join"; }
     if (name == "materialize") { return "dataset_materialize"; }
     if (name == "explain") { return "dataset_explain"; }
-    if (name == "dataset_explain") { return "dataset_explain"; }
     return name;
 }
 
@@ -460,8 +454,6 @@ fn emit_runtime_call(context, node) {
     if (node[1] == "dataset_map") { return emit_dataset_fn(context, node, "dataset_map"); }
     if (node[1] == "dataset_filter") { return emit_dataset_fn(context, node, "dataset_filter"); }
     let variant = call_target(context, node[1]);
-    if (variant == "__core_kernel__") { return emit_core_kernel(context, node); }
-    if (variant == "__evaluation_walk_forward__") { return emit_evaluation_walk_forward(context, node); }
     let packed = emit_contiguous(context, node[2]); let destination = new_register(context);
     if (is_host_call(context, node[1])) {
         array_push(context[0], string_concat("HOST_CALL ", host_call_name(node[1]), " ", reg(packed[0]), " ", number_to_string(packed[1]), " ", reg(destination)));

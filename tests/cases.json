@@ -200,5 +200,6 @@
   {"name": "native_field_call_rejected", "command": ["{cli}", "run", "{root}/tests/regression/field_call_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "params is a field, not a function; write value.params"]},
   {"name": "native_unknown_function_rejected", "command": ["{cli}", "run", "{root}/tests/regression/unknown_function_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "unknown function undefined_helper"]},
   {"name": "native_unknown_module_function_rejected", "command": ["{cli}", "run", "{root}/tests/regression/unknown_module_function_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "unknown function math.twise"]},
+  {"name": "native_hash_xor_rejected", "command": ["{cli}", "run", "{root}/tests/regression/hash_xor_rejected.lana"], "expect_failure": true, "contains": ["LANA_ERR_TYPE", "unknown function hash_xor"]},
   {"name": "native_qwen_pick", "command": ["{cli}", "run", "{root}/tests/regression/qwen_pick_pass.lana", "--seed", "7"], "contains": ["[12, 7, 0, 1]", "QWEN_PICK_PASS"]}
 ]

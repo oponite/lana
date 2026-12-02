@@ -824,6 +824,7 @@ mod imp {
                     open: Mutex::new(Some(open_batch(device)?)),
                     done: OnceLock::new(),
                 });
+                super::mark_active();
                 OPEN.with(|open| *open.borrow_mut() = Some(fence.clone()));
                 fence
             }
@@ -993,9 +994,23 @@ thread_local! {
     static UNREPORTED: std::cell::Cell<Option<lana_bytecode::LanaError>> = const { std::cell::Cell::new(None) };
 }
 
+/// D046: set once this process queues device work or records a device failure. Until then
+/// settling and failure checks have nothing to do, so programs that never use a GPU skip them.
+static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn mark_active() {
+    ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether settling or a failure check can have any effect in this process.
+pub fn active() -> bool {
+    ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // Without Metal no batch fails.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn defer(error: lana_bytecode::LanaError) {
+    mark_active();
     READ_FAILURE.with(|cell| {
         if cell.get().is_none() {
             cell.set(Some(error));
@@ -1005,6 +1020,7 @@ fn defer(error: lana_bytecode::LanaError) {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn note_failure(error: lana_bytecode::LanaError) {
+    mark_active();
     UNREPORTED.with(|cell| {
         if cell.get().is_none() {
             cell.set(Some(error));

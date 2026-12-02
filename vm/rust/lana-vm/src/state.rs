@@ -36,14 +36,6 @@ pub struct StateValue {
     pub indexes: Indexes,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u32)]
-pub enum BasisId {
-    Computational = 0,
-    X = 1,
-    Y = 2,
-}
-
 fn positive_zero(value: f64) -> f64 {
     if value == 0.0 {
         0.0

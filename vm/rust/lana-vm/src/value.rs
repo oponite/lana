@@ -819,11 +819,6 @@ impl Task {
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
-
-    /// Whether the task has been cancelled, mirroring `cancel_task`.
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
-    }
 }
 
 /// The reactive-node kind, matching `LanaReactiveKind` in
@@ -1571,10 +1566,6 @@ impl Value {
     /// Conservative convenience query. VM boundaries use the fallible check.
     pub fn is_unresolved(&self) -> bool {
         self.check_resolved(256 * 1024 * 1024).is_err()
-    }
-
-    pub fn has_revoked_capability(&self) -> bool {
-        self.check_capabilities(256 * 1024 * 1024).is_err()
     }
 
     pub fn check_resolved(&self, limit: usize) -> Result<(), LanaError> {

@@ -58,7 +58,7 @@ LABC bytecode -> Rust VM.
   Feature `net-tls` is on by default; WASM builds use `--no-default-features`.
 - `runtime/rust/lana-runtime`: host-side services: datasets (SQLite),
   stores/ledger, effects and execution, live sessions, codecs.
-- `tools/rust/lana-cli`: the `lana` binary (`main.rs`), LSP, REPL, packages,
+- `tools/rust/lana-cli`: the `lana` binary (`main.rs`), LSP, packages,
   the Python bridge worker.
 - `tools/rust/lana-wasm`, `tools/rust/lana-fuzz` + `fuzz/`: WASM target and
   loader fuzzing.

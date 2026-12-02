@@ -68,7 +68,7 @@ with Lana() as lana:
 `run_labc()` requires Lana 4.x. Source and bytecode programs both use the
 request/response file convention described in the next section.
 
-Lana 4.1 also retains an explicitly registered Information graph in the
+Since 4.1, Lana also retains an explicitly registered Information graph in the
 worker. The handle is valid only while the `Lana` object keeps that worker
 open:
 
@@ -113,7 +113,7 @@ The command returns exit code 0 for success and 1 for a bridge error.
 It prints a schema-1 JSON envelope:
 
 ```json
-{"schema":1,"ok":true,"result":{"message":"hello"},"stdout":"","stderr":"","execution":{"elapsed_seconds":0.1,"lana_version":"4.1.0"}}
+{"schema":1,"ok":true,"result":{"message":"hello"},"stdout":"","stderr":"","execution":{"elapsed_seconds":0.1,"lana_version":"4.3.0"}}
 ```
 
 Execution metadata varies by backend. Errors have `ok: false`, a `phase`, and

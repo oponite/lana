@@ -7,8 +7,8 @@ changing an implementation.
 
 Current implemented boundaries used by this ledger are fixed bootstrap count
 `2000`, dedicated `FORCE` and `BOOTSTRAP` instructions, no shipped `std/ml`
-module, named `train`, `infer`, `gpu`, `ffi`, and `net` capabilities, the REPL
-commands documented in `docs/authority/SPEC.md`, and the Rust-only runtime.
+module, named `train`, `infer`, `gpu`, and `net` capabilities, and the Rust-only
+runtime.
 
 | ID | Implemented decision | Current authority |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ commands documented in `docs/authority/SPEC.md`, and the Rust-only runtime.
 | D016 | Reserve `std/` for source-level standard modules over explicit host calls. | `docs/authority/SPEC.md` |
 | D018 | Add capability-gated bounded native-library calls without creating a public Lana C ABI. | `docs/authority/SPEC.md`, `docs/authority/VM.md` |
 | D019 | Add capability-gated sockets and HTTP with verified TLS and explicit nondeterminism. | `docs/authority/SPEC.md`, `docs/authority/VM.md` |
-| D020 | Add a stateful error-recovering REPL over the normal compiler and VM. | `docs/authority/SPEC.md` |
+| D020 | Add a stateful error-recovering REPL over the normal compiler and VM. Retired by D065: the CLI has not compiled it since 3.0.0. | `docs/authority/SPEC.md` |
 | D021 | Add deterministic text, Unicode, formatting, and bounded regular-expression operations. | `docs/authority/SPEC.md`, `docs/authority/VM.md` |
 | D022 | Add immutable sets, lazy generators, comprehensions, and iterators. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md` |
 | D023 | Add deterministic native JSON plus explicit CSV file operations. | `docs/authority/SPEC.md` |
@@ -75,6 +75,7 @@ commands documented in `docs/authority/SPEC.md`, and the Rust-only runtime.
 | D062 | Gradients and training on device tensors. Cotangents accumulate on the CPU; each reverse rule receives its cotangent on its input's device, a number operand is placed on its tensor's device, and the gradient returns on the input's device. `train`, `update`, and `resume` keep device parameters on their device after every step, retaining their capabilities. First full pass: correctness over speed; device-resident cotangents are later work. | `docs/authority/SPEC.md` |
 | D063 | Device-resident training: cotangents of device values accumulate on the device; the elementwise, matmul, reduction, shape, unary, softmax, and cast reverse rules run as device tensor operations (relu's mask uses a new unary `step` kernel); `sgd`/`adam` updates and the batch gradient run on the device; step history holds the immutable device tensors. Gather, indexing, and `topk` rules keep CPU loops feeding the device accumulator. Non-finite gradients are found by `sum(g * 0)` and one scalar read. | `docs/authority/SPEC.md` |
 | D064 | Lana is the GPU execution backend; model code is the caller's. Accelana owns each model's architecture, its weight loader, tokenization, chat templates, and serving. Lana keeps a Qwen3-MoE harness in `tests/qwen/qwen3_moe.lana` (layer, model, Accelana loader, and a runner: `qwen_config` refuses unimplemented `config.json` settings by name; `qwen_run` decodes greedily or by seeded temperature, top-k, and top-p sampling) to test its GPU work on a real architecture; it is not a shipped module. | `tests/qwen/qwen3_moe.lana` |
+| D065 | Retire code no Lana program can reach. Host IDs 56, 63-66, and 152-159 (`tensor_alloc`, `tensor_add`/`sub`/`mul`/`div`, `store_get_at`, `store_snapshot`, `store_commit_if`, `adapter_load`, `adapter_fetch`, `ffi_load`, `ffi_declare`, `ffi_call`) stay reserved and fail with `LANA_ERR_UNSUPPORTED_OPERATION`. No compiler ever emitted them, so no source program used them and the compiler could not warn about them; they skip the deprecation window. Retiring FFI is also security hardening: it loaded any native library and ran its code outside Lana's memory safety and oversight. It is not a fix for a reported vulnerability. The Rust-only signed relationship-claim API and the uncompiled `lana repl` are removed with their specification. | `docs/authority/SPEC.md`, `docs/authority/BYTECODE.md`, `docs/maintainers/VERSIONING.md` |
 
 The package-manager proposal formerly numbered 17 was never implemented as
 accepted behavior and is intentionally absent. Current hosted packages are

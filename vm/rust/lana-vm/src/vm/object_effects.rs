@@ -24,27 +24,50 @@ pub(super) fn instruction_effect(ins: &Instruction) -> Result<u32, LanaError> {
 /// calls, persistent stores), so queued device work must settle first. In-memory updates such as
 /// map and index writes do not count, nor does `assert`, whose failure carries only its message.
 pub(super) fn outside_effect(ins: &Instruction) -> bool {
-    let name = lana_bytecode::assembler::HOST_CALL_NAMES
-        .get(ins.b as usize)
-        .copied();
-    if ins.opcode == OpCode::HostCall && name == Some("assert") {
+    if ins.opcode == OpCode::HostCall {
+        return match host_tables().get(ins.b as usize) {
+            Some(&(_, outside)) => outside,
+            None => host_outside(None, host_effect_by_name(ins.b)),
+        };
+    }
+    matches!(instruction_effect(ins), Ok(effect) if effect & (4 | 16 | 32) != 0)
+}
+
+fn host_outside(name: Option<&str>, effect: u32) -> bool {
+    if name == Some("assert") {
         return false;
     }
-    let Ok(effect) = instruction_effect(ins) else {
-        return false;
-    };
-    if effect & (4 | 16 | 32) != 0 {
-        return true;
-    }
-    effect & 8 != 0
-        && ins.opcode == OpCode::HostCall
-        && !matches!(
-            name,
-            Some("map_set") | Some("index_set") | Some("array_push")
-        )
+    effect & (4 | 16 | 32) != 0
+        || (effect & 8 != 0
+            && !matches!(
+                name,
+                Some("map_set") | Some("index_set") | Some("array_push")
+            ))
+}
+
+/// Effect mask and outside-effect flag per host ID. `outside_effect` runs before every
+/// instruction, so the name matches below run once per process instead of once per call.
+fn host_tables() -> &'static [(u32, bool)] {
+    static TABLES: std::sync::OnceLock<Vec<(u32, bool)>> = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| {
+        let names = lana_bytecode::assembler::HOST_CALL_NAMES;
+        (0..names.len() as u32)
+            .map(|id| {
+                let effect = host_effect_by_name(id);
+                (effect, host_outside(Some(names[id as usize]), effect))
+            })
+            .collect()
+    })
 }
 
 fn host_effect(id: u32) -> u32 {
+    match host_tables().get(id as usize) {
+        Some(&(effect, _)) => effect,
+        None => host_effect_by_name(id),
+    }
+}
+
+fn host_effect_by_name(id: u32) -> u32 {
     match lana_bytecode::assembler::HOST_CALL_NAMES
         .get(id as usize)
         .copied()

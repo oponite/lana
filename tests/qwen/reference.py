@@ -1,4 +1,4 @@
-"""numpy f64 reference for tests/qwen/qwen3_moe.lana and qwen_model.lana (batches 7, 9 and 10).
+"""numpy f64 reference for tests/qwen/qwen3_moe.lana's layer and model (batches 7, 9 and 10).
 
 `Layer.check` checks every stage of one layer call against f64 computed from Lana's own previous-stage
 outputs, with the error bounds of batches 3 to 7, so a failure names the first divergence.

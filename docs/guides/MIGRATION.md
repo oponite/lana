@@ -16,6 +16,17 @@ Three changes can stop a program that ran on 4.2.0:
 Calling a field name as a function (`params(r)`) is a compile error that names
 the field form (`r.params`); it previously failed at run time.
 
+Host IDs 56, 63-66, and 152-159 are retired (D065): `tensor_alloc`,
+`tensor_add`, `tensor_sub`, `tensor_mul`, `tensor_div`, `store_get_at`,
+`store_snapshot`, `store_commit_if`, `adapter_load`, `adapter_fetch`,
+`ffi_declare`, `ffi_load`, and `ffi_call`. No compiler emitted them, so only
+hand-written bytecode is affected: it still loads, and each call fails with
+`LANA_ERR_UNSUPPORTED_OPERATION`. Use the tensor operators for arithmetic.
+Lana has no native-library calls. `lana repl` was never available in 3.x or 4.x
+and is no longer specified. The Rust-only `lana_runtime::claims` module, the
+persistent-state store functions, and unused ledger, policy, and effect
+functions are removed from the `lana-runtime` crate.
+
 # Migrating to Lana 4.2.0
 
 Published bytecode and store encoding are unchanged. Decimal exponent literals

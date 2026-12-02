@@ -3,7 +3,7 @@
 Lana uses the `LABC` binary format. `LABC` is the four-byte file magic.
 The next 32-bit little-endian field selects bytecode v1 through v6. The
 canonical Rust loader accepts these versions and rejects every other magic or
-version. Execution supports v1-v5 and the v6 object instructions described below. Lana 4.1 has one supported loader: the Rust loader.
+version. Execution supports v1-v5 and the v6 object instructions described below. Lana has one supported loader: the Rust loader.
 
 This is a clean compatibility boundary. Lana does not convert pre-release
 artifacts. Recompile source with Lana.
@@ -131,6 +131,13 @@ remain unchanged.
 Host ID 97 (`gpu_matmul`) is retired (D041). The ID keeps its place, so
 existing chunks still load and verify, but the call always fails with
 `LANA_ERR_CAPABILITY` and never reaches a device.
+
+Host IDs 56 (`tensor_alloc`), 63-66 (`tensor_add`, `tensor_sub`, `tensor_mul`,
+`tensor_div`), 152-154 (`store_get_at`, `store_snapshot`, `store_commit_if`),
+155-156 (`adapter_load`, `adapter_fetch`), and 157-159 (`ffi_load`,
+`ffi_declare`, `ffi_call`) are retired (D065). No compiler emitted them. Each ID
+keeps its place, so existing chunks still load and verify, but every call fails
+with `LANA_ERR_UNSUPPORTED_OPERATION`.
 
 Host IDs 224, 225, and 226 implement `concat`, `rope`, and `attention`
 (D042). They use `HOST_CALL`; existing IDs and LABC layouts remain unchanged.

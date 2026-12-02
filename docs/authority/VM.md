@@ -66,8 +66,8 @@ runtime values so replay and resume do not depend on unrecorded host state.
 
 The regular-expression runtime is a bounded Thompson NFA. The async runtime is
 a single-threaded FIFO ready queue over suspended frames. Both charge work to
-the active instruction and memory budgets. FFI and networking check capability,
-shape, size, and protocol constraints before crossing the host boundary.
+the active instruction and memory budgets. Networking checks capability, shape,
+size, and protocol constraints before crossing the host boundary.
 
 An ADT value owns a numeric variant tag and an immutable ordered field vector.
 The reserved unknown tag is `u32::MAX`. Construction copies the requested field

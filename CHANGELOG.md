@@ -17,6 +17,16 @@ behavior; `docs/maintainers/VERSIONING.md` defines both kinds.
 - Non-finite numeric parameters, lazy bounds that are not whole numbers, and
   probabilities outside [0, 1] raise `LANA_ERR_INVALID_PARAMETERS` instead of
   propagating.
+- Thirteen host calls no compiler ever emitted are retired (D065): the native
+  library calls `ffi_load`, `ffi_declare`, and `ffi_call`; `adapter_load` and
+  `adapter_fetch`; `store_get_at`, `store_snapshot`, and `store_commit_if`;
+  and `tensor_alloc`, `tensor_add`, `tensor_sub`, `tensor_mul`, and
+  `tensor_div`. Their IDs stay reserved, so old bytecode loads, but each call
+  fails with `LANA_ERR_UNSUPPORTED_OPERATION`. Removing native-library loading
+  is security hardening, not a fix for a reported vulnerability.
+- `lana repl`, which no 3.x or 4.x CLI built, is removed from the
+  specification, and the Rust-only signed relationship-claim API is removed
+  from `lana-runtime` with its `ed25519-compact` dependency.
 
 GPU backend. Tested on Apple Silicon (Metal) and on an NVIDIA GTX 1070 (CUDA),
 including a 30B-parameter mixture-of-experts model streamed through an 8 GB GPU.
@@ -106,6 +116,9 @@ Language, runtime, and tools.
   one of these names is unaffected.
 - `dataset_values(snapshot)` reconstructs immutable native rows from a
   validated dataset snapshot.
+- The Python, Neovim, and VS Code integrations accept Lana 3.0 or later, and
+  the Python integration uses the persistent worker with any Lana 4.0 or later.
+  They previously refused versions past 4.x.
 - `json_parse` and map copies run in linear time, and maps of 32 entries or
   more keep a hash index. Parsing a 14.6 MB JSON file with 56,119 entries took
   11 s before.

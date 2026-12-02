@@ -26,13 +26,15 @@ The commands require Rust and `rustup`. Run them from the Lana repository root.
 3. Run the ten-minute test:
 
    ```bash
-   RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_bytecode --fuzz-dir fuzz -- -max_total_time=600 -timeout=5
-   RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_execution --fuzz-dir fuzz -- -max_total_time=600 -timeout=5
+   RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_bytecode --fuzz-dir fuzz -- -max_total_time=600 -timeout=5 -rss_limit_mb=4096
+   RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_execution --fuzz-dir fuzz -- -max_total_time=600 -timeout=5 -rss_limit_mb=4096
    ```
 
 The `RUSTC` setting explicitly selects the nightly compiler.
 The `-max_total_time=600` flag limits fuzz testing to ten minutes, after compilation.
 The `-timeout=5` flag limits each input to five seconds.
+The `-rss_limit_mb=4096` flag raises libFuzzer's memory limit; each execution
+input may use its 64 KiB VM heap, and AddressSanitizer keeps freed memory.
 
 ## Read the results
 

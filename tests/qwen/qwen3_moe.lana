@@ -685,7 +685,7 @@ fn accelana_layer(m, dir, l, dev, token, experts) {
     return w;
 }
 
-// The whole model for qwen_model.lana: [layers, m] with `count` resident layers, m["norm"] f32 and
+// The whole model for the model functions above: [layers, m] with `count` resident layers, m["norm"] f32 and
 // m["embed"], m["lm_head"] as affine triples (qwen_embed, qwen_logits).
 fn accelana_load_model(m, dir, count, dev, token) {
     return accelana_stream_model(m, dir, count, dev, token, 0);

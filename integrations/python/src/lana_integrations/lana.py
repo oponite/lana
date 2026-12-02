@@ -10,6 +10,12 @@ from typing import Any
 from .bridge import BridgeRunner, LanaCompatibilityError, _validate_timeout, _validate_vm_options
 from .worker import WorkerRunner
 
+
+def _has_worker(version: str, live: bool = False) -> bool:
+    """The persistent worker exists from Lana 4.0; live sessions from 4.1."""
+    major, minor = (int(part) for part in version.split(".")[:2])
+    return (major, minor) >= ((4, 1) if live else (4, 0))
+
 # A program signals an unresolved result (an Information or Sample value that
 # was not reduced to an ordinary value) by writing a response object carrying
 # this reserved key. The ergonomic API preserves the raw value and reports
@@ -71,7 +77,7 @@ class Lana:
     @property
     def backend(self) -> str:
         if self._bridge is not None:
-            return "worker" if self._bridge.version.startswith("4.") else "subprocess"
+            return "worker" if _has_worker(self._bridge.version) else "subprocess"
         return "unavailable"
 
     def run(
@@ -84,7 +90,7 @@ class Lana:
         options = self._options(seed, memory_limit_mib, instruction_limit, workers, max_tasks, timeout_seconds)
         if self._bridge is None:
             return _unavailable_result(self._unavailable_reason or "no Lana runtime")
-        if self._bridge.version.startswith("4."):
+        if _has_worker(self._bridge.version):
             return self._run_worker("run", program, input_value, **options)
         envelope = self._bridge.run(program, input_value, **options)
         return self._from_envelope(envelope, "subprocess")
@@ -97,8 +103,8 @@ class Lana:
     ) -> LanaResult:
         """Run precompiled bytecode through the Rust worker."""
         options = self._options(seed, memory_limit_mib, instruction_limit, workers, max_tasks, timeout_seconds)
-        if self._bridge is None or not self._bridge.version.startswith("4."):
-            return _unavailable_result("Lana 4.x worker is not available")
+        if self._bridge is None or not _has_worker(self._bridge.version):
+            return _unavailable_result("Lana 4.0 or later worker is not available")
         return self._run_worker("run_labc", labc_path, input_value, **options)
 
     def start_live(
@@ -155,8 +161,8 @@ class Lana:
         return self._from_envelope(envelope, "worker")
 
     def _live_worker(self, operation: str, **fields: Any) -> LanaResult:
-        if self._bridge is None or not self._bridge.version.startswith("4."):
-            return _unavailable_result("Lana 4.1 worker is not available")
+        if self._bridge is None or not _has_worker(self._bridge.version, live=True):
+            return _unavailable_result("Lana 4.1 or later worker is not available")
         try:
             if self._worker is None:
                 self._worker = WorkerRunner(self._bridge.executable, self._timeout_seconds)

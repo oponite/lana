@@ -94,8 +94,8 @@ compiler bootstrap, generated-project workflow, imports, LSP, and debugger.
 ### 2. Malformed-bytecode resilience
 
 ```bash
-RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_bytecode --fuzz-dir fuzz -- -max_total_time=600 -timeout=5
-RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_execution --fuzz-dir fuzz -- -max_total_time=600 -timeout=5
+RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_bytecode --fuzz-dir fuzz -- -max_total_time=600 -timeout=5 -rss_limit_mb=4096
+RUSTC="$(rustup which --toolchain nightly rustc)" rustup run nightly cargo fuzz run lana_execution --fuzz-dir fuzz -- -max_total_time=600 -timeout=5 -rss_limit_mb=4096
 ```
 
 Required result: ten minutes per target without a crash, leak, timeout, failed assertion,
@@ -130,8 +130,9 @@ python3 tools/build.py build
 python3 tests/run.py --no-build
 ```
 
-Required result: the Python bridge accepts Lana 4.1 through the Rust CLI and
-worker, including live sessions, and all integration tests pass.
+Required result: the Python bridge accepts Lana 3.0 or later with LABC v2-v6
+through the Rust CLI and worker, including live sessions, and all integration
+tests pass.
 
 The release workflow downloads the macOS archive into a clean directory, checks
 its SHA-256 digest, extracts it, and runs both installed architecture slices
@@ -139,7 +140,7 @@ against a copied example. It also checks the source archive digest, builds it in
 a clean directory, and runs the example before publication. After the public
 GitHub Release exists, the workflow verifies the published checksums, audits
 and source-installs its formula on macOS, and updates the latest-version
-`oponite/oponite` tap with a tap-scoped write deploy key. A failed tap step
+`oponite/homebrew-nitebrews` tap with a tap-scoped write deploy key. A failed tap step
 fails the workflow and must be rerun; the two repositories do not publish
 atomically. Homebrew Core submission, signing, and notarization remain deferred.
 
@@ -151,10 +152,10 @@ them from source.
 ### 5. Performance
 
 Compare Release builds on the same machine with the workloads and method in
-`docs/maintainers/RELEASE_CHECKLIST.md`. The 4.1 warm median must be no more than 5%
-above the paired 3.0.2 median for repeated Python bytecode calls, repeated
-Python source calls, Rust VM execution, and Rust compilation. Also record a
-paired 4.0.0 comparison. Report Python first-call time separately. Do not
+`docs/maintainers/RELEASE_CHECKLIST.md`. The candidate's warm median must be no
+more than 5% above the paired 3.0.2 median for repeated Python bytecode calls,
+repeated Python source calls, Rust VM execution, and Rust compilation. Also
+record a paired comparison against the previous release. Report Python first-call time separately. Do not
 treat a historical snapshot from a different load condition as an exact
 threshold.
 

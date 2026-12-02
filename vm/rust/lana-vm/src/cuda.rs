@@ -845,6 +845,7 @@ fn enqueue(
         }
         let seq = q.next;
         q.next += 1;
+        super::mark_active();
         q.open = Some(Arc::new(Fence {
             seq,
             status,
@@ -917,8 +918,10 @@ fn complete(d: &Driver, fence: &Fence) {
                 let mut bytes = vec![0u8; state.ops * 4];
                 if download(d, &mut bytes, fence.status) {
                     Ok(bytes
-                        .chunks_exact(4)
-                        .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|w| u32::from_le_bytes(*w))
                         .collect())
                 } else {
                     Err(())

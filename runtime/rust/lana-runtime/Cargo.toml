@@ -22,7 +22,6 @@ publication-fault-injection = []
 [dependencies]
 lana-bytecode = { workspace = true }
 lana-vm = { workspace = true, default-features = false }
-ed25519-compact = { version = "2.4.2", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["float_roundtrip"] }
 

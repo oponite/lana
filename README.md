@@ -66,7 +66,7 @@ and packaging instructions.
 
 ## Integrations
 
-The optional integrations connect Lana 4.1 to JSON callers, MCP hosts,
+The optional integrations connect Lana to JSON callers, MCP hosts,
 Jupyter, VS Code, and Neovim through the Rust CLI and persistent worker.
 See [`integrations/README.md`](integrations/README.md).
 

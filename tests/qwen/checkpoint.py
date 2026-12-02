@@ -136,7 +136,7 @@ def load_layer(layer=0):
 
 
 def harness_weights(layer=0):
-    """The layer under qwen_layer.lana's names; experts stacked to [128, in/8, out] and [128, in/128, out].
+    """The layer under the names qwen3_moe.lana's layer reads; experts stacked to [128, in/8, out] and [128, in/128, out].
     A converted layer (validated when it was written) is read in place instead of downloaded again."""
     if (STACKED / f"layer{layer}.json").exists():
         return stacked(f"layer{layer}")[1]

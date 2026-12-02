@@ -60,8 +60,8 @@ Evidence (commit, checks, and tag protection): ________
    Precompile the ISA fixture outside timing. The `precompiled_cli` workload
    includes process startup, bytecode loading, and execution; it is not an
    in-process VM timer. Schema 2 records this boundary and the fixture digest.
-   The candidate CLI must match its root VERSION. Also run paired 4.0.0 and
-   pre-fix 4.1.0 comparisons. Report Python first calls separately.
+   The candidate CLI must match its root VERSION. Also run a paired comparison
+   against the previous release. Report Python first calls separately.
    Do not run fuzzing or builds during measurements.
 
 Evidence for each gate: ________

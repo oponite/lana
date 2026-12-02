@@ -1,4 +1,4 @@
-# Lana 4.1 Source and Runtime Surface
+# Lana 4.3 Source and Runtime Surface
 
 ## Mathematical definition and language contract
 
@@ -1038,7 +1038,7 @@ canonical `parameters` array respectively.
 Caps are 10,000 rows, 64 columns, 16 MiB SQL input, and 64 MiB
 encoded output. Schema, duplicate ID, unsupported SQL/value,
 lock, I/O, or limit failure returns no dataset. This is
-unsupported on WASM and does not change one-row `adapter_fetch`.
+unsupported on WASM.
 
 `document_extract(path, format)` accepts only explicit `"text"`
 or `"markdown"` UTF-8 files up to 16 MiB; invalid UTF-8 or NUL
@@ -1275,19 +1275,6 @@ maps. Each exposes `record_schema`, `id` when an identity exists, `kind`,
 same map. A plain value with no stable provenance has a null inspection ID.
 The bridge has its own protocol schema and serializes these maps as JSON
 without changing their record schema. Consumers check both versions.
-
-The Rust signed relationship-claim record has `kind: "relationship_claim"`,
-`id: "relationship_claim/<claim_id>/<version>"`, and the same schema-1 envelope.
-Its `payload` contains the fields signed by the existing LCP1 encoding:
-`schema_version`, `claim_id`, `version`, `subject`, `scope`, `issuer`,
-`issuer_key_id`, `authority_policy_version`, `origin`, `relationship`,
-`parameters_hex`, `validity_start`, `validity_end`, and `lifecycle`.
-`claim_id` and the validity bounds are decimal strings so JSON preserves all
-64 bits; `relationship` and `lifecycle` use lowercase snake case. The record
-adds lowercase hexadecimal `payload_digest` and `signature` fields. Parsing
-this record does not grant authority: trust validation still checks the LCP1
-payload, digest, Ed25519 signature, issuer, scope, lifecycle, and validity.
-The LCP1 signed bytes and relationship-resolution encoding are unchanged.
 
 `import "std/execution" as execution;` exposes four functions:
 
@@ -1754,7 +1741,7 @@ within the documented dtype tolerance.
 sequential Monte Carlo algorithm values and returns a posterior carrying method,
 parameters, samples or approximation, seed, inputs, and provenance. Invalid
 priors, unsupported algorithms, non-finite results, and exhausted bounds fail
-explicitly. `train`, `update`, `resume`, and `infer` are VM built-ins; Lana 4.1
+explicitly. `train`, `update`, `resume`, and `infer` are VM built-ins; Lana
 ships no `std/ml` module and makes no current source-availability claim for a
 separate regression, neural, Kalman, HMM, or jump-diffusion library.
 
@@ -1771,10 +1758,10 @@ introduced.
 Capabilities are inert, opaque values. `grant` creates distinct use or admin
 authority; revocation invalidates later use. Training and update/resume require
 the named `train` capability; inference requires `infer`; explicit Metal
-transfer requires `gpu`; native-library calls require `ffi`; networking requires
-`net`. The execution surface uses its separate host-configured origin-bound
-capability. A missing or revoked capability fails before the protected resource
-is opened and never silently selects another backend.
+transfer requires `gpu`; networking requires `net`. The execution surface uses
+its separate host-configured origin-bound capability. A missing or revoked
+capability fails before the protected resource is opened and never silently
+selects another backend.
 
 `dataset(source)` creates a lazy relational plan over an array or bounded lazy
 source. Selection, limit, sort, group, aggregate, join, map, and filter create
@@ -1801,15 +1788,8 @@ produce cold futures. `await` is legal only in an async function, and
 single-threaded ready queue. Async I/O keeps the underlying capability checks;
 fixed completion inputs produce fixed scheduling order.
 
-`lana repl` retains definitions after each successful input, leaves the session
-unchanged after a compile or runtime error, and applies the normal memory and
-instruction limits to each input. Its tooling commands are `:help`, `:quit` and
-`:exit`, `:load`, `:save`, and `:clear`; they are not source syntax.
-
-Native-library calls require an `ffi` capability, declared bounded scalar
-signatures, and explicit marshalling. Unsupported STATE, STATE_DIST, callback,
-variadic, aggregate, or ownership-bearing signatures fail before invocation.
-Network calls require a `net` capability. TLS verification is on by default;
+Lana has no native-library calls; the host calls that loaded native
+libraries are retired (D065). Network calls require a `net` capability. TLS verification is on by default;
 an explicit verification opt-out remains visible in the request. Timeouts and
 transport failures are Result errors. HTTP responses enter Lana as Information
 with recorded request provenance; the runtime does not claim network replay is

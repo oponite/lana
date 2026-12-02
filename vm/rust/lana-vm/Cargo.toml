@@ -18,7 +18,6 @@ lana-bytecode = { workspace = true }
 serde_json = "1.0.151"
 serde = "1.0.229"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-libloading = "0.8"
 # docs/authority/SPEC.md network contract TLS client for https hosts. Optional (see the `net-tls` feature).
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "tls12", "std"], optional = true }
 webpki-roots = { version = "1.0.10", optional = true }
@@ -27,6 +26,10 @@ webpki-roots = { version = "1.0.10", optional = true }
 # the GPU backend; every other platform reports Metal as unavailable.
 [target.'cfg(target_os = "macos")'.dependencies]
 metal = "0.29"
+
+# The CUDA backend (D058) loads libcuda at run time. Linux-only.
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
 
 [lints]
 workspace = true

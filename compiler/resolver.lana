@@ -2441,68 +2441,6 @@ fn list_contains_yield(nodes) {
     return false;
 }
 
-fn entries_contain_await(entries) {
-    let index = 0;
-    while (index < array_length(entries)) {
-        if (node_contains_await(entries[index][1])) { return true; }
-        index = index + 1;
-    }
-    return false;
-}
-
-fn arms_contain_await(arms) {
-    let index = 0;
-    while (index < array_length(arms)) {
-        if (node_contains_await(arms[index][1])) { return true; }
-        index = index + 1;
-    }
-    return false;
-}
-
-fn list_contains_await(nodes) {
-    let index = 0;
-    while (index < array_length(nodes)) {
-        if (node_contains_await(nodes[index])) { return true; }
-        index = index + 1;
-    }
-    return false;
-}
-
-fn node_contains_await(node) {
-    if (node[0] == 45) { return true; }
-    if (node[0] == 24) { return list_contains_await(node[2]); }
-    if (node[0] == 2) { return node_contains_await(node[3]); }
-    if (node[0] == 3) { if (node_contains_await(node[1])) { return true; } return node_contains_await(node[2]); }
-    if (node[0] == 4) { if (node_contains_await(node[1])) { return true; } if (list_contains_await(node[2])) { return true; } return list_contains_await(node[3]); }
-    if (node[0] == 5) { if (node_contains_await(node[1])) { return true; } return list_contains_await(node[2]); }
-    if (node[0] == 6) { return node_contains_await(node[1]); }
-    if (node[0] == 7) { return node_contains_await(node[1]); }
-    if (node[0] == 8) { return node_contains_await(node[1]); }
-    if (node[0] == 9) { return entries_contain_await(node[2]); }
-    if (node[0] == 10) { return node_contains_await(node[3]); }
-    if (node[0] == 12) { return list_contains_await(node[1]); }
-    if (node[0] == 13) { return node_contains_await(node[1]); }
-    if (node[0] == 14) { return node_contains_await(node[1]); }
-    if (node[0] == 15) { if (node_contains_await(node[2])) { return true; } return list_contains_await(node[3]); }
-    if (node[0] == 22) { if (node_contains_await(node[2])) { return true; } return node_contains_await(node[3]); }
-    if (node[0] == 23) { return node_contains_await(node[2]); }
-    if (node[0] == 25) { return list_contains_await(node[1]); }
-    if (node[0] == 26) { if (node_contains_await(node[1])) { return true; } return list_contains_await(node[2]); }
-    if (node[0] == 27) { return node_contains_await(node[1]); }
-    if (node[0] == 28) { return entries_contain_await(node[1]); }
-    if (node[0] == 29) { return list_contains_await(node[3]); }
-    if (node[0] == 30) { return node_contains_await(node[2]); }
-    if (node[0] == 31) { return list_contains_await(node[2]); }
-    if (node[0] == 35) { return list_contains_await(node[2]); }
-    if (node[0] == 36) { return node_contains_await(node[2]); }
-    if (node[0] == 37) { if (node_contains_await(node[1])) { return true; } return node_contains_await(node[2]); }
-    if (node[0] == 38) { if (node_contains_await(node[1])) { return true; } if (node_contains_await(node[2])) { return true; } return node_contains_await(node[3]); }
-    if (node[0] == 39) { if (node_contains_await(node[1])) { return true; } return node_contains_await(node[2]); }
-    if (node[0] == 40) { if (node_contains_await(node[1])) { return true; } return arms_contain_await(node[2]); }
-    if (node[0] == 44) { if (node_contains_await(node[2])) { return true; } if (node[3] != null) { if (node_contains_await(node[3])) { return true; } } if (node_contains_await(node[6])) { return true; } if (node[7] != null) { return node_contains_await(node[7]); } return false; }
-    return false;
-}
-
 fn entries_use_op(entries, op_name) {
     let index = 0;
     while (index < array_length(entries)) {
@@ -2988,7 +2926,7 @@ fn oo_prepare(program, registry) {
 }
 
 fn host_call_registry() {
-    let names = "args,read_text,write_text,now,random,random_seed,floor,string_to_number,type_of,assert,map_new,map_has,map_get,map_set,map_keys,index_get,index_set,json_parse,json_stringify,string_length,string_byte_at,string_slice,string_concat,number_to_string,array_new,array_push,string_hex,string_join,array_length,string_unescape,path_resolve,directory_list,directory_create,path_exists,write_text_atomic,hash_update,hash_xor,store_open,store_put,store_get,store_delete,store_commit,store_scan,store_current_revision,future_message,policy_evaluate,policy_store_decision,ledger_append,ledger_query,csv_read,csv_write,lazy_bound,surprisal,tensor,tensor_complex,zeros,ones,eye,shape,ndim,dtype,cast,reshape,transpose,exp,log,sqrt,relu,softmax,logsumexp,argmax,tensor_compare,tensor_select,gather,cholesky_solve,random_uniform,random_normal,device,to_device,to_cpu,matmul,sum,mean,max,min,set_new,set_add,set_contains,set_union,set_intersect,set_difference,getenv,format,format_number,char_length,string_codepoint_slice,to_upper,to_lower,regex_compile,regex_match,regex_search,regex_replace,gptq_matmul,concat,rope,attention,topk,read_tensor,rms_norm,silu_mul,tensor_cache,cache_get,safetensors_index,affine_matmul,density_operator,povm,channel,observable,tensor_product,partial_trace,measure_with,apply_to,is_separable,to_state,grad,vjp,sgd,adam,train,update,resume,mcmc,vi,smc,infer,state_tensor,append,measure,transform,run_async,future_all,future_race,sleep,dataset,select,limit,sort,group_by,aggregate,join,materialize,explain,dataset_map,dataset_filter,dataset_explain,http_get,http_post,execution_capability,execution_authorize,execution_execute,socket_connect,socket_send,socket_recv,socket_close,dataset_materialize,core_entropy,core_conditional_entropy,core_mutual_information,core_forget_weights,core_assign_weights,core_identity_kernel,core_compose_kernels,core_kernel,core_network,core_infer,core_broja,dataset_source,dataset_query,dataset_apply,dataset_snapshot,dataset_values,dataset_evidence,dataset_exclusions,document_extract,snapshot,live_register,dataset_sqlite,rules_learn,rules_predict,rules_save,rules_add_counterexample,rules_inspect,rules_rollback,trees_fit,trees_predict,trees_explain,trees_save,trees_load,evaluation_walk_forward,";
+    let names = "args,read_text,write_text,now,random,random_seed,floor,string_to_number,type_of,assert,map_new,map_has,map_get,map_set,map_keys,index_get,index_set,json_parse,json_stringify,string_length,string_byte_at,string_slice,string_concat,number_to_string,array_new,array_push,string_hex,string_join,array_length,string_unescape,path_resolve,directory_list,directory_create,path_exists,write_text_atomic,hash_update,store_open,store_put,store_get,store_delete,store_commit,store_scan,store_current_revision,future_message,policy_evaluate,policy_store_decision,ledger_append,ledger_query,csv_read,csv_write,lazy_bound,surprisal,tensor,tensor_complex,zeros,ones,eye,shape,ndim,dtype,cast,reshape,transpose,exp,log,sqrt,relu,softmax,logsumexp,argmax,tensor_compare,tensor_select,gather,cholesky_solve,random_uniform,random_normal,device,to_device,to_cpu,matmul,sum,mean,max,min,set_new,set_add,set_contains,set_union,set_intersect,set_difference,getenv,format,format_number,char_length,string_codepoint_slice,to_upper,to_lower,regex_compile,regex_match,regex_search,regex_replace,gptq_matmul,concat,rope,attention,topk,read_tensor,rms_norm,silu_mul,tensor_cache,cache_get,safetensors_index,affine_matmul,density_operator,povm,channel,observable,tensor_product,partial_trace,measure_with,apply_to,is_separable,to_state,grad,vjp,sgd,adam,train,update,resume,mcmc,vi,smc,infer,state_tensor,append,measure,transform,run_async,future_all,future_race,sleep,dataset,select,limit,sort,group_by,aggregate,join,materialize,explain,dataset_map,dataset_filter,dataset_explain,http_get,http_post,execution_capability,execution_authorize,execution_execute,socket_connect,socket_send,socket_recv,socket_close,dataset_materialize,core_entropy,core_conditional_entropy,core_mutual_information,core_forget_weights,core_assign_weights,core_identity_kernel,core_compose_kernels,core_kernel,core_network,core_infer,core_broja,dataset_source,dataset_query,dataset_apply,dataset_snapshot,dataset_values,dataset_evidence,dataset_exclusions,document_extract,snapshot,live_register,dataset_sqlite,rules_learn,rules_predict,rules_save,rules_add_counterexample,rules_inspect,rules_rollback,trees_fit,trees_predict,trees_explain,trees_save,trees_load,evaluation_walk_forward,";
     let calls = map_new(); let start = 0; let index = 0;
     while (index < string_length(names)) {
         if (string_byte_at(names, index) == 44) {

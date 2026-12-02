@@ -39,10 +39,6 @@ pub(super) fn rejects_u32(host_id: u32, arguments: &[Value]) -> bool {
             | LANA_HOST_CHOLESKY_SOLVE
             | LANA_HOST_RANDOM_UNIFORM
             | LANA_HOST_RANDOM_NORMAL
-            | LANA_HOST_TENSOR_ADD
-            | LANA_HOST_TENSOR_SUB
-            | LANA_HOST_TENSOR_MUL
-            | LANA_HOST_TENSOR_DIV
             | LANA_HOST_TENSOR_MATMUL
             | LANA_HOST_GPU_MATMUL
             | LANA_HOST_TENSOR_SUM
@@ -109,30 +105,6 @@ impl Vm<'_> {
     ) -> LanaError {
         let argc = arguments.len();
         match host_id {
-            LANA_HOST_TENSOR_ALLOC => {
-                // Arguments: shape array (VAL_ARRAY), optional is_complex (VAL_BOOL).
-                if !(1..=2).contains(&argc) {
-                    return LanaError::Type;
-                }
-                let mut is_complex = false;
-                if argc == 2 {
-                    let ValueKind::Bool(b) = arguments[1].kind else {
-                        return LanaError::Type;
-                    };
-                    is_complex = b;
-                }
-                let alloc = self.heap.clone();
-                let shape = match tensor::tensor_shape_from_array(&alloc, &arguments[0]) {
-                    Ok(shape) => shape,
-                    Err(error) => return error,
-                };
-                let t = match tensor::tensor_new(&alloc, shape.len(), &shape, is_complex) {
-                    Ok(t) => t,
-                    Err(error) => return error,
-                };
-                *out = Value::tensor(Arc::new(t));
-                LanaError::Ok
-            }
             LANA_HOST_TENSOR_ZEROS => {
                 if argc != 1 && argc != 2 {
                     return LanaError::Type;
@@ -708,58 +680,6 @@ impl Vm<'_> {
                     return LanaError::Type;
                 };
                 *out = Value::number(t.ndim as f64);
-                LanaError::Ok
-            }
-            LANA_HOST_TENSOR_ADD | LANA_HOST_TENSOR_SUB | LANA_HOST_TENSOR_MUL
-            | LANA_HOST_TENSOR_DIV => {
-                if argc != 2 {
-                    return LanaError::Type;
-                }
-                let op = host_id - LANA_HOST_TENSOR_ADD;
-                let (a_pred, a_var, a_unc) = match tensor::tensor_uncertainty_unpack(&arguments[0])
-                {
-                    Ok(x) => x,
-                    Err(error) => return error,
-                };
-                let (b_pred, b_var, b_unc) = match tensor::tensor_uncertainty_unpack(&arguments[1])
-                {
-                    Ok(x) => x,
-                    Err(error) => return error,
-                };
-                let alloc = self.heap.clone();
-                if a_unc || b_unc {
-                    let a_var = match a_var {
-                        Some(v) => v,
-                        None => match tensor::tensor_zeros_like(&alloc, &a_pred) {
-                            Ok(t) => Arc::new(t),
-                            Err(error) => return error,
-                        },
-                    };
-                    let b_var = match b_var {
-                        Some(v) => v,
-                        None => match tensor::tensor_zeros_like(&alloc, &b_pred) {
-                            Ok(t) => Arc::new(t),
-                            Err(error) => return error,
-                        },
-                    };
-                    return match tensor::tensor_elementwise_uncertain(
-                        &alloc, &a_pred, &a_var, &b_pred, &b_var, op,
-                    ) {
-                        Ok(value) => {
-                            *out = value;
-                            LanaError::Ok
-                        }
-                        Err(error) => error,
-                    };
-                }
-                let t = match tensor::tensor_elementwise(&alloc, &a_pred, &b_pred, op) {
-                    Ok(t) => t,
-                    Err(error) => return error,
-                };
-                *out = Value::tensor(Arc::new(t));
-                if self.ad_recording {
-                    return self.ad_record(op as i32, &arguments[0], Some(&arguments[1]), -1, out);
-                }
                 LanaError::Ok
             }
             LANA_HOST_TENSOR_MATMUL => {

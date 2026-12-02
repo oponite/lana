@@ -2,7 +2,8 @@
 silu_mul built-ins (D046) on Metal and on the CPU, checked against numpy f64.
 
 numpy is a test-only reference dependency; the check skips without it or without macOS.
-Bounds come from the frozen kernel bounds in LANA_GPU_BACKEND.md (batch 3).
+Each bound is built from the frozen per-operation bounds of the GPU kernels, exp 2 ulp and
+sqrt 0.5 ulp in f32 (u = 2**-24); the derivation is beside each check.
 """
 import json
 import pathlib

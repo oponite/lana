@@ -7,7 +7,7 @@
 | Python `Lana` worker | Supported for repeated calls | One fresh VM for each `run`; live methods retain a process-local VM and named Information graph until deletion or worker shutdown. No automatic effect retry. |
 | Rust `LiveHost` and `lana live` | Supported for process-local sessions | Initial code runs once; host observations update registered roots and pure descendants transactionally. Handles have no durable identity. |
 | GPU backend | Supported on Apple Silicon (Metal) and on Linux with NVIDIA GPUs (CUDA, built with CUDA 12; tested on a GTX 1070) | Device tensors require the `gpu` capability; `"gpu"` names the platform's GPU (D058). A build without CUDA reports the GPU unavailable. |
-| Lana native-library calls | Supported for bounded scalar signatures | Requires the `ffi` capability on native targets. |
+| Lana native-library calls | Retired (D065) | Host IDs 157-159 fail with `LANA_ERR_UNSUPPORTED_OPERATION`. |
 | `lana-wasm` | Source compilation and execution checked in Node on wasm32-unknown-unknown | Embedded compiler and stdlib; portable computation and inline task execution. Native filesystem, sockets, TLS, clock/waits, dynamic libraries and durable host services return unsupported errors. |
 | C VM, C ABI, and standalone evidence HTTP server | Retired | Use Rust CLI or JSON bridge. |
 

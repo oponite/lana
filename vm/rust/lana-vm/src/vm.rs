@@ -634,7 +634,7 @@ pub const LANA_HOST_STORE_SNAPSHOT: u32 = 153;
 pub const LANA_HOST_STORE_COMMIT_IF: u32 = 154;
 pub const LANA_HOST_ADAPTER_LOAD: u32 = 155;
 pub const LANA_HOST_ADAPTER_FETCH: u32 = 156;
-// docs/authority/SPEC.md FFI contract two-way FFI.
+// Retired (D065).
 pub const LANA_HOST_FFI_DECLARE: u32 = 157;
 pub const LANA_HOST_FFI_LOAD: u32 = 158;
 pub const LANA_HOST_FFI_CALL: u32 = 159;
@@ -1064,27 +1064,10 @@ pub struct Vm<'a> {
     package_paths: HashMap<String, String>,
     breakpoint_line: Option<u32>,
     breakpoint_hit: bool,
-    /// docs/authority/SPEC.md FFI contract two-way FFI: declared signatures and the single loaded library.
-    /// `libloading` is unavailable on `wasm32`, so the loaded library is
-    /// compiled out there and `ffi_load`/`ffi_call` return `UnsupportedOperation`.
-    ffi_sigs: Vec<String>,
-    #[cfg(not(target_arch = "wasm32"))]
-    ffi_lib: Option<libloading::Library>,
     /// docs/authority/SPEC.md network contract networking: open sockets, indexed by handle.
     sockets: Vec<NetSocket>,
     pure_callback_depth: usize,
     evaluation_callback_depth: usize,
-}
-
-/// docs/authority/SPEC.md FFI contract two-way FFI: a parsed C-style signature and the bounded set of
-/// marshallable types. `map`/`STATE`/`STATE_DIST`/`Information` are rejected.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FfiType {
-    Void,
-    Int,
-    Double,
-    String,
-    Array,
 }
 
 /// docs/authority/SPEC.md network contract networking: an open socket. Plain TCP, or TLS-wrapped when the
@@ -1329,311 +1312,6 @@ fn net_tls_connect(
     ))))
 }
 
-struct FfiSignature {
-    ret: FfiType,
-    name: String,
-    args: Vec<FfiType>,
-}
-
-fn ffi_type_end(c: u8) -> bool {
-    matches!(c, b' ' | b'\t' | b')' | b',' | 0)
-}
-
-fn ffi_parse_type(bytes: &[u8], pos: &mut usize) -> Option<FfiType> {
-    while *pos < bytes.len() && (bytes[*pos] == b' ' || bytes[*pos] == b'\t') {
-        *pos += 1;
-    }
-    let rest = &bytes[*pos..];
-    for (tok, ty) in [
-        (b"void".as_slice(), FfiType::Void),
-        (b"int".as_slice(), FfiType::Int),
-        (b"double".as_slice(), FfiType::Double),
-        (b"const char *".as_slice(), FfiType::String),
-        (b"array".as_slice(), FfiType::Array),
-    ] {
-        if rest.starts_with(tok) {
-            let end = *pos + tok.len();
-            if end >= bytes.len() || ffi_type_end(bytes[end]) {
-                *pos = end;
-                return Some(ty);
-            }
-        }
-    }
-    None
-}
-
-fn parse_ffi_signature(sig: &str) -> Option<FfiSignature> {
-    let bytes = sig.as_bytes();
-    let mut pos = 0usize;
-    let ret = ffi_parse_type(bytes, &mut pos)?;
-    while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
-        pos += 1;
-    }
-    let name_start = pos;
-    while pos < bytes.len() && bytes[pos] != b'(' {
-        pos += 1;
-    }
-    if pos >= bytes.len() {
-        return None;
-    }
-    let name = sig[name_start..pos].trim().to_string();
-    if name.is_empty() {
-        return None;
-    }
-    pos += 1; // skip '('
-    let mut args = Vec::new();
-    loop {
-        while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
-            pos += 1;
-        }
-        if pos < bytes.len() && bytes[pos] == b')' {
-            return Some(FfiSignature { ret, name, args });
-        }
-        // C's `(void)` means no arguments.
-        if bytes[pos..].starts_with(b"void)") {
-            return Some(FfiSignature { ret, name, args });
-        }
-        let ty = ffi_parse_type(bytes, &mut pos)?;
-        args.push(ty);
-        while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
-            pos += 1;
-        }
-        if pos < bytes.len() && bytes[pos] == b',' {
-            pos += 1;
-            continue;
-        }
-        if pos < bytes.len() && bytes[pos] == b')' {
-            return Some(FfiSignature { ret, name, args });
-        }
-        return None;
-    }
-}
-
-/// A bounded FFI call failure: a marshalling/type error or an external failure
-/// (missing symbol, load failure). A crash in the callee is not caught on the
-/// Rust side (unlike the C11 VM's sigsetjmp guard); crash containment is C-only.
-enum FfiError {
-    Type,
-    External,
-}
-
-/// Validate that the argument values match the declared signature types.
-/// Mirrors `ffi_validate_args` in `6aacbde2f67f:vm/c/vm.c`.
-fn ffi_validate_args(sig: &FfiSignature, args: &[Value]) -> bool {
-    if args.len() != sig.args.len() {
-        return false;
-    }
-    for (i, ty) in sig.args.iter().enumerate() {
-        let ok = match ty {
-            FfiType::Int | FfiType::Double => matches!(args[i].kind, ValueKind::Number(_)),
-            FfiType::String => matches!(args[i].kind, ValueKind::String(_)),
-            FfiType::Array => matches!(args[i].kind, ValueKind::Array(_)),
-            FfiType::Void => false,
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
-}
-
-/// Marshal the arguments and invoke the symbol through libloading. The Rust
-/// side supports a bounded set of call shapes: all-`double` or all-`int`
-/// scalar arguments (0-4) returning `double`, `int`, or `void`. `string` and
-/// `array` arguments are rejected with `FfiError::Type` in this initial
-/// release; the C11 VM's libffi path is more general.
-#[cfg(not(target_arch = "wasm32"))]
-fn ffi_call_impl(
-    lib: &libloading::Library,
-    sig: &FfiSignature,
-    args: &[Value],
-) -> Result<Value, FfiError> {
-    if args.len() != sig.args.len() {
-        return Err(FfiError::Type);
-    }
-    let all_double = sig.args.iter().all(|t| *t == FfiType::Double);
-    let all_int = sig.args.iter().all(|t| *t == FfiType::Int);
-    if !all_double && !all_int {
-        return Err(FfiError::Type);
-    }
-    let n = args.len();
-    let mut dargs = [0.0f64; 4];
-    let mut iargs = [0i32; 4];
-    for (i, arg) in args.iter().enumerate() {
-        let ValueKind::Number(num) = arg.kind else {
-            return Err(FfiError::Type);
-        };
-        if all_double {
-            dargs[i] = num;
-        } else {
-            iargs[i] = num as i32;
-        }
-    }
-    let name = sig.name.as_bytes();
-    let result: f64 = unsafe {
-        if all_double {
-            match (sig.ret, n) {
-                (FfiType::Double, 0) => lib
-                    .get::<unsafe extern "C" fn() -> f64>(name)
-                    .map(|f| f())
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 1) => lib
-                    .get::<unsafe extern "C" fn(f64) -> f64>(name)
-                    .map(|f| f(dargs[0]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 2) => lib
-                    .get::<unsafe extern "C" fn(f64, f64) -> f64>(name)
-                    .map(|f| f(dargs[0], dargs[1]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 3) => lib
-                    .get::<unsafe extern "C" fn(f64, f64, f64) -> f64>(name)
-                    .map(|f| f(dargs[0], dargs[1], dargs[2]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 4) => lib
-                    .get::<unsafe extern "C" fn(f64, f64, f64, f64) -> f64>(name)
-                    .map(|f| f(dargs[0], dargs[1], dargs[2], dargs[3]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 0) => lib
-                    .get::<unsafe extern "C" fn() -> i32>(name)
-                    .map(|f| f() as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 1) => lib
-                    .get::<unsafe extern "C" fn(f64) -> i32>(name)
-                    .map(|f| f(dargs[0]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 2) => lib
-                    .get::<unsafe extern "C" fn(f64, f64) -> i32>(name)
-                    .map(|f| f(dargs[0], dargs[1]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 3) => lib
-                    .get::<unsafe extern "C" fn(f64, f64, f64) -> i32>(name)
-                    .map(|f| f(dargs[0], dargs[1], dargs[2]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 4) => lib
-                    .get::<unsafe extern "C" fn(f64, f64, f64, f64) -> i32>(name)
-                    .map(|f| f(dargs[0], dargs[1], dargs[2], dargs[3]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 0) => lib
-                    .get::<unsafe extern "C" fn()>(name)
-                    .map(|f| {
-                        f();
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 1) => lib
-                    .get::<unsafe extern "C" fn(f64)>(name)
-                    .map(|f| {
-                        f(dargs[0]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 2) => lib
-                    .get::<unsafe extern "C" fn(f64, f64)>(name)
-                    .map(|f| {
-                        f(dargs[0], dargs[1]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 3) => lib
-                    .get::<unsafe extern "C" fn(f64, f64, f64)>(name)
-                    .map(|f| {
-                        f(dargs[0], dargs[1], dargs[2]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 4) => lib
-                    .get::<unsafe extern "C" fn(f64, f64, f64, f64)>(name)
-                    .map(|f| {
-                        f(dargs[0], dargs[1], dargs[2], dargs[3]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                _ => return Err(FfiError::Type),
-            }
-        } else {
-            match (sig.ret, n) {
-                (FfiType::Double, 0) => lib
-                    .get::<unsafe extern "C" fn() -> f64>(name)
-                    .map(|f| f())
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 1) => lib
-                    .get::<unsafe extern "C" fn(i32) -> f64>(name)
-                    .map(|f| f(iargs[0]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 2) => lib
-                    .get::<unsafe extern "C" fn(i32, i32) -> f64>(name)
-                    .map(|f| f(iargs[0], iargs[1]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 3) => lib
-                    .get::<unsafe extern "C" fn(i32, i32, i32) -> f64>(name)
-                    .map(|f| f(iargs[0], iargs[1], iargs[2]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Double, 4) => lib
-                    .get::<unsafe extern "C" fn(i32, i32, i32, i32) -> f64>(name)
-                    .map(|f| f(iargs[0], iargs[1], iargs[2], iargs[3]))
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 0) => lib
-                    .get::<unsafe extern "C" fn() -> i32>(name)
-                    .map(|f| f() as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 1) => lib
-                    .get::<unsafe extern "C" fn(i32) -> i32>(name)
-                    .map(|f| f(iargs[0]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 2) => lib
-                    .get::<unsafe extern "C" fn(i32, i32) -> i32>(name)
-                    .map(|f| f(iargs[0], iargs[1]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 3) => lib
-                    .get::<unsafe extern "C" fn(i32, i32, i32) -> i32>(name)
-                    .map(|f| f(iargs[0], iargs[1], iargs[2]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Int, 4) => lib
-                    .get::<unsafe extern "C" fn(i32, i32, i32, i32) -> i32>(name)
-                    .map(|f| f(iargs[0], iargs[1], iargs[2], iargs[3]) as f64)
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 0) => lib
-                    .get::<unsafe extern "C" fn()>(name)
-                    .map(|f| {
-                        f();
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 1) => lib
-                    .get::<unsafe extern "C" fn(i32)>(name)
-                    .map(|f| {
-                        f(iargs[0]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 2) => lib
-                    .get::<unsafe extern "C" fn(i32, i32)>(name)
-                    .map(|f| {
-                        f(iargs[0], iargs[1]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 3) => lib
-                    .get::<unsafe extern "C" fn(i32, i32, i32)>(name)
-                    .map(|f| {
-                        f(iargs[0], iargs[1], iargs[2]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                (FfiType::Void, 4) => lib
-                    .get::<unsafe extern "C" fn(i32, i32, i32, i32)>(name)
-                    .map(|f| {
-                        f(iargs[0], iargs[1], iargs[2], iargs[3]);
-                        0.0
-                    })
-                    .map_err(|_| FfiError::External)?,
-                _ => return Err(FfiError::Type),
-            }
-        }
-    };
-    Ok(Value::number(result))
-}
-
 impl Vm<'static> {
     /// Keep immutable bytecode alive for a host-owned live program.
     pub fn new_owned(chunk: Arc<Chunk>) -> Self {
@@ -1724,9 +1402,6 @@ impl<'a> Vm<'a> {
             package_paths: HashMap::new(),
             breakpoint_line: None,
             breakpoint_hit: false,
-            ffi_sigs: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            ffi_lib: None,
             sockets: Vec::new(),
             pure_callback_depth: 0,
             evaluation_callback_depth: 0,
@@ -7107,7 +6782,7 @@ impl<'a> Vm<'a> {
     /// D046: queued device work settles before an instruction with an outside effect, and a
     /// device read of a failed dispatch fails the instruction that read it.
     fn execute_settled(&mut self, ins: &Instruction) -> LanaError {
-        if object_effects::outside_effect(ins) {
+        if crate::metal::active() && object_effects::outside_effect(ins) {
             if let Some(error) = crate::metal::settle() {
                 return error;
             }
@@ -7126,6 +6801,10 @@ impl<'a> Vm<'a> {
         {
             crate::metal::flush();
             error = self.execute(ins);
+        }
+        // Re-read: this instruction may have queued the process's first device work.
+        if !crate::metal::active() {
+            return error;
         }
         match crate::metal::take_read_failure() {
             Some(failure) if error == LanaError::Ok => failure,
@@ -15520,8 +15199,6 @@ impl<'a> Vm<'a> {
                 | LANA_HOST_SOCKET_SEND
                 | LANA_HOST_SOCKET_RECV
                 | LANA_HOST_SOCKET_CLOSE
-                | LANA_HOST_FFI_LOAD
-                | LANA_HOST_FFI_CALL
                 | LANA_HOST_SLEEP
                 | LANA_HOST_SHARED_WAIT
                 | LANA_HOST_DIRECTORY_CREATE
@@ -15541,6 +15218,20 @@ impl<'a> Vm<'a> {
             return LanaError::UnsupportedOperation;
         }
         match host_id {
+            // D065: retired host calls keep their IDs so old chunks still load, but never run.
+            LANA_HOST_TENSOR_ALLOC
+            | LANA_HOST_TENSOR_ADD
+            | LANA_HOST_TENSOR_SUB
+            | LANA_HOST_TENSOR_MUL
+            | LANA_HOST_TENSOR_DIV
+            | LANA_HOST_STORE_GET_AT
+            | LANA_HOST_STORE_SNAPSHOT
+            | LANA_HOST_STORE_COMMIT_IF
+            | LANA_HOST_ADAPTER_LOAD
+            | LANA_HOST_ADAPTER_FETCH
+            | LANA_HOST_FFI_DECLARE
+            | LANA_HOST_FFI_LOAD
+            | LANA_HOST_FFI_CALL => LanaError::UnsupportedOperation,
             LANA_HOST_LIVE_REGISTER => {
                 if self.chunk.version < lana_bytecode::opcode::LABC_VERSION_5
                     || !self.scheduler_owner
@@ -15778,8 +15469,7 @@ impl<'a> Vm<'a> {
                 *out = Value::number(self.rng.random() as f64 / 4294967296.0);
                 LanaError::Ok
             }
-            LANA_HOST_TENSOR_ALLOC
-            | LANA_HOST_TENSOR_ZEROS
+            LANA_HOST_TENSOR_ZEROS
             | LANA_HOST_TENSOR_ONES
             | LANA_HOST_TENSOR_EYE
             | LANA_HOST_TENSOR_DTYPE
@@ -15804,10 +15494,6 @@ impl<'a> Vm<'a> {
             | LANA_HOST_TENSOR_TO_CPU
             | LANA_HOST_TENSOR_SHAPE
             | LANA_HOST_TENSOR_NDIM
-            | LANA_HOST_TENSOR_ADD
-            | LANA_HOST_TENSOR_SUB
-            | LANA_HOST_TENSOR_MUL
-            | LANA_HOST_TENSOR_DIV
             | LANA_HOST_TENSOR_MATMUL
             | LANA_HOST_GPU_MATMUL
             | LANA_HOST_TENSOR_SUM
@@ -17471,9 +17157,6 @@ impl<'a> Vm<'a> {
             LANA_HOST_DATASET_JOIN => self.host_dataset_join(arguments, out),
             LANA_HOST_DATASET_MATERIALIZE => self.host_dataset_materialize(arguments, out),
             LANA_HOST_DATASET_EXPLAIN => self.host_dataset_explain(arguments, out),
-            LANA_HOST_FFI_DECLARE => self.host_ffi_declare(arguments, out),
-            LANA_HOST_FFI_LOAD => self.host_ffi_load(arguments, out),
-            LANA_HOST_FFI_CALL => self.host_ffi_call(arguments, out),
             LANA_HOST_HTTP_GET => self.host_http_get(arguments, out),
             LANA_HOST_HTTP_POST => self.host_http_post(arguments, out),
             LANA_HOST_SOCKET_CONNECT => self.host_socket_connect(arguments, out),
@@ -17494,124 +17177,6 @@ impl<'a> Vm<'a> {
                 error
             }
         }
-    }
-
-    /// `ffi_declare(signature) -> index` (docs/authority/SPEC.md FFI contract): parse a C-style signature
-    /// and store it in the per-VM table, returning its index. Pure: no
-    /// capability is required to declare a signature.
-    fn host_ffi_declare(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
-        if arguments.len() != 1 {
-            return LanaError::Type;
-        }
-        let ValueKind::String(sig) = &arguments[0].kind else {
-            return LanaError::Type;
-        };
-        if parse_ffi_signature(sig).is_none() {
-            return LanaError::External;
-        }
-        let index = self.ffi_sigs.len();
-        self.ffi_sigs.push(sig.to_string());
-        *out = Value::number(index as f64);
-        LanaError::Ok
-    }
-
-    /// `ffi_load(path)` (docs/authority/SPEC.md FFI contract): dlopen a shared library. Requires the `ffi`
-    /// capability; denial is `LANA_ERR_EXTERNAL`.
-    fn host_ffi_load(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
-        if arguments.len() != 1 {
-            return LanaError::Type;
-        }
-        let ValueKind::String(path) = &arguments[0].kind else {
-            return LanaError::Type;
-        };
-        if !self.has_named_capability("ffi") {
-            return LanaError::External;
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (path, out);
-            return LanaError::UnsupportedOperation;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        match unsafe { libloading::Library::new(path.as_ref()) } {
-            Ok(lib) => {
-                self.ffi_lib = Some(lib);
-                *out = Value::null();
-                LanaError::Ok
-            }
-            Err(_) => LanaError::External,
-        }
-    }
-
-    /// `ffi_call(lib, fn, args) -> Result<T, E>` (docs/authority/SPEC.md FFI contract): invoke a declared
-    /// symbol. Requires the `ffi` capability. Returns a `{"ok": ...}` /
-    /// `{"error": ...}` map; capability denial is `LANA_ERR_EXTERNAL`.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn host_ffi_call(&mut self, arguments: &[Value], out: &mut Value) -> LanaError {
-        if arguments.len() != 3 {
-            return LanaError::Type;
-        }
-        let ValueKind::Number(_lib) = &arguments[0].kind else {
-            return LanaError::Type;
-        };
-        let ValueKind::Number(fn_index) = &arguments[1].kind else {
-            return LanaError::Type;
-        };
-        let ValueKind::Array(args) = &arguments[2].kind else {
-            return LanaError::Type;
-        };
-        if !self.has_named_capability("ffi") {
-            return LanaError::External;
-        }
-        let index = *fn_index as usize;
-        if index >= self.ffi_sigs.len() {
-            return LanaError::External;
-        }
-        let sig = match parse_ffi_signature(&self.ffi_sigs[index]) {
-            Some(sig) => sig,
-            None => return LanaError::External,
-        };
-        let arg_values: Vec<Value> = args.lock().unwrap().items.to_vec();
-        /* Validate the argument types before the library check so a bad
-         * argument is reported as a Result error even with no library loaded
-         * (deterministic across both VMs). */
-        if !ffi_validate_args(&sig, &arg_values) {
-            let e = Value::string(Arc::from("type"));
-            return self.ffi_result_map("error", &e, out);
-        }
-        let lib = match self.ffi_lib.as_ref() {
-            Some(lib) => lib,
-            None => return LanaError::InvalidState,
-        };
-        match ffi_call_impl(lib, &sig, &arg_values) {
-            Ok(value) => self.ffi_result_map("ok", &value, out),
-            Err(FfiError::Type) => {
-                let e = Value::string(Arc::from("type"));
-                self.ffi_result_map("error", &e, out)
-            }
-            Err(FfiError::External) => {
-                let e = Value::string(Arc::from("external"));
-                self.ffi_result_map("error", &e, out)
-            }
-        }
-    }
-
-    /// `wasm32` has no dynamic library loading, so `ffi_call` is unsupported.
-    #[cfg(target_arch = "wasm32")]
-    fn host_ffi_call(&mut self, _arguments: &[Value], _out: &mut Value) -> LanaError {
-        LanaError::UnsupportedOperation
-    }
-
-    fn ffi_result_map(&self, key: &str, value: &Value, out: &mut Value) -> LanaError {
-        let mut map = match Map::new(&self.heap, 1) {
-            Ok(map) => map,
-            Err(error) => return error,
-        };
-        if map.set(Arc::from(key), value.clone(), false).is_err() {
-            return LanaError::Oom;
-        }
-        *out = Value::map(Arc::new(Mutex::new(map)));
-        LanaError::Ok
     }
 
     /// docs/authority/SPEC.md network contract networking: error result `[false, reason]`, mirroring the
@@ -25387,6 +24952,31 @@ mod tests {
     }
 
     #[test]
+    fn retired_host_calls_load_and_fail_unsupported() {
+        // D065: the IDs stay assemblable and verifiable; every call fails.
+        for name in [
+            "tensor_alloc",
+            "tensor_add",
+            "tensor_sub",
+            "tensor_mul",
+            "tensor_div",
+            "store_get_at",
+            "store_snapshot",
+            "store_commit_if",
+            "adapter_load",
+            "adapter_fetch",
+            "ffi_declare",
+            "ffi_load",
+            "ffi_call",
+        ] {
+            let (error, _) = run_chunk(&format!("HOST_CALL {name} R0 0 R1\nRETURN R1\n"));
+            assert_eq!(error, LanaError::UnsupportedOperation, "{name}");
+        }
+        let (error, _) = run_chunk("HOST_CALL gpu_matmul R0 0 R1\nRETURN R1\n");
+        assert_eq!(error, LanaError::Capability);
+    }
+
+    #[test]
     fn suspended_frames_cover_reserved_slots_and_resume_registers() {
         for (version, opcode) in [(3, "GENERATOR"), (4, "ASYNC")] {
             let chunk = assembler::assemble(&format!(".version {version}\n.function main 0 3\nLOAD_CONST R0 7\n{opcode} helper R0 1 R1\nHALT\n.function helper 1 1\nRETURN R0\n")).unwrap();
@@ -27114,63 +26704,5 @@ mod tests {
         // dtype(t) on a non-tensor -> LANA_ERR_TYPE.
         let (error, _) = run_chunk("LOAD_CONST R0 42\nHOST_CALL tensor_dtype R0 1 R1\nRETURN R1\n");
         assert_eq!(error, LanaError::Type);
-    }
-
-    #[test]
-    fn ffi_declare_parses_signature() {
-        // "double add(double, double)" -> handle 0.
-        let (error, result) = run_chunk(
-            "LOAD_STRING R0 646f75626c652061646428646f75626c652c20646f75626c6529\n\
-             HOST_CALL ffi_declare R0 1 R1\nRETURN R1\n",
-        );
-        assert_eq!(error, LanaError::Ok);
-        assert_eq!(result, "0");
-
-        // C's `(void)` means no arguments, not one void argument.
-        let (error, result) = run_chunk(
-            "LOAD_STRING R0 766f6964206e6f6f7028766f696429\n\
-             HOST_CALL ffi_declare R0 1 R1\nRETURN R1\n",
-        );
-        assert_eq!(error, LanaError::Ok);
-        assert_eq!(result, "0");
-    }
-
-    #[test]
-    fn ffi_declare_rejects_bad_signature() {
-        // Malformed signature -> LANA_ERR_EXTERNAL.
-        let (error, _) = run_chunk(
-            "LOAD_STRING R0 6e6f742d612d7369676e6174757265\n\
-             HOST_CALL ffi_declare R0 1 R1\nRETURN R1\n",
-        );
-        assert_eq!(error, LanaError::External);
-    }
-
-    #[test]
-    fn ffi_call_capability_denial() {
-        // No `ffi` capability -> LANA_ERR_EXTERNAL.
-        let (error, _) = run_chunk(
-            "LOAD_CONST R0 0\nLOAD_CONST R1 0\nLOAD_CONST R2 2\nLOAD_CONST R3 3\n\
-             ARRAY_NEW R4 R2 2\nLOAD_CONST R5 1\nARRAY_SET R4 R5 R3\nMOVE R2 R4\n\
-             HOST_CALL ffi_call R0 3 R6\nRETURN R6\n",
-        );
-        assert_eq!(error, LanaError::External);
-    }
-
-    #[test]
-    fn ffi_call_type_rejection() {
-        // With the `ffi` capability, a map argument is rejected as a Result
-        // error before any library is loaded.
-        let (error, result) = run_chunk(
-            "LOAD_CONST R0 ffi\nHOST_CALL shared_information R0 1 R1\n\
-             LOAD_CONST R2 use\nHOST_CALL grant R1 2 R3\n\
-             LOAD_STRING R4 646f75626c652061646428646f75626c652c20646f75626c6529\n\
-             HOST_CALL ffi_declare R4 1 R5\n\
-             LOAD_CONST R6 k\nLOAD_CONST R7 1\nHOST_CALL map_new R6 2 R8\n\
-             ARRAY_NEW R9 R8 2\nLOAD_CONST R10 1\nLOAD_CONST R11 2\nARRAY_SET R9 R10 R11\n\
-             LOAD_CONST R0 0\nLOAD_CONST R1 0\nMOVE R2 R9\n\
-             HOST_CALL ffi_call R0 3 R12\nRETURN R12\n",
-        );
-        assert_eq!(error, LanaError::Ok);
-        assert_eq!(result, "{\"error\": type}");
     }
 }
