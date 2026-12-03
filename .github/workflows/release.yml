@@ -24,6 +24,7 @@ jobs:
       - name: Cargo build and regression tests
         run: |
           python3 tools/build.py build
+          PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install numpy # test-only reference for the qwen/moe cases
           python3 tests/run.py --no-build
           target/lana/bin/lana version | grep -F "Lana ${EXPECTED_VERSION} (LABC v2,"
           git diff --check

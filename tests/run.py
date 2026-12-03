@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from build import build, DEFAULT
 import workflows
+from gpu import GPU
 
 
 def check_result(case, result):
@@ -21,6 +22,9 @@ def check_result(case, result):
         raise AssertionError(f"process terminated by signal {-result.returncode}")
     if (result.returncode != 0) != case.get("expect_failure", False):
         raise AssertionError(f"unexpected exit {result.returncode}")
+    # A GPU-only case may skip only where no GPU backend exists; on a GPU machine the skip is a failure.
+    if not GPU and "gpu_skip" in case and case["gpu_skip"] in result.stdout:
+        return
     for pattern in case.get("contains", []):
         if re.search(pattern, result.stdout) is None:
             raise AssertionError(f"missing output pattern {pattern!r}")
