@@ -51,7 +51,7 @@ jobs:
 
   macos:
     name: Release gates (macOS universal)
-    runs-on: macos-14
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -87,7 +87,7 @@ jobs:
   verify-macos-artifact:
     name: Verify macOS release artifact
     needs: macos
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Verify tag and version
