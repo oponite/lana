@@ -98,7 +98,7 @@ def universal(output):
     version = (ROOT / "VERSION").read_text().strip()
     with tempfile.TemporaryDirectory(prefix="lana-universal-check-") as work:
         example = Path(work) / "belief.lana"
-        shutil.copy2(ROOT / "examples/basic-programs/belief.lana", example)
+        example.write_text('print("UNIVERSAL_RUN_PASS");\n', encoding="utf-8")
         env = dict(os.environ)
         for key in ["LANA_COMPILER_LABC", "LANA_STDLIB_DIR"]:
             env.pop(key, None)

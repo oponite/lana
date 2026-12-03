@@ -1,14 +1,9 @@
 //! Lana runtime (phase 2 of the Rust runtime boundary).
 //!
-//! Host calls, hardware adapters, and the durable pipeline (store, policy,
-//! ledger, claims, effects) live here. Hardware adapters are isolated behind
-//! the explicit C adapter ABI and are never an implicit dependency of the
-//! portable core.
+//! Host calls and the durable pipeline (store, policy, ledger) live here.
 
-pub mod adapters;
 #[doc(hidden)]
 pub mod atomic_file;
-pub mod claims;
 pub mod codec;
 pub mod data;
 pub mod dataset_identity;
@@ -17,7 +12,6 @@ mod dataset_source_codec;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dataset_sqlite;
 pub mod document_extract;
-pub mod effects;
 pub mod execution;
 pub mod future_messages;
 pub mod host_calls;
@@ -27,7 +21,6 @@ pub mod live;
 pub mod policy;
 pub mod rules;
 pub mod sha256;
-pub mod state_codec;
 pub mod store;
 pub mod trees;
 

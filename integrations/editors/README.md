@@ -2,10 +2,10 @@
 
 The [VS Code extension](vscode/README.md) and [Neovim plugin](neovim/README.md)
 connect to the language server in the Lana executable.
-Both adapters accept Lana 3.x or 4.x reporting LABC v2–v6.
+Both adapters accept Lana 3.0 or later reporting LABC v2–v6.
 Features depend on the selected executable.
 
-The current Lana 4.1 server provides these features:
+The Lana language server provides these features:
 
 - Diagnostics for saved files and unsaved buffers
 - Hover information and completion

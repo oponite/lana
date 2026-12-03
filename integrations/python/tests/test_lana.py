@@ -5,7 +5,15 @@ import subprocess
 
 import pytest
 
-from lana_integrations.lana import Lana, LanaResult, UNRESOLVED_MARKER
+from lana_integrations.lana import Lana, LanaResult, UNRESOLVED_MARKER, _has_worker
+
+
+def test_worker_versions_are_ranges_not_prefixes() -> None:
+    assert not _has_worker("3.0.2")
+    assert _has_worker("4.0.0") and not _has_worker("4.0.0", live=True)
+    assert _has_worker("4.3.0", live=True)
+    assert _has_worker("5.0.0", live=True)
+    assert _has_worker("10.2.0", live=True)
 
 
 def test_run_round_trip_via_subprocess(fake_lana: Path, program: Path) -> None:

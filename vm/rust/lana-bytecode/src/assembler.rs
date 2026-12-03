@@ -257,6 +257,19 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "document_extract",
     "snapshot",
     "live_register",
+    "dataset_values",
+    "gptq_matmul",
+    "concat",
+    "rope",
+    "attention",
+    "topk",
+    "read_tensor",
+    "rms_norm",
+    "silu_mul",
+    "tensor_cache",
+    "cache_get",
+    "safetensors_index",
+    "affine_matmul",
 ];
 
 struct Label {

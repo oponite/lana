@@ -1,0 +1,14 @@
+// Dead arrays hold tensors until a cycle collection. With live memory near the limit, a tensor
+// host call (concat) or tensor arithmetic that would exceed it collects first instead of refusing.
+let held = zeros([12, 1024, 1024]);
+let kv = zeros([1, 1024]);
+let step = 0;
+while (step < 400) {
+    let next = concat(kv, zeros([1, 1024]), 0);
+    let scaled = next * 2;
+    let dead = [kv, next, scaled];
+    kv = next;
+    step = step + 1;
+}
+print(shape(kv));
+print("GC_TENSOR_PRESSURE_PASS");

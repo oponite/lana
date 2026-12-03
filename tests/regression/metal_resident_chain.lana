@@ -1,0 +1,7 @@
+let admin = capability("gpu");
+let token = grant(admin, "use");
+let a = to_device(tensor([[1, -2, 3], [-1, 2, -3]], dtype: "f32"), "gpu", token);
+let b = to_device(tensor([[1, 0], [0, 1], [1, 1]], dtype: "f32"), "gpu", token);
+let c = to_device(tensor([[2], [3]], dtype: "f32"), "gpu", token);
+let output = to_cpu(matmul(relu(matmul(a, b)), c));
+print(output);

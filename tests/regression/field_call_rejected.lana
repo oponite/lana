@@ -1,0 +1,3 @@
+// A field name called as a function is a compile error that names the field form.
+fn model(p, x) { return sum(p * x); }
+print(params(model));

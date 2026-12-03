@@ -10,10 +10,10 @@ name = "lana_store_probe"
 path = "../../../tests/conformance/durable/store_probe.rs"
 
 [features]
-# LIP-019 TLS client verification. On by default for native; the wasm
+# docs/authority/SPEC.md network contract TLS client verification. On by default for native; the wasm
 # targets (lana-wasm / lana-wasm-wasi) build this crate with
 # default-features = false so rustls/ring never enter the wasm graph
-# (https fails cleanly with an unsupported/verify error at the LIP-025
+# (https fails cleanly with an unsupported/verify error at the docs/authority/SPEC.md WebAssembly contract
 # boundary rather than failing to compile).
 default = ["net-tls"]
 net-tls = ["lana-vm/net-tls"]
@@ -22,7 +22,6 @@ publication-fault-injection = []
 [dependencies]
 lana-bytecode = { workspace = true }
 lana-vm = { workspace = true, default-features = false }
-ed25519-compact = { version = "2.4.2", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["float_roundtrip"] }
 

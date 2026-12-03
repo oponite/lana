@@ -21,7 +21,7 @@ The adapters select an executable in this order:
 3. The `lana` command on `PATH`.
 
 The adapter runs `lana version` before use.
-It accepts Lana 3.x or 4.x reporting LABC v2–v6.
+It accepts Lana 3.0 or later reporting LABC v2–v6.
 `BridgeRunner.version` contains the Lana version string.
 `BridgeRunner.labc_version` contains the reported LABC version as an integer.
 That reported version does not describe the full loader compatibility range.
@@ -68,13 +68,13 @@ with Lana() as lana:
 `run_labc()` requires Lana 4.x. Source and bytecode programs both use the
 request/response file convention described in the next section.
 
-Lana 4.1 also retains an explicitly registered Information graph in the
+Since 4.1, Lana also retains an explicitly registered Information graph in the
 worker. The handle is valid only while the `Lana` object keeps that worker
 open:
 
 ```python
 with Lana() as lana:
-    started = lana.start_live("examples/live.lana")
+    started = lana.start_live("path/to/live-program.lana")
     assert started.ok, started.error
     handle = started.value["handle"]
     result = lana.observe_live(handle, "source", {"possibility": [2, 3]})
@@ -113,7 +113,7 @@ The command returns exit code 0 for success and 1 for a bridge error.
 It prints a schema-1 JSON envelope:
 
 ```json
-{"schema":1,"ok":true,"result":{"message":"hello"},"stdout":"","stderr":"","execution":{"elapsed_seconds":0.1,"lana_version":"4.1.0"}}
+{"schema":1,"ok":true,"result":{"message":"hello"},"stdout":"","stderr":"","execution":{"elapsed_seconds":0.1,"lana_version":"4.3.0"}}
 ```
 
 Execution metadata varies by backend. Errors have `ok: false`, a `phase`, and
@@ -200,7 +200,7 @@ By default, the server exposes only `lana_version`.
 Add `--allow-run` to expose `lana_run`.
 This lets the client run any Lana program under `--root` with your
 permissions; enable it only for clients you trust with a shell
-(see [SECURITY.md](../../SECURITY.md)).
+(see [SECURITY.md](../../docs/SECURITY.md)).
 
 The run tool accepts a program path, JSON `input`, and the execution controls.
 

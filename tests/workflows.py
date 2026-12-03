@@ -104,6 +104,7 @@ def run(name, cli, compiler, work, env):
         with (project / "lana.toml").open('a') as file:
             file.write('dep = "../project-workflow-dep"\n')
         assert (project / "src/belief.lana").is_file()
+        assert 'name = "project-workflow"' in (project / "lana.toml").read_text()
         assert 'import "./belief.lana" as belief' in (project / "src/main.lana").read_text()
         assert 'import "../src/belief.lana" as belief' in (project / "tests/main_test.lana").read_text()
         for command in ["build", "test", "run", "doc", "fmt"]:

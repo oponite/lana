@@ -18,22 +18,20 @@ use lana_bytecode::LanaError;
 use lana_vm::value::{Array, Dataset, DatasetOp, Map, Value, ValueKind};
 use lana_vm::Vm;
 use lana_vm::{
-    LANA_HOST_ADAPTER_FETCH, LANA_HOST_ADAPTER_LOAD, LANA_HOST_DATASET_APPLY,
-    LANA_HOST_DATASET_EVIDENCE, LANA_HOST_DATASET_EXCLUSIONS, LANA_HOST_DATASET_QUERY,
-    LANA_HOST_DATASET_SNAPSHOT, LANA_HOST_DATASET_SOURCE, LANA_HOST_DATASET_SQLITE,
-    LANA_HOST_DOCUMENT_EXTRACT, LANA_HOST_EXECUTION_AUTHORIZE, LANA_HOST_EXECUTION_CAPABILITY,
-    LANA_HOST_EXECUTION_EXECUTE, LANA_HOST_FUTURE_MESSAGE, LANA_HOST_LEDGER_APPEND,
-    LANA_HOST_LEDGER_QUERY, LANA_HOST_POLICY_EVALUATE, LANA_HOST_POLICY_STORE_DECISION,
-    LANA_HOST_RULES_ADD_COUNTEREXAMPLE, LANA_HOST_RULES_INSPECT, LANA_HOST_RULES_LEARN,
-    LANA_HOST_RULES_PREDICT, LANA_HOST_RULES_ROLLBACK, LANA_HOST_RULES_SAVE,
-    LANA_HOST_STORE_COMMIT, LANA_HOST_STORE_COMMIT_IF, LANA_HOST_STORE_CURRENT_REVISION,
-    LANA_HOST_STORE_DELETE, LANA_HOST_STORE_GET, LANA_HOST_STORE_GET_AT, LANA_HOST_STORE_OPEN,
-    LANA_HOST_STORE_PUT, LANA_HOST_STORE_SCAN, LANA_HOST_STORE_SNAPSHOT, LANA_HOST_TREES_EXPLAIN,
+    LANA_HOST_DATASET_APPLY, LANA_HOST_DATASET_EVIDENCE, LANA_HOST_DATASET_EXCLUSIONS,
+    LANA_HOST_DATASET_QUERY, LANA_HOST_DATASET_SNAPSHOT, LANA_HOST_DATASET_SOURCE,
+    LANA_HOST_DATASET_SQLITE, LANA_HOST_DATASET_VALUES, LANA_HOST_DOCUMENT_EXTRACT,
+    LANA_HOST_EXECUTION_AUTHORIZE, LANA_HOST_EXECUTION_CAPABILITY, LANA_HOST_EXECUTION_EXECUTE,
+    LANA_HOST_FUTURE_MESSAGE, LANA_HOST_LEDGER_APPEND, LANA_HOST_LEDGER_QUERY,
+    LANA_HOST_POLICY_EVALUATE, LANA_HOST_POLICY_STORE_DECISION, LANA_HOST_RULES_ADD_COUNTEREXAMPLE,
+    LANA_HOST_RULES_INSPECT, LANA_HOST_RULES_LEARN, LANA_HOST_RULES_PREDICT,
+    LANA_HOST_RULES_ROLLBACK, LANA_HOST_RULES_SAVE, LANA_HOST_STORE_COMMIT,
+    LANA_HOST_STORE_CURRENT_REVISION, LANA_HOST_STORE_DELETE, LANA_HOST_STORE_GET,
+    LANA_HOST_STORE_OPEN, LANA_HOST_STORE_PUT, LANA_HOST_STORE_SCAN, LANA_HOST_TREES_EXPLAIN,
     LANA_HOST_TREES_FIT, LANA_HOST_TREES_LOAD, LANA_HOST_TREES_PREDICT, LANA_HOST_TREES_SAVE,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::adapters::{self, Adapter, AdapterKind, AdapterOptions};
 use crate::dataset_identity::DatasetIdentity;
 use crate::dataset_snapshot::DatasetSnapshot;
 use crate::execution::{self, Authorization, CurlTransport, ExecutionCapability};
@@ -139,7 +137,6 @@ pub struct StoreHost {
     bound_queries: HashMap<String, DatasetQueryRecord>,
     source_relationships: crate::dataset_source_codec::Registry,
     chunk_bytes: Option<Vec<u8>>,
-    adapter: Option<Adapter>,
     heap: lana_vm::heap::Heap,
     execution: Option<(Arc<lana_vm::value::CapabilityToken>, ExecutionCapability)>,
     execution_credential: Option<Arc<str>>,
@@ -166,7 +163,6 @@ impl StoreHost {
             store: None,
             bound_queries: HashMap::new(),
             chunk_bytes: None,
-            adapter: None,
             heap,
             execution: None,
             execution_credential: None,
@@ -421,11 +417,6 @@ impl StoreHost {
             LANA_HOST_STORE_COMMIT => self.store_commit(args, out),
             LANA_HOST_STORE_SCAN => self.store_scan(args, out),
             LANA_HOST_STORE_CURRENT_REVISION => self.store_current_revision(args, out),
-            LANA_HOST_STORE_GET_AT => self.store_get_at(args, out),
-            LANA_HOST_STORE_SNAPSHOT => self.store_snapshot(args, out),
-            LANA_HOST_STORE_COMMIT_IF => self.store_commit_if(args, out),
-            LANA_HOST_ADAPTER_LOAD => self.adapter_load(args, out),
-            LANA_HOST_ADAPTER_FETCH => self.adapter_fetch(args, out),
             LANA_HOST_POLICY_EVALUATE => self.policy_evaluate(args, out),
             LANA_HOST_POLICY_STORE_DECISION => self.policy_store_decision(args, out),
             LANA_HOST_LEDGER_APPEND => self.ledger_append(args, out),
@@ -438,6 +429,27 @@ impl StoreHost {
             LANA_HOST_DATASET_QUERY => self.dataset_query(vm, args, out),
             LANA_HOST_DATASET_APPLY => self.dataset_apply(vm, args, out),
             LANA_HOST_DATASET_SNAPSHOT => self.dataset_snapshot(args, out),
+            LANA_HOST_DATASET_VALUES => {
+                let result = match args {
+                    [snapshot] => DatasetSnapshot::from_value(snapshot)
+                        .and_then(|snapshot| snapshot.native_rows(vm))
+                        .map_err(|error| {
+                            if error == LanaError::Schema {
+                                LanaError::Corruption
+                            } else {
+                                error
+                            }
+                        }),
+                    _ => Err(LanaError::Type),
+                };
+                match result {
+                    Ok(value) => {
+                        *out = value;
+                        LanaError::Ok
+                    }
+                    Err(error) => error,
+                }
+            }
             LANA_HOST_DATASET_EVIDENCE => self.dataset_evidence(args, out),
             LANA_HOST_DATASET_EXCLUSIONS => self.dataset_exclusions(args, out),
             LANA_HOST_DOCUMENT_EXTRACT => self.document_extract(args, out),
@@ -1770,81 +1782,6 @@ impl StoreHost {
         }
     }
 
-    fn store_get_at(&mut self, args: &[Value], out: &mut Value) -> LanaError {
-        if args.len() != 2 {
-            return LanaError::Type;
-        }
-        let ValueKind::Number(revision) = &args[0].kind else {
-            return LanaError::Type;
-        };
-        let ValueKind::String(key) = &args[1].kind else {
-            return LanaError::Type;
-        };
-        let store = match self.store.as_ref() {
-            Some(store) => store,
-            None => return LanaError::InvalidState,
-        };
-        let revision = match number_as_u64(*revision) {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        match store::store_get_at(store, revision, key) {
-            Ok(value) => {
-                *out = value;
-                LanaError::Ok
-            }
-            Err(e) => e,
-        }
-    }
-
-    fn store_snapshot(&mut self, args: &[Value], out: &mut Value) -> LanaError {
-        if !args.is_empty() {
-            return LanaError::Type;
-        }
-        let store = match self.store.as_mut() {
-            Some(store) => store,
-            None => return LanaError::InvalidState,
-        };
-        match store::store_snapshot(store) {
-            Ok((value, _info)) => {
-                *out = value;
-                LanaError::Ok
-            }
-            Err(e) => e,
-        }
-    }
-
-    fn store_commit_if(&mut self, args: &[Value], out: &mut Value) -> LanaError {
-        if args.len() != 1 {
-            return LanaError::Type;
-        }
-        let ValueKind::Number(base_rev) = &args[0].kind else {
-            return LanaError::Type;
-        };
-        let store = match self.store.as_mut() {
-            Some(store) => store,
-            None => return LanaError::InvalidState,
-        };
-        let current = match store::store_current_revision(store) {
-            Ok(info) => info,
-            Err(e) => return e,
-        };
-        let base_rev = match number_as_u64(*base_rev) {
-            Ok(value) => value,
-            Err(error) => return error,
-        };
-        if current.revision_id != base_rev {
-            return LanaError::Conflict;
-        }
-        match store::store_commit(store) {
-            Ok(info) => {
-                *out = Value::number(info.revision_id as f64);
-                LanaError::Ok
-            }
-            Err(e) => e,
-        }
-    }
-
     fn rules_save(&mut self, vm: &mut Vm, args: &[Value], out: &mut Value) -> LanaError {
         let [Value {
             kind: ValueKind::Null,
@@ -2373,60 +2310,6 @@ impl StoreHost {
                 LanaError::Ok
             }
             Err(error) => error,
-        }
-    }
-
-    fn adapter_load(&mut self, args: &[Value], out: &mut Value) -> LanaError {
-        if args.len() != 2 {
-            return LanaError::Type;
-        }
-        let ValueKind::Number(kind) = &args[0].kind else {
-            return LanaError::Type;
-        };
-        let ValueKind::String(config) = &args[1].kind else {
-            return LanaError::Type;
-        };
-        if !kind.is_finite() || *kind < 0.0 || *kind > 3.0 || kind.fract() != 0.0 {
-            return LanaError::UnsupportedOperation;
-        }
-        let options = AdapterOptions {
-            schema_version: 1,
-            kind: match *kind as u32 {
-                0 => AdapterKind::Json,
-                1 => AdapterKind::Csv,
-                2 => AdapterKind::Sqlite,
-                3 => AdapterKind::HttpJson,
-                _ => return LanaError::UnsupportedOperation,
-            },
-            config: Some(config.clone()),
-        };
-        match adapters::adapter_load(&options) {
-            Ok(adapter) => {
-                self.adapter = Some(adapter);
-                *out = Value::null();
-                LanaError::Ok
-            }
-            Err(e) => e,
-        }
-    }
-
-    fn adapter_fetch(&mut self, args: &[Value], out: &mut Value) -> LanaError {
-        if args.len() != 1 {
-            return LanaError::Type;
-        }
-        let ValueKind::String(query) = &args[0].kind else {
-            return LanaError::Type;
-        };
-        let adapter = match self.adapter.as_ref() {
-            Some(adapter) => adapter,
-            None => return LanaError::InvalidState,
-        };
-        match adapters::adapter_fetch(adapter, query) {
-            Ok(value) => {
-                *out = value;
-                LanaError::Ok
-            }
-            Err(e) => e,
         }
     }
 
@@ -4202,131 +4085,6 @@ mod tests {
         assert_eq!(code, LanaError::NotFound);
 
         let _ = std::fs::remove_dir_all(&path);
-    }
-
-    #[test]
-    fn store_mvcc_get_at_and_snapshot() {
-        let path = temp_store("mvcc");
-        let mut host = StoreHost::new();
-        let (code, _) = dispatch(&mut host, LANA_HOST_STORE_OPEN, &[string(&path)]);
-        assert_eq!(code, LanaError::Ok);
-
-        // Rev 1: k = 1.
-        let (code, _) = dispatch(&mut host, LANA_HOST_STORE_PUT, &[string("k"), number(1.0)]);
-        assert_eq!(code, LanaError::Ok);
-        let (code, out) = dispatch(&mut host, LANA_HOST_STORE_COMMIT, &[]);
-        assert_eq!(code, LanaError::Ok);
-        assert_eq!(out.as_number(), 1.0);
-
-        // Rev 2: k = 2.
-        let (code, _) = dispatch(&mut host, LANA_HOST_STORE_PUT, &[string("k"), number(2.0)]);
-        assert_eq!(code, LanaError::Ok);
-        let (code, out) = dispatch(&mut host, LANA_HOST_STORE_COMMIT, &[]);
-        assert_eq!(code, LanaError::Ok);
-        assert_eq!(out.as_number(), 2.0);
-
-        // Point-in-time read at rev 1 sees the first value.
-        let (code, out) = dispatch(
-            &mut host,
-            LANA_HOST_STORE_GET_AT,
-            &[number(1.0), string("k")],
-        );
-        assert_eq!(code, LanaError::Ok);
-        assert_eq!(out.as_number(), 1.0);
-
-        // Snapshot reflects the current (rev 2) state.
-        let (code, out) = dispatch(&mut host, LANA_HOST_STORE_SNAPSHOT, &[]);
-        assert_eq!(code, LanaError::Ok);
-        let ValueKind::Map(map) = &out.kind else {
-            panic!("expected map")
-        };
-        let map = map.lock().unwrap();
-        assert_eq!(map.get("k").unwrap().as_number(), 2.0);
-
-        let _ = std::fs::remove_dir_all(&path);
-    }
-
-    #[test]
-    fn store_commit_if_optimistic() {
-        let path = temp_store("commit_if");
-        let mut host = StoreHost::new();
-        let (code, _) = dispatch(&mut host, LANA_HOST_STORE_OPEN, &[string(&path)]);
-        assert_eq!(code, LanaError::Ok);
-
-        // Commit against the current base (rev 0) succeeds.
-        let (code, _) = dispatch(&mut host, LANA_HOST_STORE_PUT, &[string("k"), number(1.0)]);
-        assert_eq!(code, LanaError::Ok);
-        let (code, out) = dispatch(&mut host, LANA_HOST_STORE_COMMIT_IF, &[number(0.0)]);
-        assert_eq!(code, LanaError::Ok);
-        assert_eq!(out.as_number(), 1.0);
-
-        // A stale base (rev 0 again) now conflicts.
-        let (code, _) = dispatch(&mut host, LANA_HOST_STORE_PUT, &[string("k"), number(2.0)]);
-        assert_eq!(code, LanaError::Ok);
-        let (code, _) = dispatch(&mut host, LANA_HOST_STORE_COMMIT_IF, &[number(0.0)]);
-        assert_eq!(code, LanaError::Conflict);
-
-        let _ = std::fs::remove_dir_all(&path);
-    }
-
-    #[test]
-    fn adapter_json_fetch() {
-        let mut host = StoreHost::new();
-        let (code, _) = dispatch(
-            &mut host,
-            LANA_HOST_ADAPTER_LOAD,
-            &[number(0.0), string("{}")],
-        );
-        assert_eq!(code, LanaError::Ok);
-
-        let (code, out) = dispatch(&mut host, LANA_HOST_ADAPTER_FETCH, &[string("[{\"a\":1}]")]);
-        assert_eq!(code, LanaError::Ok);
-        let ValueKind::Array(array) = &out.kind else {
-            panic!("expected array")
-        };
-        assert_eq!(array.lock().unwrap().items().len(), 1);
-        let (code, _) = dispatch(
-            &mut host,
-            LANA_HOST_ADAPTER_LOAD,
-            &[number(2.5), string("")],
-        );
-        assert_eq!(code, LanaError::UnsupportedOperation);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn adapter_sqlite_reaches_host_call() {
-        let path = std::env::temp_dir().join(format!("lana-host-sqlite-{}.db", std::process::id()));
-        let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute_batch("CREATE TABLE evidence(p REAL); INSERT INTO evidence VALUES (0.8);")
-            .unwrap();
-        drop(db);
-        let mut host = StoreHost::new();
-        let (code, _) = dispatch(
-            &mut host,
-            LANA_HOST_ADAPTER_LOAD,
-            &[number(2.0), string(path.to_str().unwrap())],
-        );
-        assert_eq!(code, LanaError::Ok);
-        let (code, out) = dispatch(
-            &mut host,
-            LANA_HOST_ADAPTER_FETCH,
-            &[string("SELECT p FROM evidence")],
-        );
-        assert_eq!(code, LanaError::Ok);
-        let ValueKind::Map(map) = out.kind else {
-            panic!("expected map")
-        };
-        assert_eq!(map.lock().unwrap().get("p").unwrap().as_number(), 0.8);
-        drop(host);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn adapter_fetch_without_load_is_invalid_state() {
-        let mut host = StoreHost::new();
-        let (code, _) = dispatch(&mut host, LANA_HOST_ADAPTER_FETCH, &[string("[]")]);
-        assert_eq!(code, LanaError::InvalidState);
     }
 
     #[test]

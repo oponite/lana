@@ -24,13 +24,13 @@ function M.setup(options)
         callback = function(event)
             if not compatibility_checked then
                 local output = vim.fn.system({ command[1], "version" })
-                compatible = vim.v.shell_error == 0
-                    and output:match("^Lana [34]%.%d+%.%d+ %(LABC v[2-6],") ~= nil
+                local major = output:match("^Lana (%d+)%.%d+%.%d+ %(LABC v[2-6],")
+                compatible = vim.v.shell_error == 0 and major ~= nil and tonumber(major) >= 3
                 compatibility_checked = true
             end
             if not compatible then
                 vim.notify(
-                    "Lana integration requires Lana 3.x or 4.x with LABC v2-v6: "
+                    "Lana integration requires Lana 3.0 or later with LABC v2-v6: "
                         .. command[1],
                     vim.log.levels.ERROR
                 )

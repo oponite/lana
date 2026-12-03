@@ -17,7 +17,8 @@ function compatibleVersion(command: string): string | undefined {
     return undefined;
   }
   const output = completed.stdout.trim();
-  return /^Lana [34]\.\d+\.\d+ \(LABC v[2-6],/.test(output) ? output : undefined;
+  const match = /^Lana (\d+)\.\d+\.\d+ \(LABC v[2-6],/.exec(output);
+  return match && Number(match[1]) >= 3 ? output : undefined;
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -25,7 +26,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const command = configuration.get<string>("server.path", "lana");
   if (!compatibleVersion(command)) {
     const action = await vscode.window.showErrorMessage(
-      `Lana Language Support requires Lana 3.x or 4.x with supported LABC. Could not use: ${command}`,
+      `Lana Language Support requires Lana 3.0 or later with LABC v2-v6. Could not use: ${command}`,
       "Open Settings",
     );
     if (action === "Open Settings") {

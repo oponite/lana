@@ -1,0 +1,19 @@
+// Tensor-number and number-number arithmetic stay on the autodiff tape.
+fn near(x, y) { let d = x - y; if (d < 0.0) { d = 0.0 - d; } return d < 0.000000001; }
+fn check(g, a, b, label) { assert(near(g[0], a), label); assert(near(g[1], b), label); }
+fn times_two(w) { return sum(w * 2.0); }
+fn two_times_sq(w) { return sum(2.0 * w * w); }
+fn left_ops(w) { return sum(1.0 - w) + sum(3.0 / w); }
+fn half_sum(w) { return sum(w * w) * 0.5; }
+fn two_sums(w) { return sum(w) + sum(w * w); }
+fn squared(w) { let s = sum(w) - 1.0; return s * s; }
+fn negated(w) { return -sum(w * w); }
+let w = tensor([0.5, -2.0]);
+check(grad(times_two, w), 2.0, 2.0, "tensor * number");
+check(grad(two_times_sq, w), 2.0, -8.0, "number * tensor");
+check(grad(left_ops, w), -13.0, -1.75, "number - tensor and number / tensor");
+check(grad(half_sum, w), 0.5, -2.0, "sum(...) * number");
+check(grad(two_sums, w), 2.0, -3.0, "sum + sum");
+check(grad(squared, w), -5.0, -5.0, "(sum - 1)^2");
+check(grad(negated, w), -1.0, 4.0, "-sum");
+print("AUTODIFF_SCALAR_PASS");

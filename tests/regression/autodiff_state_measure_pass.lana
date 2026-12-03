@@ -1,0 +1,10 @@
+// measure_with on a STATE tensor is the differentiable measurement path.
+// d/drho of sum_i c_i Tr(Phi(rho) E_i): directional derivatives are 0 along
+// diag(1, -1) and 2.4 along [[0, 1], [1, 0]] (checked by finite differences).
+fn f(s) {
+    let ch = channel([tensor([[1.0, 0.0], [0.0, 0.8]]), tensor([[0.0, 0.6], [0.0, 0.0]])]);
+    let px = povm([tensor([[0.5, 0.5], [0.5, 0.5]]), tensor([[0.5, -0.5], [-0.5, 0.5]])]);
+    return sum(measure_with(transform(s, ch), px) * tensor([[2.0, -1.0]]));
+}
+print(grad(f, state_tensor([[[0.5, 0.2], [0.2, 0.5]]])));
+print("AUTODIFF_STATE_MEASURE_PASS");

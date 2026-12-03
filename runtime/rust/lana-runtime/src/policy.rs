@@ -144,36 +144,6 @@ pub fn policy_version(policy: &Policy) -> Result<[u8; 32], LanaError> {
     Ok(sha256::sha256(canonical.as_bytes()))
 }
 
-pub fn policy_store(store: &mut Store, policy: &Policy) -> Result<(), LanaError> {
-    validate_policy(policy)?;
-    let digest = policy_version(policy)?;
-    if !json_safe(Some(&policy.policy_id))
-        || !json_safe(Some(&policy.rule.field))
-        || !json_safe(policy.rule.expected.as_deref())
-        || !json_safe(Some(&policy.rule.effect))
-    {
-        return Err(LanaError::Schema);
-    }
-    let version = hex_digest(&digest);
-    let key = format!("policy/{}/{}", policy.policy_id, version);
-    match store_get(store, &key) {
-        Ok(_) => return Err(LanaError::Conflict),
-        Err(LanaError::NotFound) => {}
-        Err(e) => return Err(e),
-    }
-    let json = format!(
-        "{{\"effect\":\"{}\",\"expected\":\"{}\",\"field\":\"{}\",\"kind\":{},\"policy_id\":\"{}\",\"schema\":1,\"threshold\":{},\"version\":\"{}\"}}",
-        policy.rule.effect,
-        policy.rule.expected.as_deref().unwrap_or(""),
-        policy.rule.field,
-        policy.rule.kind as u32,
-        policy.policy_id,
-        crate::codec::format_17g(policy.rule.threshold),
-        version
-    );
-    store_put(store, &key, &Value::string(Arc::from(json.as_str())))
-}
-
 fn condition_matches(rule: &PolicyRule, input: &Value) -> bool {
     let map = match &input.kind {
         ValueKind::Map(map) => map,
@@ -286,26 +256,6 @@ pub fn policy_store_decision(store: &mut Store, decision: &Decision) -> Result<(
         decision.target
     );
     store_put(store, &key, &Value::string(Arc::from(json.as_str())))
-}
-
-pub fn policy_replay(
-    policy: &Policy,
-    input: &Value,
-    evaluation: &PolicyEvaluation,
-    expected: &Decision,
-) -> Result<Decision, LanaError> {
-    if expected.schema_version != 1 {
-        return Err(LanaError::Schema);
-    }
-    let replayed = policy_evaluate(policy, input, evaluation)?;
-    if replayed.policy_version != expected.policy_version
-        || replayed.outcome != expected.outcome
-        || replayed.decision_id != expected.decision_id
-        || replayed.input_revision != expected.input_revision
-    {
-        return Err(LanaError::Integrity);
-    }
-    Ok(replayed)
 }
 
 #[cfg(test)]

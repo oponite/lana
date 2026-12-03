@@ -507,6 +507,113 @@ impl Decoder {
         self.value(&row.value, &row.evidence, &row, &nodes, vm, 0)
     }
 
+    fn leaf(
+        &mut self,
+        tagged: &Tagged,
+        identity: Option<&str>,
+        vm: &mut Vm,
+    ) -> Result<Value, LanaError> {
+        let mut value = tagged.to_dataset_live(vm).map_err(|error| match error {
+            LanaError::Limit | LanaError::Oom => error,
+            _ => LanaError::Corruption,
+        })?;
+        if tagged.snapshot(&value)? != *tagged {
+            return Err(LanaError::Corruption);
+        }
+        match (tagged, &mut value.kind) {
+            (
+                Tagged::Possibility { dependency_id, .. }
+                | Tagged::Distribution { dependency_id, .. },
+                ValueKind::Possibility(law),
+            ) => {
+                if law.values.len() > 1_024 {
+                    return Err(LanaError::Limit);
+                }
+                let id = identity.unwrap_or(dependency_id);
+                if let Some((live, count, weights)) = self.dependencies.get(id) {
+                    if *count != law.values.len() || *weights != law.weights {
+                        return Err(LanaError::UnsupportedOperation);
+                    }
+                    Arc::make_mut(law).dependency_id = *live;
+                } else {
+                    self.dependencies.insert(
+                        id.to_string(),
+                        (law.dependency_id, law.values.len(), law.weights.clone()),
+                    );
+                }
+            }
+            (
+                Tagged::FiniteJoint {
+                    relationship_id,
+                    rows,
+                    ..
+                },
+                _,
+            ) => {
+                if rows.len() > 1_024 {
+                    return Err(LanaError::Limit);
+                }
+                let id = identity.unwrap_or(relationship_id);
+                let mut canonical = tagged.clone();
+                if let Tagged::FiniteJoint {
+                    relationship_id, ..
+                } = &mut canonical
+                {
+                    *relationship_id = "1".into();
+                }
+                if let Some((prior, live)) = self.relationships.get(id) {
+                    if *prior != canonical {
+                        return Err(LanaError::Corruption);
+                    }
+                    value = live.clone();
+                } else {
+                    self.relationships
+                        .insert(id.to_string(), (canonical, value.clone()));
+                }
+            }
+            _ => {}
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn snapshot_value(
+        &mut self,
+        tagged: &Tagged,
+        vm: &mut Vm,
+        depth: usize,
+    ) -> Result<Value, LanaError> {
+        if depth > 64 {
+            return Err(LanaError::Limit);
+        }
+        let value = match tagged {
+            Tagged::Array { items } => {
+                let values = items
+                    .iter()
+                    .map(|item| self.snapshot_value(item, vm, depth + 1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                information_codec::array(vm, values)?
+            }
+            Tagged::Map { entries } => {
+                let mut map = Map::new(&vm.heap(), entries.len())?;
+                for (key, item) in entries {
+                    map.set(
+                        Arc::from(key.as_str()),
+                        self.snapshot_value(item, vm, depth + 1)?,
+                        false,
+                    )?;
+                }
+                Value::map(Arc::new(Mutex::new(map)))
+            }
+            _ => self.leaf(tagged, None, vm)?,
+        };
+        match &value.kind {
+            ValueKind::Array(items) => items.lock().unwrap().freeze(),
+            ValueKind::Map(fields) => fields.lock().unwrap().freeze(),
+            _ => {}
+        }
+        Ok(value)
+    }
+
     fn value(
         &mut self,
         tagged: &Tagged,
@@ -551,73 +658,25 @@ impl Decoder {
                 if !evidence.children.is_empty() {
                     return Err(LanaError::Corruption);
                 }
-                let mut value = tagged.to_dataset_live(vm).map_err(|error| match error {
-                    LanaError::Limit | LanaError::Oom => error,
-                    _ => LanaError::Corruption,
-                })?;
-                if tagged.snapshot(&value)? != *tagged {
-                    return Err(LanaError::Corruption);
-                }
-                match (tagged, &mut value.kind) {
-                    (
-                        Tagged::Possibility { dependency_id, .. }
-                        | Tagged::Distribution { dependency_id, .. },
-                        ValueKind::Possibility(law),
-                    ) => {
-                        if law.values.len() > 1_024 {
-                            return Err(LanaError::Limit);
-                        }
-                        let id = row
-                            .dependencies
+                let identity = match tagged {
+                    Tagged::Possibility { dependency_id, .. }
+                    | Tagged::Distribution { dependency_id, .. } => Some(
+                        row.dependencies
                             .get(dependency_id)
-                            .ok_or(LanaError::Corruption)?;
-                        if let Some((live, count, weights)) = self.dependencies.get(id) {
-                            if *count != law.values.len() || *weights != law.weights {
-                                return Err(LanaError::UnsupportedOperation);
-                            }
-                            Arc::make_mut(law).dependency_id = *live;
-                        } else {
-                            self.dependencies.insert(
-                                id.clone(),
-                                (law.dependency_id, law.values.len(), law.weights.clone()),
-                            );
-                        }
-                    }
-                    (
-                        Tagged::FiniteJoint {
-                            relationship_id,
-                            rows,
-                            ..
-                        },
-                        _,
-                    ) => {
-                        if rows.len() > 1_024 {
-                            return Err(LanaError::Limit);
-                        }
-                        let id = row
-                            .relationships
+                            .ok_or(LanaError::Corruption)?
+                            .as_str(),
+                    ),
+                    Tagged::FiniteJoint {
+                        relationship_id, ..
+                    } => Some(
+                        row.relationships
                             .get(relationship_id)
-                            .ok_or(LanaError::Corruption)?;
-                        let mut canonical = tagged.clone();
-                        if let Tagged::FiniteJoint {
-                            relationship_id, ..
-                        } = &mut canonical
-                        {
-                            *relationship_id = "1".into();
-                        }
-                        if let Some((prior, live)) = self.relationships.get(id) {
-                            if *prior != canonical {
-                                return Err(LanaError::Corruption);
-                            }
-                            value = live.clone();
-                        } else {
-                            self.relationships
-                                .insert(id.clone(), (canonical, value.clone()));
-                        }
-                    }
-                    _ => {}
-                }
-                value
+                            .ok_or(LanaError::Corruption)?
+                            .as_str(),
+                    ),
+                    _ => None,
+                };
+                self.leaf(tagged, identity, vm)?
             }
         };
         value.derivation = evidence

@@ -67,15 +67,16 @@ def test_evidence_input_is_validated_before_execution(
         BridgeRunner(fake_lana).run_evidence(program, {"schema": 1, "status": "maybe"})
 
 
-def test_rejects_incompatible_version(tmp_path: Path) -> None:
+@pytest.mark.parametrize("output", ["Lana 3.0.0 (LABC v1)", "Lana 2.9.0 (LABC v2, fake)", "Lana 4.3.0 (LABC v7, fake)"])
+def test_rejects_incompatible_version(tmp_path: Path, output: str) -> None:
     executable = tmp_path / "lana"
-    executable.write_text("#!/bin/sh\necho 'Lana 3.0.0 (LABC v1)'\n", encoding="utf-8")
+    executable.write_text(f"#!/bin/sh\necho '{output}'\n", encoding="utf-8")
     executable.chmod(0o755)
     with pytest.raises(LanaCompatibilityError):
         BridgeRunner(executable)
 
 
-@pytest.mark.parametrize("version", ["3.0.0", "3.1.0", "3.2.0", "4.0.0", "4.1.0"])
+@pytest.mark.parametrize("version", ["3.0.0", "3.1.0", "3.2.0", "4.0.0", "4.1.0", "4.3.0", "5.0.0", "10.1.2"])
 @pytest.mark.parametrize("labc", [2, 3, 4, 5, 6])
 def test_accepts_compatible_labc_versions(tmp_path: Path, version: str, labc: int) -> None:
     executable = tmp_path / "lana"

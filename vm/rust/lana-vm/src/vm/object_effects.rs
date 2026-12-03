@@ -20,7 +20,54 @@ pub(super) fn instruction_effect(ins: &Instruction) -> Result<u32, LanaError> {
     })
 }
 
+/// D046: whether an instruction acts outside the VM's memory (printing, I/O, tasks, external
+/// calls, persistent stores), so queued device work must settle first. In-memory updates such as
+/// map and index writes do not count, nor does `assert`, whose failure carries only its message.
+pub(super) fn outside_effect(ins: &Instruction) -> bool {
+    if ins.opcode == OpCode::HostCall {
+        return match host_tables().get(ins.b as usize) {
+            Some(&(_, outside)) => outside,
+            None => host_outside(None, host_effect_by_name(ins.b)),
+        };
+    }
+    matches!(instruction_effect(ins), Ok(effect) if effect & (4 | 16 | 32) != 0)
+}
+
+fn host_outside(name: Option<&str>, effect: u32) -> bool {
+    if name == Some("assert") {
+        return false;
+    }
+    effect & (4 | 16 | 32) != 0
+        || (effect & 8 != 0
+            && !matches!(
+                name,
+                Some("map_set") | Some("index_set") | Some("array_push")
+            ))
+}
+
+/// Effect mask and outside-effect flag per host ID. `outside_effect` runs before every
+/// instruction, so the name matches below run once per process instead of once per call.
+fn host_tables() -> &'static [(u32, bool)] {
+    static TABLES: std::sync::OnceLock<Vec<(u32, bool)>> = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| {
+        let names = lana_bytecode::assembler::HOST_CALL_NAMES;
+        (0..names.len() as u32)
+            .map(|id| {
+                let effect = host_effect_by_name(id);
+                (effect, host_outside(Some(names[id as usize]), effect))
+            })
+            .collect()
+    })
+}
+
 fn host_effect(id: u32) -> u32 {
+    match host_tables().get(id as usize) {
+        Some(&(effect, _)) => effect,
+        None => host_effect_by_name(id),
+    }
+}
+
+fn host_effect_by_name(id: u32) -> u32 {
     match lana_bytecode::assembler::HOST_CALL_NAMES
         .get(id as usize)
         .copied()
@@ -144,6 +191,16 @@ fn host_effect(id: u32) -> u32 {
         | Some("core_assign_weights")
         | Some("dataset_evidence")
         | Some("dataset_exclusions")
+        | Some("dataset_values")
+        | Some("gptq_matmul")
+        | Some("affine_matmul")
+        | Some("concat")
+        | Some("rope")
+        | Some("attention")
+        | Some("topk")
+        | Some("rms_norm")
+        | Some("silu_mul")
+        | Some("tensor_cache")
         | Some("rules_learn")
         | Some("rules_predict")
         | Some("trees_fit")
@@ -152,6 +209,9 @@ fn host_effect(id: u32) -> u32 {
         | Some("snapshot") => 0,
         Some("random") | Some("random_seed") | Some("infer") => 2,
         Some("read_text")
+        | Some("read_tensor")
+        | Some("safetensors_index")
+        | Some("cache_get")
         | Some("write_text")
         | Some("csv_read")
         | Some("csv_write")

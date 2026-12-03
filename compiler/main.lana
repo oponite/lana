@@ -191,7 +191,7 @@ fn load_module(path, prefix, modules, stack, root) {
         }
         import_index = import_index + 1;
     }
-    let resolved = resolver.resolve_program_with_symbols(syntax_tree, imported_objects, map_has(modules, "source_override"));
+    let resolved = resolver.resolve_program_with_symbols(syntax_tree, imported_objects, map_has(modules, "source_override"), import_names);
     if (map_has(modules, "source_override")) {
         let symbols = module_symbols(resolved[4], canonical, source, symbol_imports, syntax_tree[3]);
         modules["symbol_modules"][canonical] = symbols;

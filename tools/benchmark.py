@@ -1,4 +1,4 @@
-"""Paired Release gate from docs/dev/RELEASE_CHECKLIST.md (30 calls, discard 5)."""
+"""Paired Release gate from docs/maintainers/RELEASE_CHECKLIST.md (30 calls, discard 5)."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -36,7 +36,7 @@ def paired(old, new, runs=30):
 def validate_versions(versions, expected):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected):
         raise ValueError("candidate VERSION is not a release version")
-    baselines = ('3.0.2', '4.0.0', '4.1.0')
+    baselines = ('3.0.2', '4.0.0', '4.1.0', '4.2.0')
     if not any(versions[0].startswith(f'Lana {version} ') for version in baselines):
         raise ValueError(f'unsupported baseline: {versions[0]}')
     if not versions[1].startswith(f'Lana {expected} '):

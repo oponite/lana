@@ -1,0 +1,3 @@
+// An operation without a reverse-mode rule fails instead of a zero gradient.
+fn f(p) { return sum(concat(p, p, 0)); }
+print(grad(f, tensor([1.0, 3.0])));

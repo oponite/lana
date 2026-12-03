@@ -1,0 +1,2 @@
+// D041: the retired gpu_matmul built-in no longer compiles; use to_device and matmul.
+print(gpu_matmul(tensor([[1]]), tensor([[1]]), "float32"));

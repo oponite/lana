@@ -1,0 +1,59 @@
+// f32 gradients (D060): each rule gives an f32 gradient equal to the f64 one within 1e-4.
+fn close(g, expect, label) {
+    assert(dtype(g) == "f32", string_concat(label, ": dtype"));
+    let s = shape(expect);
+    let n = 1;
+    let i = 0;
+    while (i < array_length(s)) { n = n * s[i]; i = i + 1; }
+    let a = reshape(cast(g, "f64"), [n]);
+    let b = reshape(expect, [n]);
+    i = 0;
+    while (i < n) {
+        let d = a[i] - b[i];
+        if (d < 0.0) { d = 0.0 - d; }
+        let scale = b[i];
+        if (scale < 0.0) { scale = 0.0 - scale; }
+        if (scale < 1.0) { scale = 1.0; }
+        assert(d <= 0.0001 * scale, label);
+        i = i + 1;
+    }
+    return null;
+}
+
+fn add_sub(w) { return sum(w + w * 3.0 - 1.0 - w); }
+fn mul_div(w) { return sum(w * w / (w + 3.0)) + sum(2.0 / w); }
+fn mm(w) { let m = matmul(w, transpose(w)); return sum(m * m); }
+fn reductions(w) { return sum(mean(w, 0) * mean(w, 0)) + sum(sum(w, 1) * sum(w, 1)); }
+fn shapes(w) { return sum(reshape(w, [3, 2]) * reshape(transpose(w), [3, 2])); }
+fn unary(w) { return sum(exp(w) + log(w + 2.0) + sqrt(w + 2.0) + relu(w - 0.5)); }
+fn soft(w) { return sum(softmax(w, -1) * w) + sum(logsumexp(w, 1)); }
+fn gathered(w) { return sum(gather(w, tensor([1, 0, 1]), 0) * 2.0); }
+fn indexed(w) { return w[0, 1] * w[1, 2] + sum(w[1] * w[0]); }
+fn mlp_loss(x, w) {
+    let h = relu(matmul(x, w));
+    return sum(logsumexp(h, 1)) + sum(softmax(h, -1) * h) * 0.5;
+}
+fn mlp32(w) { return mlp_loss(tensor([[0.5, -1.0], [2.0, 0.25], [-0.75, 1.5]], dtype: "f32"), w); }
+fn mlp64(w) { return mlp_loss(tensor([[0.5, -1.0], [2.0, 0.25], [-0.75, 1.5]]), w); }
+
+let w = tensor([[0.5, -0.25, 1.5], [2.0, 0.75, -1.25]]);
+let w32 = cast(w, "f32");
+close(grad(add_sub, w32), grad(add_sub, w), "add and sub");
+close(grad(mul_div, w32), grad(mul_div, w), "mul and div");
+close(grad(mm, w32), grad(mm, w), "matmul and transpose");
+close(grad(reductions, w32), grad(reductions, w), "reductions");
+close(grad(shapes, w32), grad(shapes, w), "reshape and transpose");
+close(grad(unary, w32), grad(unary, w), "exp log sqrt relu");
+close(grad(soft, w32), grad(soft, w), "softmax and logsumexp");
+close(grad(gathered, w32), grad(gathered, w), "gather");
+close(grad(indexed, w32), grad(indexed, w), "indexing");
+close(grad(mlp32, w32), grad(mlp64, w), "two-layer composition");
+
+fn as_f64(w) { let v = cast(w, "f64"); return sum(v * v); }
+let g = grad(as_f64, w32);
+close(g, w * 2.0, "cast to f64");
+
+fn rows(w) { return w * w; }
+let v = tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+close(vjp(rows, w32, cast(v, "f32")), vjp(rows, w, v), "vjp");
+print("AUTODIFF_F32_PASS");

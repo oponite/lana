@@ -261,6 +261,32 @@ pub struct Map {
     pub(crate) entries: crate::heap::Buffer<MapEntry>,
     pub(crate) frozen: bool,
     pub(crate) cycle: Arc<crate::heap::CycleSlot>,
+    /// For maps of MAP_INDEX_MIN entries or more: an open-addressing table of entry positions
+    /// plus one (0 is empty), charged to the heap like the entries, and the number of entries it
+    /// covers. Lookups use it only while that number equals the entry count; code that removes
+    /// entries clears it.
+    pub(crate) index: Option<(crate::heap::Buffer<u32>, usize)>,
+}
+
+const MAP_INDEX_MIN: usize = 32;
+
+fn map_key_hash(key: &str) -> u64 {
+    use std::hash::BuildHasher;
+    static STATE: std::sync::OnceLock<std::collections::hash_map::RandomState> =
+        std::sync::OnceLock::new();
+    STATE
+        .get_or_init(std::collections::hash_map::RandomState::new)
+        .hash_one(key)
+}
+
+/// Records entry `at` under `hash` in a table with at least one empty slot.
+fn map_index_insert(slots: &mut [u32], hash: u64, at: usize) {
+    let mask = slots.len() - 1;
+    let mut i = hash as usize & mask;
+    while slots[i] != 0 {
+        i = (i + 1) & mask;
+    }
+    slots[i] = at as u32 + 1;
 }
 
 #[derive(Debug, Clone)]
@@ -284,7 +310,55 @@ impl Map {
             entries,
             frozen: false,
             cycle,
+            index: None,
         })
+    }
+
+    /// The position of `key`, through the index when it covers every entry.
+    fn find(&self, key: &str) -> Option<usize> {
+        if let Some((slots, covered)) = &self.index {
+            if *covered == self.entries.len() {
+                let mask = slots.len() - 1;
+                let mut i = map_key_hash(key) as usize & mask;
+                loop {
+                    let at = slots[i] as usize;
+                    if at == 0 {
+                        return None;
+                    }
+                    if *self.entries[at - 1].key == *key {
+                        return Some(at - 1);
+                    }
+                    i = (i + 1) & mask;
+                }
+            }
+        }
+        self.entries.iter().position(|entry| &*entry.key == key)
+    }
+
+    /// Keeps the index current after an append, building it once the map is large. Rebuilding
+    /// doubles the table whenever it would pass half full, so appends stay amortized constant
+    /// time. If the heap refuses the table, lookups scan instead.
+    fn indexed_append(&mut self) {
+        let len = self.entries.len();
+        if len < MAP_INDEX_MIN {
+            return;
+        }
+        if let Some((slots, covered)) = &mut self.index {
+            if *covered + 1 == len && len * 2 <= slots.len() {
+                map_index_insert(slots, map_key_hash(&self.entries[len - 1].key), len - 1);
+                *covered = len;
+                return;
+            }
+        }
+        self.index = None;
+        let size = (len * 2).next_power_of_two();
+        let Ok(mut slots) = crate::heap::Buffer::filled(self.entries.heap(), size, 0u32) else {
+            return;
+        };
+        for (at, entry) in self.entries.iter().enumerate() {
+            map_index_insert(&mut slots, map_key_hash(&entry.key), at);
+        }
+        self.index = Some((slots, len));
     }
 
     pub fn entries(&self) -> &[MapEntry] {
@@ -293,15 +367,28 @@ impl Map {
 
     /// Look up a key, mirroring `lana_map_get`. Returns `None` when absent.
     pub fn get(&self, key: &str) -> Option<&Value> {
-        self.entries
-            .iter()
-            .find(|entry| &*entry.key == key)
-            .map(|entry| &entry.value)
+        self.find(key).map(|at| &self.entries[at].value)
     }
 
     /// Whether a key is present, mirroring `lana_map_has >= 0`.
     pub fn has(&self, key: &str) -> bool {
-        self.entries.iter().any(|entry| &*entry.key == key)
+        self.find(key).is_some()
+    }
+
+    /// Append a key the caller knows is absent, without `set`'s scan of every entry.
+    pub(crate) fn push_unique(&mut self, key: Arc<str>, value: Value) -> Result<(), LanaError> {
+        if self.frozen {
+            return Err(LanaError::UnsupportedOperation);
+        }
+        let heap = self.entries.heap().clone();
+        let key = heap.string(&key)?;
+        let result = self.entries.push(MapEntry { key, value });
+        if result.is_err() {
+            heap.collect_strings();
+        } else {
+            self.indexed_append();
+        }
+        result
     }
 
     /// Insert or replace a key, mirroring `lana_map_set`. With
@@ -315,20 +402,14 @@ impl Map {
         if self.frozen {
             return Err(LanaError::UnsupportedOperation);
         }
-        if let Some(entry) = self.entries.iter_mut().find(|entry| *entry.key == *key) {
+        if let Some(at) = self.find(&key) {
             if reject_existing {
                 return Err(LanaError::Key);
             }
-            entry.value = value;
+            self.entries[at].value = value;
             return Ok(());
         }
-        let heap = self.entries.heap().clone();
-        let key = heap.string(&key)?;
-        let result = self.entries.push(MapEntry { key, value });
-        if result.is_err() {
-            heap.collect_strings();
-        }
-        result
+        self.push_unique(key, value)
     }
 }
 
@@ -364,7 +445,7 @@ pub struct Adt {
     pub fields: Vec<Value>,
 }
 
-/// A suspended generator frame (LIP-022 §2), mirroring `struct LanaGenerator`
+/// A suspended generator frame (docs/authority/SPEC.md collections contract §2), mirroring `struct LanaGenerator`
 /// in `6aacbde2f67f:vm/include/value.h`. `registers` is the snapshot of the generator's
 /// frame registers; register 0 is reserved for the generator value itself and
 /// is never part of the saved state.
@@ -376,7 +457,7 @@ pub struct Generator {
     pub exhausted: bool,
 }
 
-/// A suspended async frame (LIP-024 §5), mirroring `struct LanaFuture` in
+/// A suspended async frame (docs/authority/SPEC.md async contract §5), mirroring `struct LanaFuture` in
 /// `6aacbde2f67f:vm/include/value.h`. `registers` is the snapshot of the async frame's
 /// registers; register 0 is reserved for the future value itself and is never
 /// part of the saved state. `ready` is false while the future is suspended on
@@ -394,7 +475,7 @@ pub struct Future {
     pub queued: bool,
 }
 
-/// An immutable set of ordinary values (LIP-022 §1), mirroring `struct LanaSet`
+/// An immutable set of ordinary values (docs/authority/SPEC.md collections contract §1), mirroring `struct LanaSet`
 /// in `6aacbde2f67f:vm/include/value.h`. Membership is linear over `items` (no hash
 /// function), matching the C11 VM. `STATE`, `STATE_DIST`, and `Information` are
 /// not set members.
@@ -417,7 +498,7 @@ impl Set {
     }
 }
 
-/// A compiled regular expression (LIP-021 §2), mirroring `struct LanaRegex` in
+/// A compiled regular expression (docs/authority/SPEC.md text contract §2), mirroring `struct LanaRegex` in
 /// `6aacbde2f67f:vm/include/value.h`: a Thompson NFA program plus its character classes.
 /// No `Value` references inside, so it is shared immutably through `Arc`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -452,7 +533,7 @@ pub struct Regex {
     pub classes: Vec<RegexClass>,
 }
 
-/// LIP-006 optimizer descriptor, mirroring `struct LanaOptimizer` in
+/// docs/authority/SPEC.md training contract optimizer descriptor, mirroring `struct LanaOptimizer` in
 /// `6aacbde2f67f:vm/include/value.h`. `name` is "sgd" or "adam". For SGD, `learning_rate`
 /// and `momentum` are used and the Adam fields are zero; for Adam,
 /// `learning_rate`, `beta1`, `beta2`, and `epsilon` are used and `momentum` is
@@ -467,11 +548,11 @@ pub struct Optimizer {
     pub epsilon: f64,
 }
 
-/// LIP-006 training result, mirroring `struct LanaTrainingResult` in
+/// docs/authority/SPEC.md training contract training result, mirroring `struct LanaTrainingResult` in
 /// `6aacbde2f67f:vm/include/value.h`: the trained parameters plus the per-step history.
-/// LIP-010 adds the model/loss function indices and the optimizer descriptor so
+/// docs/authority/SPEC.md incremental-training contract adds the model/loss function indices and the optimizer descriptor so
 /// an incremental `update` (or a reactive recomputation) can resume the
-/// optimizer from the last step map. LIP-014 adds the resolved dataset and the
+/// optimizer from the last step map. docs/authority/SPEC.md replay contract adds the resolved dataset and the
 /// effective batch size so `resume` can continue the run from any step.
 #[derive(Debug, Clone)]
 pub struct TrainingResult {
@@ -484,7 +565,7 @@ pub struct TrainingResult {
     pub batch_size: usize,
 }
 
-/// LIP-009 inference algorithm descriptor, mirroring
+/// docs/authority/SPEC.md inference contract inference algorithm descriptor, mirroring
 /// `struct LanaInferenceAlgorithm` in `6aacbde2f67f:vm/include/value.h`. `name` is "mcmc",
 /// "vi", or "smc". For MCMC, `samples` and `burn_in` are used; for VI, `family`
 /// ("gaussian"/"mean_field") and `iterations` are used; for SMC, `samples` is
@@ -498,7 +579,7 @@ pub struct InferenceAlgorithm {
     pub iterations: f64,
 }
 
-/// LIP-009 posterior, mirroring `struct LanaPosterior` in `6aacbde2f67f:vm/include/value.h`:
+/// docs/authority/SPEC.md inference contract posterior, mirroring `struct LanaPosterior` in `6aacbde2f67f:vm/include/value.h`:
 /// a distribution over parameters produced by `infer`. `mean` is the point
 /// estimate, `variance` the per-element uncertainty, `samples` the sample
 /// matrix (None for VI), `steps` the per-step provenance, and `seed` the RNG
@@ -512,7 +593,7 @@ pub struct Posterior {
     pub seed: u64,
 }
 
-/// LIP-015 lazy relational-algebra plan node, mirroring `struct LanaDataset` in
+/// docs/authority/SPEC.md lazy relational-algebra plan node, mirroring `struct LanaDataset` in
 /// `6aacbde2f67f:vm/include/value.h`. `op` selects the operator; `source` is the upstream
 /// plan (a `Lazy` value for `Source`, otherwise another `Dataset`). `function`
 /// is the predicate/transform function index for `Filter`/`Map`. `columns` is
@@ -556,16 +637,18 @@ pub enum DatasetOp {
 /// strides may be non-contiguous; every element access goes through `offset`
 /// and `strides`. Tensors are immutable once constructed, so `Arc` sharing
 /// (matching the C11 VM's GC-rooted base chain) is sound.
-/// LIP-027: tensor numeric dtype. `is_complex` is derived from this: a
+/// docs/authority/SPEC.md dtype contract: tensor numeric dtype. `is_complex` is derived from this: a
 /// `Complex` tensor has `is_complex == true`, every other dtype has it false.
 /// The default is `F64`, so existing programs are unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TensorDtype {
     F64,
     F32,
     F16,
     Bf16,
     Complex,
+    /// D039: storage-only raw 32-bit words, such as packed GPTQ weights.
+    U32,
 }
 
 impl TensorDtype {
@@ -577,6 +660,7 @@ impl TensorDtype {
             TensorDtype::F16 => "f16",
             TensorDtype::Bf16 => "bf16",
             TensorDtype::Complex => "complex",
+            TensorDtype::U32 => "u32",
         }
     }
 
@@ -589,6 +673,7 @@ impl TensorDtype {
             "f16" => Some(TensorDtype::F16),
             "bf16" => Some(TensorDtype::Bf16),
             "complex" => Some(TensorDtype::Complex),
+            "u32" => Some(TensorDtype::U32),
             _ => None,
         }
     }
@@ -600,25 +685,65 @@ pub enum TensorDevice {
     Metal,
 }
 
+// Reading a device result's bytes waits for the queued work that writes it (D046).
+#[derive(Debug)]
+pub(crate) enum TensorStorage {
+    Host(crate::heap::Buffer<u8>),
+    Device(Arc<crate::metal::ResidentBuffer>),
+}
+impl PartialEq for TensorStorage {
+    fn eq(&self, other: &Self) -> bool {
+        self[..] == other[..]
+    }
+}
+impl TensorStorage {
+    /// The byte length, without waiting for queued device work (D046); reading the bytes waits.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Host(bytes) => bytes.len(),
+            Self::Device(buffer) => buffer.len(),
+        }
+    }
+}
+impl std::ops::Deref for TensorStorage {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Host(bytes) => bytes,
+            Self::Device(buffer) => buffer.bytes(),
+        }
+    }
+}
+impl std::ops::DerefMut for TensorStorage {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Host(bytes) => bytes,
+            Self::Device(_) => panic!("published device storage is immutable"),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Tensor {
     pub(crate) ndim: usize,
     pub(crate) shape: Vec<usize>,
     pub(crate) strides: Vec<usize>,
     pub(crate) is_complex: bool,
-    /// LIP-027: numeric dtype (F64 default).
+    /// docs/authority/SPEC.md dtype contract: numeric dtype (F64 default).
     pub(crate) dtype: TensorDtype,
     pub(crate) device: TensorDevice,
-    pub(crate) metal_buffer: Option<Arc<crate::metal::ResidentBuffer>>,
-    /// LIP-027: compact byte buffer, `prod(shape) * element_width` bytes.
+    pub(crate) device_buffer: Option<Arc<crate::metal::ResidentBuffer>>,
+    /// D040: the `gpu` capabilities that authorized this device tensor and its inputs.
+    pub(crate) device_grants: Vec<Arc<CapabilityToken>>,
+    /// docs/authority/SPEC.md dtype contract: compact byte buffer, `prod(shape) * element_width` bytes.
     /// Element access goes through the `tensor_get_*`/`tensor_set_*` helpers
     /// in `tensor.rs`, which convert between the storage dtype and f64.
-    pub(crate) data: Arc<crate::heap::Buffer<u8>>,
+    pub(crate) data: Arc<TensorStorage>,
     pub(crate) offset: usize,
-    /// LIP-007: a STATE tensor (each element is a density matrix).
+    /// docs/authority/SPEC.md STATE-tensor contract: a STATE tensor (each element is a density matrix).
     pub(crate) is_state: bool,
     pub(crate) _owner: crate::heap::Reservation,
-    pub(crate) metal_charge: Option<Arc<crate::heap::Reservation>>,
+    pub(crate) device_charge: Option<Arc<crate::heap::Reservation>>,
 }
 
 impl Tensor {
@@ -694,11 +819,6 @@ impl Task {
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
-
-    /// Whether the task has been cancelled, mirroring `cancel_task`.
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
-    }
 }
 
 /// The reactive-node kind, matching `LanaReactiveKind` in
@@ -749,7 +869,7 @@ pub struct Reactive {
     pub constants: [Option<Value>; 2],
     pub current: Option<Value>,
     pub history: Vec<ReactiveVersion>,
-    /// LIP-010: a training data root accepts a single [x, target] observation
+    /// docs/authority/SPEC.md incremental-training contract: a training data root accepts a single [x, target] observation
     /// on `observe` (its support is structural, not a membership test).
     pub is_training_data: bool,
 }
@@ -914,7 +1034,10 @@ pub enum ValueKind {
     Bool(bool),
     String(Arc<str>),
     State(StateValue),
-    Distribution { p0: f64, p1: f64 },
+    Distribution {
+        p0: f64,
+        p1: f64,
+    },
     Sample(i32),
     Joint(Arc<JointState>),
     Kernel(Arc<FiniteKernel>),
@@ -933,11 +1056,16 @@ pub enum ValueKind {
     Povm(Arc<Tensor>),
     Channel(Arc<Tensor>),
     Observable(Arc<Tensor>),
-    Lazy { function: u32, bound: usize },
+    Lazy {
+        function: u32,
+        bound: usize,
+    },
     Generator(Arc<Mutex<Generator>>),
     Future(Arc<Mutex<Future>>),
     Set(Arc<Mutex<Set>>),
     Regex(Arc<Regex>),
+    /// D047: an opaque tensor cache, shared by every copy of the value.
+    TensorCache(Arc<Mutex<crate::tensor_cache::TensorCache>>),
     Optimizer(Arc<Optimizer>),
     TrainingResult(Arc<TrainingResult>),
     InferenceAlgorithm(Arc<InferenceAlgorithm>),
@@ -1341,6 +1469,7 @@ impl Value {
             ValueKind::Future(_) => ValueType::Future,
             ValueKind::Set(_) => ValueType::Set,
             ValueKind::Regex(_) => ValueType::Regex,
+            ValueKind::TensorCache(_) => ValueType::TensorCache,
             ValueKind::Optimizer(_) => ValueType::Optimizer,
             ValueKind::TrainingResult(_) => ValueType::TrainingResult,
             ValueKind::InferenceAlgorithm(_) => ValueType::InferenceAlgorithm,
@@ -1389,6 +1518,7 @@ impl Value {
             ValueKind::Future(_) => "future",
             ValueKind::Set(_) => "set",
             ValueKind::Regex(_) => "regex",
+            ValueKind::TensorCache(_) => "tensor_cache",
             ValueKind::Optimizer(_) => "optimizer",
             ValueKind::TrainingResult(_) => "training_result",
             ValueKind::InferenceAlgorithm(_) => "inference_algorithm",
@@ -1436,10 +1566,6 @@ impl Value {
     /// Conservative convenience query. VM boundaries use the fallible check.
     pub fn is_unresolved(&self) -> bool {
         self.check_resolved(256 * 1024 * 1024).is_err()
-    }
-
-    pub fn has_revoked_capability(&self) -> bool {
-        self.check_capabilities(256 * 1024 * 1024).is_err()
     }
 
     pub fn check_resolved(&self, limit: usize) -> Result<(), LanaError> {
@@ -1838,6 +1964,7 @@ impl Value {
             ValueKind::Regex(regex) => {
                 let _ = write!(out, "regex(insts={})", regex.insts.len());
             }
+            ValueKind::TensorCache(_) => out.push_str("tensor_cache"),
             ValueKind::Optimizer(optimizer) => {
                 let _ = write!(
                     out,
@@ -1935,6 +2062,48 @@ fn tensor_print_rec(tensor: &Tensor, dim: usize, offset: usize, out: &mut PrintO
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_map_lookups_match_a_scan_and_the_index_is_charged() {
+        let heap = crate::heap::Heap::new(64 * 1024 * 1024);
+        let mut map = Map::new(&heap, 0).unwrap();
+        let key = |i: usize| Arc::<str>::from(format!("k{i}"));
+        for i in 0..1000 {
+            map.set(key(i), Value::number(i as f64), true).unwrap();
+            if i + 1 == MAP_INDEX_MIN - 1 {
+                assert!(map.index.is_none());
+            }
+        }
+        let (slots, covered) = map.index.as_ref().unwrap();
+        assert_eq!((slots.len(), *covered), (2048, 1000));
+        // Replacing keeps the position; a repeated key is rejected on request.
+        map.set(key(7), Value::number(-7.0), false).unwrap();
+        assert_eq!(map.set(key(8), Value::null(), true), Err(LanaError::Key));
+        assert_eq!(map.entries().len(), 1000);
+        for i in 0..1000 {
+            let want = if i == 7 { -7.0 } else { i as f64 };
+            assert!(matches!(map.get(&key(i)).unwrap().kind, ValueKind::Number(v) if v == want));
+            assert_eq!(&*map.entries()[i].key, &*key(i));
+        }
+        assert!(!map.has("k1000") && map.get("absent").is_none());
+        // A table that no longer covers every entry is not used, and lookups stay correct.
+        map.entries.truncate(10);
+        map.index = None;
+        map.push_unique(key(5000), Value::null()).unwrap();
+        assert!(map.has("k5000") && map.has("k9") && !map.has("k10"));
+        // The table counts against the heap: dropping the map releases it with the entries.
+        let before = heap.live_bytes();
+        let mut big = Map::new(&heap, 0).unwrap();
+        for i in 0..64 {
+            big.push_unique(key(i), Value::null()).unwrap();
+        }
+        let with_table = heap.live_bytes();
+        big.index = None;
+        assert!(with_table - heap.live_bytes() >= 128 * 4);
+        drop(big);
+        heap.collect_strings();
+        assert!(heap.live_bytes() <= before);
+    }
 
     #[test]
     fn map_keys_cannot_bypass_the_heap_budget() {

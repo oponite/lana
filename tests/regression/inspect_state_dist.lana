@@ -1,4 +1,4 @@
-// LIP-002: a program that returns a state distribution so `lana inspect` can
+// docs/authority/SPEC.md inspection contract: a program that returns a state distribution so `lana inspect` can
 // serialize its DAG. The append/transform structure exercises every node kind
 // the serializer reports.
 state a = state(p: 0.2, d: 0.0);

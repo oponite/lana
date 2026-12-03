@@ -18,7 +18,6 @@ use lana_vm::value::{Map, Value};
 use crate::codec;
 use crate::data;
 use crate::sha256;
-use crate::state_codec::{persistent_state_decode, persistent_state_encode, PersistentState};
 
 const STORE_SCHEMA: u32 = 1;
 const STORE_LIMIT: usize = 256 * 1024 * 1024;
@@ -837,35 +836,6 @@ pub fn store_get_at(store: &Store, revision: u64, key: &str) -> Result<Value, La
         Some(mutation) if !mutation.deleted => decode_bytes(&mutation.data),
         _ => Err(LanaError::NotFound),
     }
-}
-
-pub fn store_put_persistent_state(
-    store: &mut Store,
-    key: &str,
-    state: &PersistentState,
-) -> Result<(), LanaError> {
-    let encoded = persistent_state_encode(state)?;
-    let value = codec::decode_document(&encoded)?;
-    store_put(store, key, &value)
-}
-
-fn persistent_state_from_value(value: &Value) -> Result<PersistentState, LanaError> {
-    let encoded = codec::encode_value(value)?;
-    persistent_state_decode(encoded.as_bytes())
-}
-
-pub fn store_get_persistent_state(store: &Store, key: &str) -> Result<PersistentState, LanaError> {
-    let value = store_get(store, key)?;
-    persistent_state_from_value(&value)
-}
-
-pub fn store_get_persistent_state_at(
-    store: &Store,
-    revision: u64,
-    key: &str,
-) -> Result<PersistentState, LanaError> {
-    let value = store_get_at(store, revision, key)?;
-    persistent_state_from_value(&value)
 }
 
 pub fn store_history(store: &Store, key: &str) -> Result<Vec<HistoryRecord>, LanaError> {
