@@ -556,6 +556,7 @@ fn run_command(args: &[String]) -> ExitCode {
     // buffers at once; tearing the VM down first only delays exit (about 0.65 s after a 17 GB
     // model). Output is flushed as usual, and callers still remove their temporary files.
     let mut vm = std::mem::ManuallyDrop::new(lana_vm::Vm::new(&chunk));
+    vm.own_stdin();
     vm.seed(seed);
     if let Some(workers) = workers {
         if vm.set_worker_count(workers) != LanaError::Ok {

@@ -716,6 +716,7 @@ pub const LANA_HOST_TENSOR_CACHE: u32 = 231;
 pub const LANA_HOST_CACHE_GET: u32 = 232;
 pub const LANA_HOST_SAFETENSORS_INDEX: u32 = 233;
 pub const LANA_HOST_AFFINE_MATMUL: u32 = 234;
+pub const LANA_HOST_READ_LINE: u32 = 235;
 
 // docs/authority/SPEC.md async contract async/await. Present in both the C11 VM and the Rust VM at ids
 // 126-129 (matching the C11 assembler's host-call table and the
@@ -1031,6 +1032,8 @@ pub struct Vm<'a> {
     pending_io_outcome: Option<(bool, String)>,
     scheduler: Option<Scheduler<'a>>,
     scheduler_owner: bool,
+    /// D066: only the program VM `lana run` starts may read stdin; forked tasks never copy this.
+    stdin_owner: bool,
     spawn_counter: u64,
     current_group_id: u64,
     next_group_id: u64,
@@ -1383,6 +1386,7 @@ impl<'a> Vm<'a> {
             pending_io_outcome: None,
             scheduler: None,
             scheduler_owner: true,
+            stdin_owner: false,
             spawn_counter: 0,
             current_group_id: 0,
             next_group_id: 1,
@@ -1881,6 +1885,11 @@ impl<'a> Vm<'a> {
         handler: Box<dyn FnMut(&mut Vm<'a>, u32, &[Value], &mut Value) -> LanaError + Send>,
     ) {
         self.host_call_extension = Some(handler);
+    }
+
+    /// Let `read_line` consume this process's standard input (D066).
+    pub fn own_stdin(&mut self) {
+        self.stdin_owner = true;
     }
 
     /// Capture PRINT output for the JSON worker without mixing it with the protocol.
@@ -15302,6 +15311,15 @@ impl<'a> Vm<'a> {
                 }
                 self.host_read_text(&arguments[0], out)
             }
+            LANA_HOST_READ_LINE => {
+                if argc != 0 {
+                    return LanaError::Type;
+                }
+                if !self.stdin_owner {
+                    return LanaError::UnsupportedOperation;
+                }
+                self.host_read_line(out)
+            }
             LANA_HOST_WRITE_TEXT => {
                 if argc != 2 {
                     return LanaError::Type;
@@ -18928,6 +18946,53 @@ impl<'a> Vm<'a> {
             Err(error) => return error,
         };
         LanaError::Ok
+    }
+
+    fn host_read_line(&mut self, out: &mut Value) -> LanaError {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        let mut input = stdin.lock();
+        let mut bytes = match Buffer::new(&self.heap, 0, 0) {
+            Ok(buffer) => buffer,
+            Err(error) => return error,
+        };
+        let mut ended = false;
+        loop {
+            let available = match input.fill_buf() {
+                Ok(available) => available,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return LanaError::Io,
+            };
+            if available.is_empty() {
+                break;
+            }
+            let (count, newline) = match available.iter().position(|&byte| byte == b'\n') {
+                Some(index) => (index + 1, true),
+                None => (available.len(), false),
+            };
+            let line = &available[..if newline { count - 1 } else { count }];
+            if let Err(error) = bytes.extend_from_slice(line) {
+                input.consume(count);
+                return error;
+            }
+            input.consume(count);
+            if newline {
+                ended = true;
+                break;
+            }
+        }
+        if !ended && bytes.is_empty() {
+            *out = Value::null();
+            return LanaError::Ok;
+        }
+        let mut line: &[u8] = &bytes;
+        if ended && line.last() == Some(&b'\r') {
+            line = &line[..line.len() - 1];
+        }
+        match std::str::from_utf8(line) {
+            Ok(text) => self.string_output(text, out),
+            Err(_) => LanaError::Format,
+        }
     }
 
     fn host_directory_list(&mut self, argument: &Value, out: &mut Value) -> LanaError {
@@ -22946,6 +23011,37 @@ mod tests {
             vm.current_frame().registers[0].kind,
             ValueKind::Null
         ));
+    }
+
+    #[test]
+    fn read_line_requires_stdin_ownership() {
+        // A VM the host never marks (bridge worker, live, debug, WASM) refuses before touching stdin.
+        let chunk = assembler::assemble("HOST_CALL read_line R0 0 R1\nHALT\n").unwrap();
+        let mut vm = Vm::new(&chunk);
+        assert_eq!(vm.run(), LanaError::UnsupportedOperation);
+        let chunk =
+            assembler::assemble("LOAD_CONST R0 1\nHOST_CALL read_line R0 1 R1\nHALT\n").unwrap();
+        let mut vm = Vm::new(&chunk);
+        vm.own_stdin();
+        assert_eq!(vm.run(), LanaError::Type);
+    }
+
+    #[test]
+    fn read_line_is_refused_in_a_forked_task() {
+        let chunk = assembler::assemble(
+            ".function main 0 4\nHALT\n.function worker 0 4\nHOST_CALL read_line R0 0 R1\nRETURN R1\n",
+        )
+        .unwrap();
+        let mut vm = Vm::new(&chunk);
+        vm.own_stdin();
+        let scheduler = Scheduler::new();
+        vm.scheduler = Some(scheduler.clone());
+        let task = vm.start_task(1, 0, 0).unwrap();
+        let queued = scheduler.state.lock().unwrap().queue.pop_front().unwrap();
+        run_task(queued);
+        let state = task.state.lock().unwrap();
+        assert!(state.completed);
+        assert_eq!(state.status, LanaError::UnsupportedOperation);
     }
 
     #[test]

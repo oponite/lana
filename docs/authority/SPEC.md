@@ -1798,8 +1798,8 @@ deterministic.
 The WebAssembly bindings expose source `check` and `run` with the same Rust
 compiler and VM contracts. Hosts explicitly provide supported capabilities.
 The compiler's in-memory virtual files remain available. External host
-filesystem, socket, TLS, native-library, Metal, SQLite, and document operations
-return `LANA_ERR_UNSUPPORTED_OPERATION`; the 256 MiB memory and
+filesystem, standard-input, socket, TLS, native-library, Metal, SQLite, and
+document operations return `LANA_ERR_UNSUPPORTED_OPERATION`; the 256 MiB memory and
 50,000,000-instruction limits remain enforced.
 
 Numbers, booleans, strings, null, arrays, functions, control flow, host calls,
@@ -1820,6 +1820,25 @@ returns the exact lowercase 16-digit FNV-1a state for incremental deterministic
 tooling hashes. Its internal `"xor"` mode combines two such states for
 dependency lock identities; hash values remain strings so 64-bit results are
 never rounded through Lana numbers.
+
+`read_line()` returns the next line of the process's standard input as a
+string, so a program can run as a long-lived worker that reads a request line
+and prints reply lines. It takes no arguments and needs no capability, as
+`read_text` needs none. It blocks until a full line is available; waiting
+consumes no instructions. A line ends at `\n`, and a `\r` immediately before
+the `\n` is also removed. An empty line returns `""`. At end of input it
+returns `null`; bytes after the last `\n` are returned as a final line, and the
+next call returns `null`. The line must be valid UTF-8, or the call fails with
+`LANA_ERR_FORMAT`; there is no replacement character. The line's bytes count
+against the memory limit as they are read, and a line that exceeds it fails
+as any refused allocation does and returns no partial line. All calls read
+through one shared buffered reader, so no byte after a returned line is lost.
+`read_line` is effectful input and never pure or replayable. Only the program
+that `lana run` or `lana run-bytecode` starts owns standard input; everywhere
+else `read_line` returns `LANA_ERR_UNSUPPORTED_OPERATION`: in the bridge
+worker and live instances, whose standard input carries their protocol; in
+`lana debug`, `lana test`, and the WebAssembly bindings; in a forked task; and
+wherever `print` is refused.
 
 Shared Information is created with `shared_information(value)`, which returns
 only an admin capability. `shared_grant(admin, "read"|"observe"|"admin")`

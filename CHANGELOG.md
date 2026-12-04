@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.4.0
+
+Worker programs over standard input.
+
+- `read_line()` (D066, host ID 235) returns the next line of standard input
+  without its line ending, `""` for an empty line, and `null` at end of input.
+  A Lana program can now stay running as a worker: read a request line, `print`
+  reply lines, repeat. Invalid UTF-8 fails with `LANA_ERR_FORMAT`; line bytes
+  count against the memory limit, and waiting costs no instructions.
+- Only the program that `lana run` or `lana run-bytecode` starts owns standard
+  input. The bridge worker, live instances, `lana debug`, `lana test`, the
+  WebAssembly bindings, and forked tasks refuse `read_line` with
+  `LANA_ERR_UNSUPPORTED_OPERATION`.
+
+No breaking changes. Bytecode that calls `read_line` needs Lana 4.4.0 or later.
+
 ## 4.3.0
 
 GPU backend, GPU training, and stricter compilation.

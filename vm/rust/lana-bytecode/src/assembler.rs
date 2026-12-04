@@ -270,6 +270,7 @@ pub const HOST_CALL_NAMES: &[&str] = &[
     "cache_get",
     "safetensors_index",
     "affine_matmul",
+    "read_line",
 ];
 
 struct Label {
