@@ -1,3 +1,8 @@
+# Migrating to Lana 4.4.0
+
+Nothing that ran on 4.3.0 changes. 4.4.0 adds `read_line()` (D066); bytecode
+that calls it fails verification on 4.3.x, so run it with 4.4.0 or later.
+
 # Migrating to Lana 4.3.0
 
 Published bytecode and store encoding are unchanged; old bytecode still loads.

@@ -209,6 +209,7 @@ fn host_effect_by_name(id: u32) -> u32 {
         | Some("snapshot") => 0,
         Some("random") | Some("random_seed") | Some("infer") => 2,
         Some("read_text")
+        | Some("read_line")
         | Some("read_tensor")
         | Some("safetensors_index")
         | Some("cache_get")

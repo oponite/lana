@@ -195,6 +195,8 @@ The self-hosted compiler runs as verified Lana bytecode within the compiler limi
 
 Compilation emits and verifies a complete chunk in a sibling file. It syncs that file, atomically replaces the destination, then syncs the parent directory. Parse, verification, cancellation, OOM, and limit errors occur before replacement and report the applicable code with a source span or bytecode offset when available. If the final directory sync fails, use the uncertain-durability rule above.
 
+`read_line` reads through the process-wide buffered standard-input reader, so bytes buffered past one line stay available to the next call. A VM may read standard input only when its host marks it as the owner; `lana run` and `lana run-bytecode` mark the program VM, and every other VM, including forked tasks, the compiler, the bridge worker, live instances, `lana debug`, and WebAssembly, refuses. Line bytes reserve heap memory as they arrive. Blocking on input runs no instructions, so it costs no instruction budget.
+
 `lana debug` uses an instruction hook and the deterministic source line stored in each LABC instruction. Stops show the active function and frame count. Step, continue, quit, and low-level trace use that same mapping. Defaults and initializers use owned frames, so debugging cannot publish an incomplete object.
 
 ## Dataset history
