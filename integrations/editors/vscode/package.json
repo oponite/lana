@@ -2,7 +2,7 @@
   "name": "lana-language-support",
   "displayName": "Lana Language Support",
   "description": "Language Server Protocol support for Lana",
-  "version": "4.4.0",
+  "version": "4.4.1",
   "publisher": "lana-language",
   "license": "Apache-2.0",
   "engines": {

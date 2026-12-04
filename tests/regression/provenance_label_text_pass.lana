@@ -1,0 +1,8 @@
+// Provenance labels are literal text: spaces, constant-shaped text, and UTF-8 survive compilation.
+let spaced = evidence(7, "north wall thermometer");
+assert(derivation(spaced)["source"]["label"] == "north wall thermometer", "spaced evidence label changed");
+let shaped = assume(spaced, "S1");
+assert(derivation(shaped)["source"]["label"] == "S1", "constant-shaped assumption label changed");
+let text = evidence(1, "café ·  two spaces");
+assert(derivation(text)["source"]["label"] == "café ·  two spaces", "UTF-8 evidence label changed");
+print("PROVENANCE_LABEL_TEXT_PASS");

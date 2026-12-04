@@ -1,92 +1,173 @@
 # Lana
 
-[An ecosystem for informational computing.](https://oponite.github.io/data-articles/website/can-uncertainty-be-programmable.html)
+**A programming language where *not knowing* is a value.**
 
-## Install
-
-### Homebrew (optional)
-
-Install the latest public release from [nitebrews](https://github.com/oponite/homebrew-nitebrews):
+In Lana, data is information with no uncertainty. Every ordinary program is a
+Lana program where everything is known. Information-aware programs go further:
+they compute with what isn't known, and every result can say how sure it is
+and why.
 
 ```sh
 brew install oponite/nitebrews/lana
-lana version
 ```
 
-Homebrew builds from source and installs the required build dependencies
-(Rust and Python for current releases). The installed Lana command does not
-require Python. The tap updates after each public stable release; upgrade with:
+Other options: [Install](docs/guides/INSTALL.md). Background:
+[Can uncertainty be programmable?](https://oponite.github.io/data-articles/website/can-uncertainty-be-programmable.html)
 
-```sh
-brew update
-brew upgrade oponite/nitebrews/lana
+## Both branches run
+
+When the condition is unknown, `if` does not guess. It runs both branches and
+keeps the weights:
+
+```lana
+import "std/core" as core;
+
+let raining = core.distribution([[true, 0.3], [false, 0.7]]);
+let commute = 0;
+if (raining) { commute = 25; } else { commute = 15; }
+
+print(sample_value(sample(commute)));   // 15 on about 70% of seeds, 25 on the rest
+print(commute);                         // does not compile
 ```
 
-Public stable releases from 2.0.0 onward are also available by exact version:
-
-```sh
-brew install oponite/nitebrews/lana@4.0.0
-"$(brew --prefix oponite/nitebrews/lana@4.0.0)/bin/lana" version
+```text
+error: print requires resolve(...) or explicit Information matching
 ```
 
-Exact-version formulas remain at that version and are not linked into your
-PATH, so they can coexist with the default `lana`. Older versions retain their
-original language behavior and bugs. See the tap README for the version list.
+An uncertain value cannot leak into output by accident. You resolve it,
+observe something that settles it, or handle the uncertainty on purpose.
 
-### Build from source
+## Ask what knowing is worth
 
-You need Git, Rust/Cargo, Python 3.11 or newer, and a native linker to build Lana. The installed `lana` command does not require Python.
+Information theory is part of the language, and it is exact:
 
-1. Download and install Lana:
+```lana
+import "std/core" as core;
 
-```bash
-git clone https://github.com/oponite/lana.git
-cd lana
-python3 tools/build.py install --prefix "$HOME/.local"
+let weather = joint correlated (forecast, sky) with support: [
+    ["rain", "rain", 0.35],
+    ["rain", "sun",  0.05],
+    ["sun",  "rain", 0.10],
+    ["sun",  "sun",  0.50]
+];
+
+print(core.mutual_information(weather, ["forecast"], ["sky"]));   // 0.385 bits
+let told = observe(weather, {"forecast": "rain"});
+print(inspect_information(project(told, "sky"))["support"]);
+// sky = rain 0.875, sun 0.125
 ```
 
-2. Add Lana to your shell's `PATH`, then check the installation:
+The forecast is worth 0.385 bits about the sky. Once it says rain, rain
+becomes 87.5% likely.
 
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-lana version
+## Agents can't act on a guess
+
+An agent is 90% sure `build.log` is scratch output. Lana will not let that
+guess delete it:
+
+```lana
+if (is_scratch) { write_text("build.log", ""); }
 ```
 
-3. Create and run your first program:
-
-```bash
-lana new hello-lana
-cd hello-lana
-lana run
-lana test
+```text
+error: unresolved Information branches cannot perform effects
 ```
 
-See [Contributing](CONTRIBUTING.md) for build, install, test, universal macOS,
-and packaging instructions.
+The program must state its policy. This one acts only when it is nearly
+certain, and asks a human otherwise:
 
-## Integrations
+```lana
+import "std/core" as core;
 
-The optional integrations connect Lana to JSON callers, MCP hosts,
-Jupyter, VS Code, and Neovim through the Rust CLI and persistent worker.
-See [`integrations/README.md`](integrations/README.md).
+fn chance(information, wanted) {
+    let total = 0;
+    for row in inspect_information(information)["support"] {
+        if (row["value"] == wanted) { total = total + row["weight"]; }
+    }
+    return total;
+}
+
+fn decide(is_scratch) {
+    let sure = chance(is_scratch, true);
+    if (sure >= 0.99) { return "delete"; }
+    if (sure <= 0.01) { return "keep"; }
+    return format("ask a human: {}% sure it is scratch", floor(sure * 100 + 0.5));
+}
+
+print(decide(core.distribution([[true, 0.9], [false, 0.1]])));      // ask a human: 90% sure it is scratch
+print(decide(core.distribution([[true, 0.999], [false, 0.001]])));  // delete
+print(decide(core.distribution([[false, 1.0]])));                   // keep
+```
+
+Real actions go further. `std/execution` sends a webhook only with an
+authorization that the policy engine issued for that exact plan. Program code
+cannot forge or edit one, and every send leaves a durable receipt.
+
+## Your code already works
+
+Ordinary functions run unchanged on uncertain inputs:
+
+```lana
+import "std/core" as core;
+
+fn fahrenheit(c) { return c * 9 / 5 + 32; }
+
+print(fahrenheit(20));   // 68
+
+let f = fahrenheit(core.distribution([[19, 0.25], [20, 0.5], [21, 0.25]]));
+print(resolve(observe(f, possibility([68]))));   // 68
+```
+
+| Celsius | Fahrenheit | Weight |
+|---|---|---|
+| 19 | 66.2 | 0.25 |
+| 20 | 68 | 0.5 |
+| 21 | 69.8 | 0.25 |
+
+Each result also records where it came from: `derivation(f)` names
+`fahrenheit` and the line that produced it.
+
+## Also in the box
+
+- **GPU tensors.** Tensors run on Metal (Apple Silicon) and CUDA (Linux, NVIDIA)
+  behind an explicit `gpu` capability, with reverse-mode autodiff and
+  training:
+
+  ```lana
+  let gpu = grant(capability("gpu"), "use");
+  let x = to_device(cast(ones([1024, 1024]), "f32"), "gpu", gpu);
+  print(device(matmul(x, x)));   // metal
+  ```
+
+- **Evidence and assumptions.** `evidence(value, "north wall thermometer")` and
+  `assume(value, "calibrated this week")` attach provenance that `explain`
+  and `derivation` report.
+- **Learning you can audit.** `std/rules` and `std/trees` learn from data,
+  validate on a holdout, save versions, accept counterexamples, and roll back.
+- **Quantum information.** Density operators, POVMs, channels, partial traces,
+  and separability checks, validated before use.
+- **Live programs** that update when observations arrive, and **persistent
+  Information** that survives restarts (both below).
+- **A self-hosted compiler.** Lana's compiler is written in Lana and rebuilds
+  itself byte for byte.
 
 ## Persistent Information
 
-Save a finite law in a dataset, reopen it, and use it as native Information:
+Save a Distribution in a dataset, reopen it, and use it as native Information:
 
 ```lana
-let saved = dataset_snapshot("beliefs", null);
+let saved = dataset_snapshot("readings", null);
 let rows = dataset_values(saved);
 let output = sample_value(sample(rows[0].value));
 ```
 
-Loading and sampling leave the saved law unchanged. Sampling draws from the
-configured random stream; outputs are stored only through an explicit update.
-The [complete program](docs/reference/PRODUCT_SURFACE.md#persistent-information)
-saves a law, reopens it on later runs, and optionally retains sampled outputs.
-Loaded rows are immutable captures; they do not
-restore a live subscription. Reuse one loaded array to preserve its shared
-dependencies. See the [dataset contract](docs/authority/SPEC.md#dataset-history-calls).
+Loading and sampling leave the saved Distribution unchanged. Sampling draws
+from the configured random stream; outputs are stored only through an explicit
+update. The [complete program](docs/reference/PRODUCT_SURFACE.md#persistent-information)
+saves a Distribution, reopens it on later runs, and optionally retains sampled
+outputs. Loaded rows are immutable captures; they do not restore a live
+subscription. Reuse one loaded array to preserve its shared dependencies. See
+the [dataset contract](docs/authority/SPEC.md#dataset-history-calls).
 
 ## Live programs
 
@@ -109,17 +190,8 @@ quit
 the selected root and affected pure values without rerunning top-level code.
 Handles end with the host process. `lana run` remains one-shot.
 
-## Development Policy
+## More
 
-The Lana language, compiler, bytecode, and VM are under active development.
-Changes preserve the documented authority order, compatibility expectations,
-correctness, security, and data integrity.
-
-Language, bytecode, VM, and mathematical-contract changes update the highest
-applicable authority before implementation. [GOVERNANCE.md](docs/maintainers/GOVERNANCE.md)
-defines the process, and [DECISIONS.md](docs/maintainers/DECISIONS.md) records implemented design
-decisions without overriding the specs.
-
-Use `lana new`, `build`, `run`, and `test` for ordinary projects.
-[Contributing](CONTRIBUTING.md) describes builds and developer checks.
-The [support matrix](docs/reference/PRODUCT_SUPPORT.md) describes platforms and bytecode compatibility.
+- [Install](docs/guides/INSTALL.md): Homebrew, or build from source.
+- [Integrations](integrations/README.md): JSON callers, MCP hosts, Jupyter, VS Code, and Neovim.
+- [Development policy](docs/maintainers/GOVERNANCE.md), [contributing](CONTRIBUTING.md), and the [support matrix](docs/reference/PRODUCT_SUPPORT.md).

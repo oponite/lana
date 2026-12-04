@@ -52,6 +52,7 @@
   {"name": "native_live_host_boundaries", "command": ["{python}", "{root}/tests/test_live_host.py", "{cli}"], "contains": ["LIVE_HOST_PASS"]},
   {"name": "native_m6_effect_once_pass", "command": ["{cli}", "run", "{root}/tests/regression/m6_effect_once_pass.lana"], "contains": ["1"]},
   {"name": "native_m7_shared_pass", "command": ["{cli}", "run", "{root}/tests/regression/m7_shared_pass.lana"], "contains": ["M7_SHARED_PASS"]},
+  {"name": "native_provenance_label_text_pass", "command": ["{cli}", "run", "{root}/tests/regression/provenance_label_text_pass.lana"], "contains": ["PROVENANCE_LABEL_TEXT_PASS"]},
   {"name": "native_m10_inspector_pass", "command": ["{cli}", "run", "{root}/tests/regression/m10_inspector_pass.lana"], "contains": ["M10_INSPECTOR_PASS"]},
   {"name": "native_m6_unrelated_rejected", "command": ["{cli}", "run", "{root}/tests/regression/m6_unrelated_rejected.lana"], "expect_failure": true},
   {"name": "native_m6_uncertain_effect_rejected", "command": ["{cli}", "run", "{root}/tests/regression/m6_uncertain_effect_rejected.lana"], "expect_failure": true},
