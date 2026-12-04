@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.4.1
+
+Bug fix.
+
+- `evidence` and `assume` labels that contain spaces, or look like a constant
+  reference such as `"S1"`, now compile and keep their exact text. They
+  previously failed with `LANA_ERR_FORMAT`, or for `"S1"` could take
+  another string constant as the label. The
+  compiler writes labels hex-encoded (`hex:...`) in textual assembly; bytecode
+  is unchanged.
+
 ## 4.4.0
 
 Worker programs over standard input.

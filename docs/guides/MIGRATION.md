@@ -1,3 +1,8 @@
+# Migrating to Lana 4.4.1
+
+Nothing that ran on 4.4.0 changes. `evidence` and `assume` labels with spaces
+now compile; bytecode is unchanged.
+
 # Migrating to Lana 4.4.0
 
 Nothing that ran on 4.3.0 changes. 4.4.0 adds `read_line()` (D066); bytecode

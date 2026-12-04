@@ -763,8 +763,8 @@ fn is_provenance_operation(operation) {
 
 fn emit_provenance(context, operation, arguments) {
     let source = emit_expression(context, arguments[0]); let destination = new_register(context);
-    if (operation == "evidence") { array_push(context[0], string_concat("EVIDENCE ", reg(source), " ", reg(destination), " ", arguments[1][2])); return destination; }
-    if (operation == "assume") { array_push(context[0], string_concat("ASSUME ", reg(source), " ", reg(destination), " ", arguments[1][2])); return destination; }
+    if (operation == "evidence") { array_push(context[0], string_concat("EVIDENCE ", reg(source), " ", reg(destination), " hex:", string_hex(arguments[1][2]))); return destination; }
+    if (operation == "assume") { array_push(context[0], string_concat("ASSUME ", reg(source), " ", reg(destination), " hex:", string_hex(arguments[1][2]))); return destination; }
     if (operation == "derivation") { array_push(context[0], string_concat("DERIVATION ", reg(source), " ", reg(destination))); return destination; }
     array_push(context[0], string_concat("EXPLAIN ", reg(source), " ", reg(destination))); return destination;
 }

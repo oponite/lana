@@ -1293,7 +1293,12 @@ fn emit_line(
             expect(4)?;
             let a = reg(tokens[1])?;
             let b = reg(tokens[2])?;
-            let c = string_constant(chunk, tokens[3])?;
+            // The compiler hex-encodes labels so spaces and `S<n>`-shaped text stay literal.
+            let c = match tokens[3].strip_prefix("hex:") {
+                Some("") => return Err(LanaError::Format.into()),
+                Some(encoded) => add_hex_string(chunk, encoded)?,
+                None => string_constant(chunk, tokens[3])?,
+            };
             ins.opcode = if tokens[0] == "EVIDENCE" {
                 OpCode::Evidence
             } else {
