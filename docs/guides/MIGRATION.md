@@ -8,6 +8,11 @@
   `LANA_ERR_UNSUPPORTED_OPERATION` instead of crashing.
 - `resume` after `update` replays the update's own data, so its parameters
   can differ from 4.4.x, which replayed the original data.
+- Write `distribution(...)` and `kernel(...)` instead of `core.distribution(...)`
+  and `core.kernel(...)`. The old forms warn now and are removed in 4.7.
+- Rename variables, parameters, functions, and types that use an information
+  word (`sample`, `state`, `evidence`, `kernel`, ...; the full list is in
+  `docs/authority/SPEC.md`). They warn now and are errors in 4.7.
 
 Bytecode is unchanged; no new host IDs.
 

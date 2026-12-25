@@ -405,7 +405,7 @@ let definite = resolve(refined); // succeeds only for singleton support
 
 `condition(info, evidence)` and `observe(info, evidence)` are the public
 refinement forms. The historical three-argument named-joint condition spelling
-is a compatibility alias. `std/core.distribution([[value, weight], ...])`
+is a compatibility alias. `distribution([[value, weight], ...])`
 constructs finite weighted support; `possibility([value, ...])` remains
 unweighted and cannot be sampled. For definite, Possibility, and Distribution
 inputs, evidence is either one definite value or an unweighted
@@ -448,6 +448,26 @@ observation inside an unresolved branch fail before producing an effect.
 `condition` does not record an event; successful `observe` does. Path count is
 bounded by the VM and exhaustion returns `LANA_ERR_PATH_LIMIT` without exposing a
 partial result.
+
+### Built-in constructors and reserved information words
+
+`distribution(rows)` and `kernel(input_domains, output_domain, chances_fn)`
+are built in, like `possibility(values)`, and need no import. The
+`std/core` forms `core.distribution` and `core.kernel` build the same values.
+They are deprecated: each use warns in Lana 4.5 and 4.6, and they are removed
+in 4.7.
+
+The information words are `append`, `condition`, `distribution`, `evidence`,
+`information`, `joint`, `kernel`, `measure`, `mix`, `observe`, `possibility`,
+`project`, `resolve`, `sample`, `state`, and `transform`. A program must not
+use one as the name of a variable, parameter, loop or match binding, function,
+or type. Doing so warns in 4.5 and 4.6 and is an error from 4.7. Until then the
+name keeps the meaning it had: in particular, a module that declares its own
+function or variant named `distribution` or `kernel` calls its own. Record
+fields, map keys, methods, and import aliases are not affected.
+
+A warning never changes the exit code or the emitted bytecode. The CLI writes it
+to standard error as `path:line:column-line:column: warning[deprecated]: text`.
 
 ## Finite information calls
 

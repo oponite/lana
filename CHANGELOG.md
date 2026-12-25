@@ -26,6 +26,12 @@ Training records what it did and meets Lana's uncertainty maths.
   `vjp`, and `train`. Imported impure functions are still rejected.
 - `std/decision.training_value_of_information` gives advisory continue/stop
   advice from paired held-out losses (D069).
+- `distribution` and `kernel` are built in and need no import (D070).
+- The compiler reports deprecations as warnings on standard error.
+
+Deprecated, with errors from 4.7 (D070): `core.distribution` and `core.kernel`,
+and naming a variable, function, or type after an information word such as
+`sample`, `state`, or `evidence`.
 
 Breaking: step maps no longer carry `parameters`, `gradient`, or
 `optimizer_state`; `derivation(run.params).status` is `"modeled"`, not

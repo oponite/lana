@@ -378,8 +378,18 @@ fn compile_source_file(
 ) -> Result<(), CliError> {
     let asm_path = temp_path("lana-assembly");
     let asm_str = asm_path.to_string_lossy().into_owned();
-    let program_args = vec![source_path.to_string(), asm_str.clone()];
-    if let Err(error) = run_compiler_program(compiler, &program_args) {
+    let warnings_path = temp_path("lana-warnings");
+    let program_args = vec![
+        source_path.to_string(),
+        asm_str.clone(),
+        warnings_path.to_string_lossy().into_owned(),
+    ];
+    let compiled = run_compiler_program(compiler, &program_args);
+    if let Ok(warnings) = std::fs::read_to_string(&warnings_path) {
+        eprint!("{warnings}");
+    }
+    let _ = std::fs::remove_file(&warnings_path);
+    if let Err(error) = compiled {
         let _ = std::fs::remove_file(&asm_path);
         return Err(match error {
             CliError::Run(error) => CliError::Compile {

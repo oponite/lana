@@ -6,7 +6,7 @@ fn noisy_chances(input) {
 }
 
 let root = joint correlated (r) with support: [[0, 0.5], [1, 0.5]];
-let noisy = info.kernel([[0, 1]], [0, 1], noisy_chances);
+let noisy = kernel([[0, 1]], [0, 1], noisy_chances);
 let graph = info.network(root, [{name: "y", parents: ["r"], kernel: noisy}]);
 let result = info.infer(graph, ["y"], {r: 0});
 let entropy = info.entropy(result, ["y"]);

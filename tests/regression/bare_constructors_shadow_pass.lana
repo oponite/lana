@@ -1,0 +1,7 @@
+// D070: a module's own function keeps the name, with a warning, until 4.7.
+fn distribution(value) { return value + 1; }
+fn kernel(value) { return value + 2; }
+
+assert(distribution(1) == 2, "own distribution wins");
+assert(kernel(1) == 3, "own kernel wins");
+print("SHADOW_PASS");

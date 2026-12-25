@@ -39,23 +39,23 @@ fn string_in(values, wanted) {
     return false;
 }
 
-fn prior_has_state(current_information, state) {
+fn prior_has_state(current_information, candidate) {
     let index = 0;
     while (index < array_length(current_information)) {
-        if (current_information[index].state == state) { return true; }
+        if (current_information[index].state == candidate) { return true; }
         index = index + 1;
     }
     return false;
 }
 
-fn utility_value(utility, action, state) {
+fn utility_value(utility, action, candidate) {
     let found = 0;
     let value = 0;
     let index = 0;
     while (index < array_length(utility)) {
         let row = utility[index];
         if (row.action == action) {
-            if (row.state == state) {
+            if (row.state == candidate) {
                 found = found + 1;
                 value = row.value;
             }

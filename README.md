@@ -20,9 +20,7 @@ When the condition is unknown, `if` does not guess. It runs both branches and
 keeps the weights:
 
 ```lana
-import "std/core" as core;
-
-let raining = core.distribution([[true, 0.3], [false, 0.7]]);
+let raining = distribution([[true, 0.3], [false, 0.7]]);
 let commute = 0;
 if (raining) { commute = 25; } else { commute = 15; }
 
@@ -77,11 +75,9 @@ The program must state its policy. This one acts only when it is nearly
 certain, and asks a human otherwise:
 
 ```lana
-import "std/core" as core;
-
-fn chance(information, wanted) {
+fn chance(belief, wanted) {
     let total = 0;
-    for row in inspect_information(information)["support"] {
+    for row in inspect_information(belief)["support"] {
         if (row["value"] == wanted) { total = total + row["weight"]; }
     }
     return total;
@@ -94,9 +90,9 @@ fn decide(is_scratch) {
     return format("ask a human: {}% sure it is scratch", floor(sure * 100 + 0.5));
 }
 
-print(decide(core.distribution([[true, 0.9], [false, 0.1]])));      // ask a human: 90% sure it is scratch
-print(decide(core.distribution([[true, 0.999], [false, 0.001]])));  // delete
-print(decide(core.distribution([[false, 1.0]])));                   // keep
+print(decide(distribution([[true, 0.9], [false, 0.1]])));      // ask a human: 90% sure it is scratch
+print(decide(distribution([[true, 0.999], [false, 0.001]])));  // delete
+print(decide(distribution([[false, 1.0]])));                   // keep
 ```
 
 Real actions go further. `std/execution` sends a webhook only with an
@@ -108,13 +104,11 @@ cannot forge or edit one, and every send leaves a durable receipt.
 Ordinary functions run unchanged on uncertain inputs:
 
 ```lana
-import "std/core" as core;
-
 fn fahrenheit(c) { return c * 9 / 5 + 32; }
 
 print(fahrenheit(20));   // 68
 
-let f = fahrenheit(core.distribution([[19, 0.25], [20, 0.5], [21, 0.25]]));
+let f = fahrenheit(distribution([[19, 0.25], [20, 0.5], [21, 0.25]]));
 print(resolve(observe(f, possibility([68]))));   // 68
 ```
 

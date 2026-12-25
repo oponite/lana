@@ -84,7 +84,9 @@ fn module_symbols(box, path, source, imports, declarations) {
 }
 
 fn workspace_symbols(modules) {
-    let result = {"definitions":[],"references":[],"reserved":map_keys(resolver.compiler_reserved_calls())}; let paths = map_keys(modules); let exports = map_new(); let index = 0;
+    let result = {"definitions":[],"references":[],"reserved":map_keys(resolver.compiler_reserved_calls())}; let words = resolver.information_words(); let word = 0;
+    while (word < array_length(words)) { array_push(result["reserved"], words[word]); word = word + 1; }
+    let paths = map_keys(modules); let exports = map_new(); let index = 0;
     while (index < array_length(paths)) {
         let path = paths[index]; let names = map_keys(modules[path]["exports"]); let item = 0;
         while (item < array_length(names)) { exports[string_concat(path, "#export:", names[item])] = modules[path]["exports"][names[item]]; item = item + 1; }
@@ -193,10 +195,19 @@ fn load_module(path, prefix, modules, stack, root) {
         }
         import_index = import_index + 1;
     }
+    if (resolver.builtin_constructor_available(syntax_tree, "distribution")) { import_names["distribution"] = "__core_distribution__"; }
+    if (resolver.builtin_constructor_available(syntax_tree, "kernel")) { import_names["kernel"] = "__core_kernel__"; }
     let resolved = resolver.resolve_program_with_symbols(syntax_tree, imported_objects, map_has(modules, "source_override"), import_names, import_effects);
     if (map_has(modules, "source_override")) {
         let symbols = module_symbols(resolved[4], canonical, source, symbol_imports, syntax_tree[3]);
         modules["symbol_modules"][canonical] = symbols;
+    }
+    // std/core itself declares the deprecated names; only the caller's code is reported.
+    let reported = map_has(modules, "warnings");
+    if (reported) { if (path_exists(modules["stdlib_dir"])) { reported = !emitter.portable_under(canonical, path_resolve(modules["stdlib_dir"], "")); } }
+    if (reported) {
+        let warning = 0;
+        while (warning < array_length(resolved[4][4])) { array_push(modules["warnings"], string_concat(path, ":", resolved[4][4][warning], "\n")); warning = warning + 1; }
     }
     let semantic_ir = ir.lower(resolved);
     let local_names = map_new(); let local_index = 0;
@@ -236,9 +247,9 @@ fn project_new(directory) {
     write_text_atomic(project_path(directory, "src/belief.lana"),
         "fn label() { return \"confirmed\"; }\n");
     write_text_atomic(project_path(directory, "src/main.lana"),
-        "import \"std/core\" as core;\n\nfn main() { let options = core.distribution([[\"confirmed\", 1.0]]); print(\"Core distribution ready\"); }\nmain();\n");
+        "fn main() { let options = distribution([[\"confirmed\", 1.0]]); print(\"Core distribution ready\"); }\nmain();\n");
     write_text_atomic(project_path(directory, "tests/main_test.lana"),
-        "import \"../src/belief.lana\" as belief;\nimport \"std/core\" as core;\n\nlet options = core.distribution([[\"confirmed\", 1.0]]);\nprint(\"first program Core distribution\");\n");
+        "import \"../src/belief.lana\" as belief;\n\nlet options = distribution([[\"confirmed\", 1.0]]);\nprint(\"first program Core distribution\");\n");
     print(string_concat("created ", directory));
 }
 
@@ -536,8 +547,11 @@ if (argv[0] == "--project-new") {
             let stdlib_dir = getenv("LANA_STDLIB_DIR");
             if (stdlib_dir == "") { stdlib_dir = "stdlib"; }
             map_set(modules, "stdlib_dir", stdlib_dir);
+            modules["warnings"] = array_new(0);
             let root = load_module(argv[0], "", modules, array_new(0), true);
             write_text(argv[1], emitter.emit_modules(modules, root));
+            // The caller prints these on stderr, so they never mix with program output.
+            if (array_length(argv) > 2) { write_text(argv[2], string_join(modules["warnings"], "")); }
         }
         }
     }

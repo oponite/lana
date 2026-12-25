@@ -674,7 +674,23 @@ fn type_error(node, message) {
 // column] and references are [name, line, column]. Line/column are 1-based.
 // The box is carried inside the environment under a reserved key so it flows
 // through the existing environment threading without changing signatures.
-fn symbol_box_new() { return [array_new(0), array_new(0), map_new(), false]; }
+// Binding one of these names warns in 4.5 and 4.6 and is an error from 4.7 (D070).
+fn information_words() { return ["append", "condition", "distribution", "evidence", "information", "joint", "kernel", "measure", "mix", "observe", "possibility", "project", "resolve", "sample", "state", "transform"]; }
+
+// box: definitions, references, functions, tracking, warnings, seen warnings, information words
+fn symbol_box_new() {
+    let names = information_words(); let words = map_new(); let index = 0;
+    while (index < array_length(names)) { words[names[index]] = true; index = index + 1; }
+    return [array_new(0), array_new(0), map_new(), false, array_new(0), map_new(), words];
+}
+
+// Loop bodies and object programs resolve more than once, so each warning is kept once.
+fn deprecation_warning(box, line, column, message) {
+    let place = string_concat(number_to_string(line), ":", number_to_string(column));
+    let text = string_concat(place, "-", place, ": warning[deprecated]: ", message);
+    if (!map_has(box[5], text)) { box[5][text] = true; array_push(box[4], text); }
+    return null;
+}
 
 fn symbol_box_of(environment) {
     if (!map_has(environment, "__symbols__")) { return null; }
@@ -688,6 +704,9 @@ fn symbol_identity(name, line, column) {
 fn symbol_add_definition(environment, name, kind, value_type, line, column) {
     let box = symbol_box_of(environment);
     if (box != null) {
+        if (map_has(box[6], name)) {
+            deprecation_warning(box, line, column, string_concat(kind, " `", name, "` uses the name of an information primitive; rename it (error from Lana 4.7)"));
+        }
         if (!box[3]) { if (kind == "function") { box[2][name] = true; } return null; }
         let identity = symbol_identity(name, line, column);
         environment[string_concat("__binding__", name)] = identity;
@@ -1672,6 +1691,32 @@ fn call_name_alias(name) {
     return name;
 }
 
+fn core_constructor_warning(node, environment, name) {
+    if (node[1] != name) {
+        deprecation_warning(symbol_box_of(environment), node[3], node[4], string_concat("`", node[1], "` is deprecated; write `", name, "` (removed in Lana 4.7)"));
+    }
+    return null;
+}
+
+// The `core.` forms are typed only at module level, as before; the bare forms are typed everywhere.
+fn core_constructor_typed(node, environment, name, aliases) {
+    if (node[1] == name) { return true; }
+    return map_has(environment, aliases);
+}
+
+// `distribution` and `kernel` are built in unless the module declares that name itself (D070).
+fn builtin_constructor_available(program, name) {
+    let index = 0;
+    while (index < array_length(program[1])) { if (program[1][index][1] == name) { return false; } index = index + 1; }
+    index = 0;
+    while (index < array_length(program[4])) {
+        let variants = program[4][index][3]; let variant = 0;
+        while (variant < array_length(variants)) { if (variants[variant][1] == name) { return false; } variant = variant + 1; }
+        index = index + 1;
+    }
+    return true;
+}
+
 fn resolve_call(node, environment) {
     if (map_has(environment, "__oo__")) { let object_call = oo_call(node, environment); if (object_call != null) { return object_call; } }
     let user_function = false;
@@ -1702,21 +1747,27 @@ fn resolve_call(node, environment) {
             return typed(node, type_unknown(), effects_combine(effect_value, called_effect));
         }
     } } }
-    if (map_has(environment, "__core_distribution_aliases__")) {
-        if (map_has(map_get(environment, "__core_distribution_aliases__"), node[1])) {
+    let constructor = "";
+    if (registry != null) { if (map_has(registry[8], node[1])) { constructor = registry[8][node[1]]; } }
+    if (constructor == "__core_distribution__") {
+        core_constructor_warning(node, environment, "distribution");
+        if (core_constructor_typed(node, environment, "distribution", "__core_distribution_aliases__")) {
             require_argument_count(node[1], resolved, 1);
             return typed(node, type_information(type_unknown()), effect_value);
         }
     }
-    if (map_has(environment, "__core_kernel_aliases__")) {
-        if (map_has(map_get(environment, "__core_kernel_aliases__"), node[1])) {
+    if (constructor == "__core_kernel__") {
+        core_constructor_warning(node, environment, "kernel");
+        if (core_constructor_typed(node, environment, "kernel", "__core_kernel_aliases__")) {
             require_argument_count(node[1], resolved, 3);
             if (node[2][2][0] != 21) { type_error(node, "kernel callback must be a function name"); }
             let callback = node[2][2][1];
-            if (!is_function_name(environment, callback)) { type_error(node, "kernel callback must be a top-level function"); }
+            if (!map_has(environment["__function_ops__"], callback)) { type_error(node, "kernel callback must be a top-level function"); }
             let function_effects = map_get(environment, "__function_effects__");
-            if (!map_has(function_effects, callback)) { type_error(node, "kernel callback effects are unknown"); }
-            if (!effects_is_pure(map_get(function_effects, callback))) { type_error(node, "kernel requires a pure function"); }
+            // A function body can name a callback declared later; the VM still enforces purity.
+            if (map_has(function_effects, callback)) {
+                if (!effects_is_pure(map_get(function_effects, callback))) { type_error(node, "kernel requires a pure function"); }
+            }
             return typed(node, type_ordinary("kernel"), effect_value);
         }
     }

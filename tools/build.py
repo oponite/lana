@@ -129,7 +129,7 @@ def package_prefix(source, output):
         if f"Lana {version} (LABC v2," not in result.stdout:
             raise RuntimeError("installed prefix version does not match VERSION")
         check = work / "check.lana"
-        check.write_text('import "std/core" as core; assert(resolve(core.distribution([[7, 1]])) == 7, "packaged stdlib");\n')
+        check.write_text('import "std/core" as core; assert(resolve(distribution([[7, 1]])) == 7, "packaged stdlib");\n')
         subprocess.run([prefix / "bin/lana", "run", check], cwd=work, env=env,
                        capture_output=True, text=True, check=True, timeout=60)
         staged = work / "archive.tar.gz"
