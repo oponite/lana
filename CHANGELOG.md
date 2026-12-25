@@ -1,5 +1,42 @@
 # Changelog
 
+## 4.5.0
+
+Training records what it did and meets Lana's uncertainty maths.
+
+- A training result keeps a recipe, not copies (D067): its initial
+  parameters, functions, optimizer, and data segments, plus the final state.
+  Each step map is exactly `{epoch, batch, loss}`, where `loss` is the mean loss
+  over the step's examples. `train` takes an optional eighth argument,
+  `checkpoint_every`, and `resume(run, i)` replays from the latest checkpoint.
+- `resume` after `update` now replays the update's own data. It used to replay
+  the original data and batch size.
+- Trained `params` have evidence status `modeled`, from one approximate
+  derivation per `train`, `update`, or `resume` call.
+- `train`, `update`, and `resume` share one step rule: a non-finite loss,
+  gradient, or optimizer state fails. A complex or STATE `initial_params`
+  fails with `LANA_ERR_UNSUPPORTED_OPERATION`; it used to crash.
+- `infer` accepts a training result as `prior` (D068). Variational `infer` no
+  longer panics when the model returns its parameter tensor.
+- `std/core` adds `combine` (elementwise relationship-aware APPEND that can be
+  differentiated and trained), `empirical_pair` and `empirical_triple` (binned
+  tensors as finite joints for `entropy`, `mutual_information`, and `broja`),
+  and `posterior_uncertainty`.
+- An imported pure function stays pure, so it may be used inside `grad`,
+  `vjp`, and `train`. Imported impure functions are still rejected.
+- `std/decision.training_value_of_information` gives advisory continue/stop
+  advice from paired held-out losses (D069).
+- `distribution` and `kernel` are built in and need no import (D070).
+- The compiler reports deprecations as warnings on standard error.
+
+Deprecated, with errors from 4.7 (D070): `core.distribution` and `core.kernel`,
+and naming a variable, function, or type after an information word such as
+`sample`, `state`, or `evidence`.
+
+Breaking: step maps no longer carry `parameters`, `gradient`, or
+`optimizer_state`; `derivation(run.params).status` is `"modeled"`, not
+`"exact"`.
+
 ## 4.4.1
 
 Bug fix.

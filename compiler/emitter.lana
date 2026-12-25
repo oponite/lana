@@ -20,9 +20,9 @@ fn new_label(context, kind) {
     return string_concat("__", context[4], "_", kind, "_", number_to_string(context[3]));
 }
 
-fn symbol_add(context, name, register, information) {
+fn symbol_add(context, name, register, is_information) {
     map_set(context[1], name, register);
-    map_set(context[5], name, information);
+    map_set(context[5], name, is_information);
     if (register + 1 > context[7]) { context[7] = register + 1; }
     if (register + 1 > context[12]) { context[12] = register + 1; }
     return register;
@@ -698,9 +698,9 @@ fn emit_force_all(context, source_node) {
     array_push(context[0], string_concat("HOST_CALL lazy_bound ", reg(bound_base), " 1 ", reg(bound)));
     let start = new_label(context, "force_all"); let end = new_label(context, "endforce_all");
     array_push(context[0], string_concat(start, ":"));
-    let condition = new_register(context);
-    array_push(context[0], string_concat("COMPARE ", reg(index), " < ", reg(bound), " ", reg(condition)));
-    array_push(context[0], string_concat("JUMP_IF_FALSE ", reg(condition), " ", end));
+    let predicate_reg = new_register(context);
+    array_push(context[0], string_concat("COMPARE ", reg(index), " < ", reg(bound), " ", reg(predicate_reg)));
+    array_push(context[0], string_concat("JUMP_IF_FALSE ", reg(predicate_reg), " ", end));
     let element = new_register(context);
     array_push(context[0], string_concat("FORCE ", reg(element), " ", reg(source), " ", reg(index)));
     let push_base = context[2]; let push = new_register(context);
@@ -873,14 +873,14 @@ fn emit_expression(context, node) {
     return emit_extended_expression(context, node);
 }
 
-fn emit_assignment(context, target, value, information) {
+fn emit_assignment(context, target, value, is_information) {
     if (target[0] == 48) {
         let receiver = emit_expression(context, target[3][0]); let source = emit_expression(context, value);
         array_push(context[0], string_concat("OO_SET ", reg(receiver), " ", reg(source), " ", context[8][2][target[2]]["hex"], " ", number_to_string(target[4]))); return null;
     }
     if (target[0] == 21) {
         let source = emit_expression(context, value); let destination = symbol_find(context, target[1]);
-        map_set(context[5], target[1], information);
+        map_set(context[5], target[1], is_information);
         array_push(context[0], string_concat("MOVE ", reg(destination), " ", reg(source))); return null;
     }
     if (target[0] == 26) {
@@ -1021,20 +1021,20 @@ fn emit_iter_prologue(context, iterable, is_generator, prefix) {
     return [start, end, arr, i, element, 1];
 }
 
-fn emit_iter_epilogue(context, state) {
-    if (state[5] == 0) {
+fn emit_iter_epilogue(context, loop_state) {
+    if (loop_state[5] == 0) {
         let r2 = new_register(context);
-        array_push(context[0], string_concat("NEXT ", reg(state[2]), " ", reg(r2)));
-        array_push(context[0], string_concat("MOVE ", reg(state[3]), " ", reg(r2)));
+        array_push(context[0], string_concat("NEXT ", reg(loop_state[2]), " ", reg(r2)));
+        array_push(context[0], string_concat("MOVE ", reg(loop_state[3]), " ", reg(r2)));
     } else {
         let one = new_register(context);
         array_push(context[0], string_concat("LOAD_CONST ", reg(one), " 1"));
         let next = new_register(context);
-        array_push(context[0], string_concat("BINARY ", reg(state[3]), " + ", reg(one), " ", reg(next)));
-        array_push(context[0], string_concat("MOVE ", reg(state[3]), " ", reg(next)));
+        array_push(context[0], string_concat("BINARY ", reg(loop_state[3]), " + ", reg(one), " ", reg(next)));
+        array_push(context[0], string_concat("MOVE ", reg(loop_state[3]), " ", reg(next)));
     }
-    array_push(context[0], string_concat("JUMP ", state[0]));
-    array_push(context[0], string_concat(state[1], ":"));
+    array_push(context[0], string_concat("JUMP ", loop_state[0]));
+    array_push(context[0], string_concat(loop_state[1], ":"));
     return null;
 }
 
@@ -1043,14 +1043,14 @@ fn emit_iterator_map(context, node) {
     let iterable = emit_expression(context, node[2][1]);
     let result = new_register(context);
     array_push(context[0], string_concat("ARRAY_NEW ", reg(result), " ", reg(context[2]), " 0"));
-    let state = emit_iter_prologue(context, iterable, node[5], "map");
-    let packed = pack_registers(context, [state[4]]);
+    let loop_state = emit_iter_prologue(context, iterable, node[5], "map");
+    let packed = pack_registers(context, [loop_state[4]]);
     let f_result = new_register(context);
     emit_generator_call(context, call_target(context, f_name), packed, f_result);
     let push = pack_registers(context, [result, f_result]);
     let ignored = new_register(context);
     array_push(context[0], string_concat("HOST_CALL array_push ", reg(push[0]), " 2 ", reg(ignored)));
-    emit_iter_epilogue(context, state);
+    emit_iter_epilogue(context, loop_state);
     return result;
 }
 
@@ -1059,17 +1059,17 @@ fn emit_iterator_filter(context, node) {
     let iterable = emit_expression(context, node[2][1]);
     let result = new_register(context);
     array_push(context[0], string_concat("ARRAY_NEW ", reg(result), " ", reg(context[2]), " 0"));
-    let state = emit_iter_prologue(context, iterable, node[5], "filter");
-    let packed = pack_registers(context, [state[4]]);
+    let loop_state = emit_iter_prologue(context, iterable, node[5], "filter");
+    let packed = pack_registers(context, [loop_state[4]]);
     let f_result = new_register(context);
     emit_generator_call(context, call_target(context, f_name), packed, f_result);
     let skip = new_label(context, "skip");
     array_push(context[0], string_concat("JUMP_IF_FALSE ", reg(f_result), " ", skip));
-    let push = pack_registers(context, [result, state[4]]);
+    let push = pack_registers(context, [result, loop_state[4]]);
     let ignored = new_register(context);
     array_push(context[0], string_concat("HOST_CALL array_push ", reg(push[0]), " 2 ", reg(ignored)));
     array_push(context[0], string_concat(skip, ":"));
-    emit_iter_epilogue(context, state);
+    emit_iter_epilogue(context, loop_state);
     return result;
 }
 
@@ -1077,12 +1077,12 @@ fn emit_iterator_reduce(context, node) {
     let f_name = node[2][0][1];
     let iterable = emit_expression(context, node[2][1]);
     let acc = emit_expression(context, node[2][2]);
-    let state = emit_iter_prologue(context, iterable, node[5], "reduce");
-    let packed = pack_registers(context, [acc, state[4]]);
+    let loop_state = emit_iter_prologue(context, iterable, node[5], "reduce");
+    let packed = pack_registers(context, [acc, loop_state[4]]);
     let f_result = new_register(context);
     emit_generator_call(context, call_target(context, f_name), packed, f_result);
     array_push(context[0], string_concat("MOVE ", reg(acc), " ", reg(f_result)));
-    emit_iter_epilogue(context, state);
+    emit_iter_epilogue(context, loop_state);
     return acc;
 }
 
@@ -1099,8 +1099,8 @@ fn emit_comprehension(context, node) {
     if (kind == "map") {
         array_push(context[0], string_concat("HOST_CALL map_new ", reg(result), " 0 ", reg(result)));
     }
-    let state = emit_iter_prologue(context, iterable, node[10], "comp");
-    let element_reg = state[4];
+    let loop_state = emit_iter_prologue(context, iterable, node[10], "comp");
+    let element_reg = loop_state[4];
     if (kind == "map") {
         let key_reg = emit_index_get_const(context, element_reg, 0);
         let value_reg = emit_index_get_const(context, element_reg, 1);
@@ -1138,7 +1138,7 @@ fn emit_comprehension(context, node) {
         array_push(context[0], string_concat("HOST_CALL map_set ", reg(packed[0]), " 3 ", reg(ignored)));
     }
     if (skip != null) { array_push(context[0], string_concat(skip, ":")); }
-    emit_iter_epilogue(context, state);
+    emit_iter_epilogue(context, loop_state);
     return result;
 }
 

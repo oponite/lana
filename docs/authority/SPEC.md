@@ -405,7 +405,7 @@ let definite = resolve(refined); // succeeds only for singleton support
 
 `condition(info, evidence)` and `observe(info, evidence)` are the public
 refinement forms. The historical three-argument named-joint condition spelling
-is a compatibility alias. `std/core.distribution([[value, weight], ...])`
+is a compatibility alias. `distribution([[value, weight], ...])`
 constructs finite weighted support; `possibility([value, ...])` remains
 unweighted and cannot be sampled. For definite, Possibility, and Distribution
 inputs, evidence is either one definite value or an unweighted
@@ -449,6 +449,26 @@ observation inside an unresolved branch fail before producing an effect.
 bounded by the VM and exhaustion returns `LANA_ERR_PATH_LIMIT` without exposing a
 partial result.
 
+### Built-in constructors and reserved information words
+
+`distribution(rows)` and `kernel(input_domains, output_domain, chances_fn)`
+are built in, like `possibility(values)`, and need no import. The
+`std/core` forms `core.distribution` and `core.kernel` build the same values.
+They are deprecated: each use warns in Lana 4.5 and 4.6, and they are removed
+in 4.7.
+
+The information words are `append`, `condition`, `distribution`, `evidence`,
+`information`, `joint`, `kernel`, `measure`, `mix`, `observe`, `possibility`,
+`project`, `resolve`, `sample`, `state`, and `transform`. A program must not
+use one as the name of a variable, parameter, loop or match binding, function,
+or type. Doing so warns in 4.5 and 4.6 and is an error from 4.7. Until then the
+name keeps the meaning it had: in particular, a module that declares its own
+function or variant named `distribution` or `kernel` calls its own. Record
+fields, map keys, methods, and import aliases are not affected.
+
+A warning never changes the exit code or the emitted bytecode. The CLI writes it
+to standard error as `path:line:column-line:column: warning[deprecated]: text`.
+
 ## Finite information calls
 
 Import `std/core` and call `entropy(joint, names)`,
@@ -468,6 +488,30 @@ mass_residual, error_bound_bits, input_revision, target, x, y}`.
 The unconverged result contains no component or total fields. A missing
 certificate sets `error_bound_bits` to null and cannot be reported as
 convergence.
+
+`empirical_pair(x, y, x_edges, y_edges)` and `empirical_triple(t, x, y,
+t_edges, x_edges, y_edges)` bin real tensors with equal element counts into a
+finite joint named `x, y` or `t, x, y`, ready for the calls above. Each edges
+array is strictly increasing finite numbers, at least two; bin `i` is
+`[e_i, e_{i+1})`, and the last bin also holds its upper edge. A row's value is
+its bin index and its weight is the fraction of elements in that cell; empty
+cells are omitted. Elements are read on the CPU in row-major order. An element
+outside the edges, a non-finite element, unequal counts, or malformed edges
+fail. Binning is the caller's declared discretization, not an estimate of a
+continuous law.
+
+`posterior_uncertainty(posterior)` returns the uncertainty-carrying tensor
+`{prediction: mean, uncertainty: variance}` of an `infer` posterior.
+`combine(a, b, mode, r)` is the elementwise relationship-aware combination of
+`docs/authority/semantics.md` §8.2 for modes `"independent"`, `"redundant"`,
+and `"complementary"`; `r` is a number or a tensor shaped like `a`, and must be
+the number `0` for `"independent"`. The redundant strength lies in `[0,1)` and
+the complementary one in `[0,1]`, as for scalar APPEND. `combine` is pure, so
+it may appear in a differentiated or trained function: inputs outside `[0,1]`,
+a strength outside the mode's range, a nonzero or tensor independent strength,
+and other modes fail with `LANA_ERR_INVALID_PARAMETERS`, and unequal shapes
+fail as elementwise arithmetic does. These three are ordinary `std/core`
+functions built from existing operations.
 
 `kernel(input_domains, output_domain, chances_fn)` accepts a nonempty
 ordered finite domain per input, a nonempty ordered output domain, and a
@@ -1183,6 +1227,9 @@ bytes remain covered by frozen compatibility fixtures.
 Imports are relative `.lana` paths and must precede executable syntax. The
 native loader canonicalizes paths, rejects cycles and imported-module top-level
 statements, deduplicates modules, and resolves local and alias-qualified calls.
+An alias-qualified call has the effect its own module inferred for that
+function, so an imported pure function may be differentiated or trained; any
+other imported function keeps its inferred effect.
 Compiler execution uses explicit 512 MiB memory and 50,000,000-instruction
 policies (D035); exhaustion is an error and never emits partial bytecode.
 The compiler verifies complete output before replacing its destination.
@@ -1205,7 +1252,18 @@ The mode labels do not perform inference, conversion, or sampling.
 
 `value_of_information(prior, candidates, actions, utility, costs)` scores
 explicit finite relationships; missing relationships remain unscorable.
-`decision_context(...)` records alternatives, utility, evidence, provenance,
+`training_value_of_information(before_losses, after_losses, epoch_cost,
+improvement_value, check_cost)` takes paired per-example held-out losses
+(equal-length arrays of finite numbers, at least two) and nonnegative finite
+costs and value. It bootstraps the mean paired improvement `before - after`,
+takes the probability of `improving` as the fraction of examples whose loss
+fell, and scores the actions `continue` and `stop` (utility
+`improvement_value - epoch_cost` or `-epoch_cost` for `continue`, `0` for
+`stop`) with one candidate observation, `held_out_check`, that reveals the
+state at `check_cost`. It returns `{advisory: true, interval,
+probability_improving, actions, decision}`, where `actions` are the baseline's
+best actions (more than one on a tie) and `decision` is the
+`value_of_information` result. It never trains. `decision_context(...)` records alternatives, utility, evidence, provenance,
 assumptions, evaluation time, and recommendation. `review_outcome(context,
 outcome)` reports decision quality separately from observed outcome quality.
 `value_of_deliberation(value, direct_cost, delay_cost)` subtracts costs;
@@ -1385,7 +1443,9 @@ Bootstrap returns exactly `{estimate, ci_low, ci_high, method, procedure,
 sample_count, seed}`. `method` is `"sampled"`, `procedure` is `"bootstrap"`,
 and interval endpoints use the non-interpolated indices defined in
 `docs/authority/semantics.md`. Statistic calls run through the ordinary VM call
-path. Failure exposes no partial result.
+path. Failure exposes no partial result. To check a training run, bootstrap the
+mean of paired held-out differences `loss_before[i] - loss_after[i]`; an
+interval whose `ci_low` is above zero is evidence that the run improved.
 
 `surprisal(probability)` returns natural-log surprisal in nats and returns
 positive infinity at zero. A non-finite number or number outside `[0,1]`
@@ -1727,19 +1787,41 @@ differentiable in `s`.
 
 `sgd` and `adam` create explicit optimizer values. `sgd(learning_rate, momentum)`
 defaults to learning rate `0.01` and momentum `0`. `train(model, data, loss,
-optimizer, initial_params, epochs:, batch_size:)` starts only from the supplied
-parameters and returns parameters plus ordered step history and replay data.
-`resume` continues from recorded optimizer, dataset, seed, and step state.
-`update` advances an existing training result with explicit new data.
-Allocation, validation, cancellation, capability, and instruction-limit
+optimizer, initial_params, epochs, batch_size, checkpoint_every)` starts only
+from the supplied parameters; `epochs` defaults to `10`, `batch_size` to `0`
+(the whole dataset), and `checkpoint_every` to `0`. The result holds the final
+parameters, the final optimizer state, an ordered step history, and a recipe:
+the initial parameters, the model and loss functions, the optimizer, and, for
+each recorded segment, its dataset, effective batch size, and step count. Each
+step map is exactly `{epoch, batch, loss}`, where `loss` is the mean of the
+loss function over that step's examples, the objective whose gradient the step
+applied. No per-step parameters, gradients, or optimizer state are kept. A
+positive `checkpoint_every` also keeps the parameters and optimizer state after
+every multiple of that many steps; it must be a nonnegative integer.
+`update(run, data, steps)` appends a segment of `steps` full-batch steps over
+`data`, continuing from the final state. `resume(run, i)` rebuilds the state
+after step `i` by replaying the recorded segments from the latest checkpoint at
+or before it, or from the initial parameters, and then replays the remaining
+recorded steps. Train, update, and resume apply one step rule: a non-finite
+loss, gradient, or optimizer state fails the call; a complex or STATE
+`initial_params` fails with `LANA_ERR_UNSUPPORTED_OPERATION`, because a
+gradient step cannot keep a density matrix valid. Examples enter the model
+without their derivations, so no cotangent is computed for data. Each `train`,
+`update`, or `resume` call records one approximate derivation, naming the
+optimizer and step count, for its final parameters, so the `params` of a
+training result have evidence status `modeled`. A training result is an
+in-process value and is never serialized. Allocation, validation, cancellation, capability, and instruction-limit
 failure expose no partial model. Seeded CPU replay is byte-stable only with the
 same CPU backend, platform family, inputs, seed, and Lana version. Metal replay
 is scoped to the same device, precision, OS/runtime family, and Lana version
 within the documented dtype tolerance.
 
-`infer(model, data, prior, algorithm)` accepts explicit MCMC, variational, or
+`infer(prior, model, data, algorithm)` accepts explicit MCMC, variational, or
 sequential Monte Carlo algorithm values and returns a posterior carrying method,
-parameters, samples or approximation, seed, inputs, and provenance. Invalid
+parameters, samples or approximation, seed, inputs, and provenance. `prior` is
+the starting parameter tensor, or a training result whose final `params` are
+the start; `model` maps parameters to a prediction tensor shaped like `data`,
+scored by a unit-variance Gaussian log-likelihood. Invalid
 priors, unsupported algorithms, non-finite results, and exhausted bounds fail
 explicitly. `train`, `update`, `resume`, and `infer` are VM built-ins; Lana
 ships no `std/ml` module and makes no current source-availability claim for a

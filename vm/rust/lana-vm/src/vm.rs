@@ -37,9 +37,10 @@ use crate::value::{
     PlannedEffectState, Possibility, Posterior, Reactive, ReactiveKind, ReactiveVersion, Regex,
     RegexClass, RegexInst, RegexOp, RelationshipKind, Set, SharedCommit, SharedInformation,
     SharedObservation, SharedState, SharedVersion, StateDist, StateDistKind, Task, Tensor,
-    TensorDevice, TensorDtype, TrainingResult, Value, ValueKind, VmError, LANA_CAPABILITY_ADMIN,
-    LANA_CAPABILITY_OBSERVE, LANA_CAPABILITY_READ, LANA_JOINT_CAN_CONDITION,
-    LANA_JOINT_CAN_PROJECT, LANA_JOINT_CAN_RESOLVE, LANA_JOINT_CAN_SAMPLE,
+    TensorDevice, TensorDtype, TrainingResult, TrainingSegment, TrainingState, Value, ValueKind,
+    VmError, LANA_CAPABILITY_ADMIN, LANA_CAPABILITY_OBSERVE, LANA_CAPABILITY_READ,
+    LANA_JOINT_CAN_CONDITION, LANA_JOINT_CAN_PROJECT, LANA_JOINT_CAN_RESOLVE,
+    LANA_JOINT_CAN_SAMPLE,
 };
 
 pub(crate) mod class_gc;
@@ -4506,7 +4507,7 @@ impl<'a> Vm<'a> {
         scratch_register: u32,
         out: &mut Value,
     ) -> Result<(), LanaError> {
-        if arguments.len() < 5 || arguments.len() > 7 {
+        if arguments.len() < 5 || arguments.len() > 8 {
             return Err(LanaError::Type);
         }
         let model = &arguments[0];
@@ -4526,421 +4527,92 @@ impl<'a> Vm<'a> {
         let ValueKind::Function(loss_fn) = loss.kind else {
             return Err(LanaError::Type);
         };
-        if model_fn as usize >= self.chunk.functions.len()
-            || loss_fn as usize >= self.chunk.functions.len()
-        {
+        if !self.train_functions_valid(model_fn, loss_fn) {
             return Err(LanaError::Type);
         }
-        if self.chunk.functions[model_fn as usize].arity != 2
-            || self.chunk.functions[loss_fn as usize].arity != 2
-        {
-            return Err(LanaError::Type);
-        }
-
         let ValueKind::Optimizer(optimizer) = &optimizer_value.kind else {
             return Err(LanaError::Type);
         };
-
         let ValueKind::Tensor(initial_params_tensor) = &initial_params.kind else {
             return Err(LanaError::Type);
         };
-        if initial_params_tensor.is_complex && !initial_params_tensor.is_state {
-            return Err(LanaError::Type);
+        // D067: a gradient step cannot keep a density matrix valid, so STATE parameters are refused.
+        if initial_params_tensor.is_complex {
+            return Err(if initial_params_tensor.is_state {
+                LanaError::UnsupportedOperation
+            } else {
+                LanaError::Type
+            });
         }
 
-        let mut epochs = 10.0;
-        let mut batch_size = 0.0;
-        if arguments.len() >= 6 {
-            let ValueKind::Number(n) = arguments[5].kind else {
+        let mut counts = [10.0, 0.0, 0.0];
+        for (slot, argument) in counts.iter_mut().zip(arguments.iter().skip(5)) {
+            let ValueKind::Number(n) = argument.kind else {
                 return Err(LanaError::Type);
             };
-            epochs = n;
+            *slot = n;
         }
-        if arguments.len() >= 7 {
-            let ValueKind::Number(n) = arguments[6].kind else {
-                return Err(LanaError::Type);
-            };
-            batch_size = n;
-        }
-        if !epochs.is_finite()
-            || epochs < 1.0
-            || epochs.floor() != epochs
-            || epochs > usize::MAX as f64
-        {
-            return Err(LanaError::InvalidParameters);
-        }
-        if !batch_size.is_finite()
-            || batch_size < 0.0
-            || batch_size.floor() != batch_size
-            || batch_size > usize::MAX as f64
-        {
-            return Err(LanaError::InvalidParameters);
+        let [epochs, batch_size, checkpoint_every] = counts;
+        for (n, minimum) in [(epochs, 1.0), (batch_size, 0.0), (checkpoint_every, 0.0)] {
+            if !n.is_finite() || n < minimum || n.floor() != n || n > usize::MAX as f64 {
+                return Err(LanaError::InvalidParameters);
+            }
         }
 
         if !self.has_named_capability("train") {
             return Err(LanaError::Capability);
         }
 
-        let (lazy_fn, dataset_size) = match &data_current.kind {
-            ValueKind::Array(array) => (None, array.lock().unwrap().items.len()),
-            ValueKind::Lazy { function, bound } => {
-                if *function as usize >= self.chunk.functions.len()
-                    || self.chunk.functions[*function as usize].arity != 1
-                {
-                    return Err(LanaError::Type);
-                }
-                (Some(*function), *bound)
-            }
-            _ => return Err(LanaError::Type),
-        };
-        if dataset_size == 0 {
-            return Err(LanaError::InvalidParameters);
-        }
-
+        let dataset_size = self.train_dataset_size(&data_current)?;
         let mut batch = batch_size as usize;
         if batch == 0 || batch > dataset_size {
             batch = dataset_size;
         }
-        let epoch_count = epochs as usize;
+        let steps = (epochs as usize)
+            .checked_mul(dataset_size.div_ceil(batch))
+            .ok_or(LanaError::InvalidParameters)?;
 
-        let mut params = self.train_params_copy(initial_params_tensor)?;
-        let param_count = tensor::tensor_element_count(&params);
-        let param_components = if params.is_complex { 2 } else { 1 };
-
-        let is_adam = &*optimizer.name == "adam";
-        let mut adam_t = 0usize;
-        let mut m: Option<Arc<Tensor>> = None;
-        let mut v: Option<Arc<Tensor>> = None;
-        let mut velocity: Option<Arc<Tensor>> = None;
-        if is_adam {
-            let alloc = self.heap.clone();
-            let m_t = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
-            let v_t = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
-            m = Some(Arc::new(m_t));
-            v = Some(Arc::new(v_t));
-        } else if optimizer.momentum != 0.0 {
-            let alloc = self.heap.clone();
-            let vel = tensor::tensor_new_dtype(&alloc, params.ndim, &params.shape, params.dtype)?;
-            velocity = Some(Arc::new(vel));
+        let initial = self.train_state_new(optimizer, initial_params_tensor)?;
+        let mut state = self.train_state_copy(&initial)?;
+        let segments = vec![TrainingSegment {
+            data: Self::training_data_copy(&data_current),
+            batch_size: batch,
+            steps,
+        }];
+        let every = checkpoint_every as usize;
+        let mut checkpoints = Vec::new();
+        let mut records = Vec::new();
+        self.train_run_steps(
+            model_fn,
+            loss_fn,
+            optimizer,
+            &segments,
+            &mut state,
+            (0, steps),
+            every,
+            &mut checkpoints,
+            &mut records,
+            scratch_register,
+        )?;
+        state.derivation =
+            Some(self.train_record("train", &[initial_params, &data_current], optimizer, steps)?);
+        let mut step_maps = Array::new(&self.heap, steps)?;
+        for (epoch, batch_index, step_loss) in records {
+            step_maps
+                .items
+                .push(self.train_step_map(epoch, batch_index, step_loss)?)?;
         }
 
-        let device = params.device != TensorDevice::Cpu;
-
-        let mut dev_bg: Option<Tensor>;
-
-        let mut batch_grad = {
-            let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new_dtype(
-                &alloc,
-                params.ndim,
-                &params.shape,
-                params.dtype,
-            )?)
-        };
-
-        let total_steps = epoch_count * dataset_size.div_ceil(batch);
-        let mut steps = Array::new(&self.heap, total_steps)?;
-
-        let mut params_deriv: Option<Arc<Derivation>> = None;
-
-        for epoch in 0..epoch_count {
-            let mut batch_start = 0usize;
-            while batch_start < dataset_size {
-                let mut batch_end = batch_start + batch;
-                if batch_end > dataset_size {
-                    batch_end = dataset_size;
-                }
-                let batch_actual = batch_end - batch_start;
-
-                dev_bg = None;
-
-                if !device {
-                    let bg = Arc::get_mut(&mut batch_grad).unwrap();
-                    for k in 0..param_count * param_components {
-                        tensor_set_real(bg, k, 0.0);
-                    }
-                }
-
-                let mut i = batch_start;
-                while i < batch_end {
-                    let pair = if let Some(lazy_fn) = lazy_fn {
-                        let index_value = Value::number(i as f64);
-                        let mut pair = Value::null();
-                        let error =
-                            self.run_function(lazy_fn, &index_value, scratch_register, &mut pair);
-                        if error != LanaError::Ok {
-                            return Err(error);
-                        }
-                        pair
-                    } else {
-                        let ValueKind::Array(array) = &data_current.kind else {
-                            unreachable!("array dataset");
-                        };
-                        array.lock().unwrap().items[i].clone()
-                    };
-                    let ValueKind::Array(pair_array) = &pair.kind else {
-                        return Err(LanaError::Type);
-                    };
-                    let pair_items = pair_array.lock().unwrap();
-                    if pair_items.items.len() != 2 {
-                        return Err(LanaError::Type);
-                    }
-                    let x = pair_items.items[0].clone();
-                    let target = pair_items.items[1].clone();
-                    drop(pair_items);
-
-                    let leaf = self.record_derivation_payload(
-                        DerivationKind::Operation,
-                        "input",
-                        &[],
-                        "",
-                        0,
-                        DerivationExactness::Exact,
-                        "autodiff",
-                        DerivationOutcome::Success,
-                        "none",
-                    );
-                    let Some(mut leaf) = leaf else {
-                        return Err(LanaError::Oom);
-                    };
-                    leaf.ad_a = Some(params.clone());
-                    let leaf = self.managed_payload(leaf)?;
-
-                    let mut params_with_deriv = Value::tensor(params.clone());
-                    params_with_deriv.derivation = Some(leaf.clone());
-
-                    self.ad_recording = true;
-                    let mut y = Value::null();
-                    let mut error = self.run_function2(
-                        model_fn,
-                        &params_with_deriv,
-                        &x,
-                        scratch_register,
-                        &mut y,
-                    );
-                    if error == LanaError::Ok {
-                        let y_arg = y.clone();
-                        error =
-                            self.run_function2(loss_fn, &y_arg, &target, scratch_register, &mut y);
-                    }
-                    self.ad_recording = false;
-                    if error != LanaError::Ok {
-                        return Err(error);
-                    }
-
-                    let loss_value = match &y.kind {
-                        ValueKind::Number(n) => *n,
-                        _ => return Err(LanaError::Type),
-                    };
-                    if !loss_value.is_finite() {
-                        return Err(LanaError::InvalidParameters);
-                    }
-
-                    let mut seed = {
-                        let alloc = self.heap.clone();
-                        tensor::tensor_new(&alloc, 0, &[], false)?
-                    };
-                    tensor_set_real(&mut seed, 0, 1.0 / batch_actual as f64);
-                    if let Some(derivation) = &y.derivation {
-                        let error = self.ad_backward(derivation, &seed, None);
-                        if error != LanaError::Ok {
-                            return Err(error);
-                        }
-                    }
-
-                    let grad = {
-                        let guard = leaf.ad_grad.lock().unwrap();
-                        if let Some(t) = guard.as_ref() {
-                            t.try_clone(&self.heap)?
-                        } else {
-                            let alloc = self.heap.clone();
-                            tensor::tensor_new_dtype(
-                                &alloc,
-                                params.ndim,
-                                &params.shape,
-                                params.dtype,
-                            )?
-                        }
-                    };
-                    if device {
-                        dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
-                    } else {
-                        let bg = Arc::get_mut(&mut batch_grad).unwrap();
-                        for k in 0..param_count * param_components {
-                            if !tensor_get_real(&grad, k).is_finite() {
-                                return Err(LanaError::InvalidParameters);
-                            }
-                            let cur = tensor_get_real(bg, k);
-                            tensor_set_real(bg, k, cur + tensor_get_real(&grad, k));
-                        }
-                    }
-
-                    i += 1;
-                }
-
-                let mut new_params = {
-                    let alloc = self.heap.clone();
-                    Arc::new(tensor::tensor_new_dtype(
-                        &alloc,
-                        params.ndim,
-                        &params.shape,
-                        params.dtype,
-                    )?)
-                };
-                Arc::get_mut(&mut new_params).unwrap().is_state = params.is_state;
-                if device {
-                    new_params = Arc::new(self.train_device_update(
-                        optimizer,
-                        &params,
-                        dev_bg.as_ref(),
-                        &mut m,
-                        &mut v,
-                        &mut velocity,
-                        &mut adam_t,
-                    )?);
-                } else if is_adam {
-                    adam_t += 1;
-                    let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
-                    let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
-                    let m_tensor = Arc::get_mut(m.as_mut().unwrap()).unwrap();
-                    let v_tensor = Arc::get_mut(v.as_mut().unwrap()).unwrap();
-                    let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                    let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                    for k in 0..param_count * param_components {
-                        let g = tensor_get_real(bg_tensor, k);
-                        let m_cur = tensor_get_real(m_tensor, k);
-                        tensor_set_real(
-                            m_tensor,
-                            k,
-                            optimizer.beta1 * m_cur + (1.0 - optimizer.beta1) * g,
-                        );
-                        let v_cur = tensor_get_real(v_tensor, k);
-                        tensor_set_real(
-                            v_tensor,
-                            k,
-                            optimizer.beta2 * v_cur + (1.0 - optimizer.beta2) * g * g,
-                        );
-                        let m_hat = tensor_get_real(m_tensor, k) / bc1;
-                        let v_hat = tensor_get_real(v_tensor, k) / bc2;
-                        tensor_set_real(
-                            np_tensor,
-                            k,
-                            tensor_get_real(&params, k)
-                                - optimizer.learning_rate * m_hat
-                                    / (v_hat.sqrt() + optimizer.epsilon),
-                        );
-                    }
-                } else if let Some(vel) = velocity.as_mut() {
-                    let vel_tensor = Arc::get_mut(vel).unwrap();
-                    let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                    let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                    for k in 0..param_count * param_components {
-                        let vel_cur = tensor_get_real(vel_tensor, k);
-                        let bg_cur = tensor_get_real(bg_tensor, k);
-                        tensor_set_real(
-                            vel_tensor,
-                            k,
-                            optimizer.momentum * vel_cur - optimizer.learning_rate * bg_cur,
-                        );
-                        let vel_new = tensor_get_real(vel_tensor, k);
-                        tensor_set_real(np_tensor, k, tensor_get_real(&params, k) + vel_new);
-                    }
-                } else {
-                    let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                    let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                    for k in 0..param_count * param_components {
-                        let bg_cur = tensor_get_real(bg_tensor, k);
-                        tensor_set_real(
-                            np_tensor,
-                            k,
-                            tensor_get_real(&params, k) - optimizer.learning_rate * bg_cur,
-                        );
-                    }
-                }
-
-                if params.device != TensorDevice::Cpu {
-                    new_params = Arc::new(self.ad_place(&new_params, &params)?);
-                }
-
-                let mut pre_value = Value::tensor(params.clone());
-                pre_value.derivation = params_deriv.clone();
-                let grad_snap = match dev_bg.as_ref() {
-                    Some(g) => Arc::new(g.try_clone(&self.heap)?),
-                    None => self.tensor_copy_contiguous(&batch_grad)?,
-                };
-                let grad_value = Value::tensor(grad_snap);
-                let inputs = [&pre_value, &grad_value];
-                let details = format!("epoch={} batch={}", epoch, batch_start / batch);
-                let step_deriv = self.record_derivation(
-                    DerivationKind::Operation,
-                    "train_step",
-                    &inputs,
-                    "",
-                    0,
-                    DerivationExactness::Exact,
-                    &details,
-                    DerivationOutcome::Success,
-                    "none",
-                );
-                let Some(step_deriv) = step_deriv else {
-                    return Err(LanaError::Oom);
-                };
-                let mut new_params_value = Value::tensor(new_params.clone());
-                new_params_value.derivation = Some(step_deriv.clone());
-
-                let mut step_map = Map::new(&self.heap, 5)?;
-                step_map.set(Arc::from("epoch"), Value::number(epoch as f64), true)?;
-                step_map.set(
-                    Arc::from("batch"),
-                    Value::number((batch_start / batch) as f64),
-                    true,
-                )?;
-                step_map.set(Arc::from("parameters"), new_params_value, true)?;
-                step_map.set(Arc::from("gradient"), grad_value, true)?;
-
-                let mut state_map = Map::new(&self.heap, 3)?;
-                if is_adam {
-                    let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
-                    let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
-                    state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
-                    state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
-                    state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
-                } else if let Some(vel) = velocity.as_ref() {
-                    let vel_snap = self.train_snapshot(vel)?;
-                    state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
-                }
-                step_map.set(
-                    Arc::from("optimizer_state"),
-                    Value::map(Arc::new(Mutex::new(state_map))),
-                    true,
-                )?;
-
-                steps
-                    .items
-                    .push(Value::map(Arc::new(Mutex::new(step_map))))?;
-
-                params = new_params;
-                params_deriv = Some(step_deriv);
-                batch_start += batch;
-            }
-        }
-
-        // docs/authority/SPEC.md replay contract: keep the resolved dataset and effective batch size so
-        // `resume` can continue the run from any step. The dataset is
-        // immutable, so a shallow clone (sharing the array/lazy payload) is
-        // sufficient; strip the runtime metadata like the C11 VM does.
-        let mut data_copy = data_current.clone();
-        data_copy.reactive = None;
-        data_copy.claim = None;
-        data_copy.planned_effect = None;
         let result = self.managed_payload(TrainingResult {
-            params,
-            steps: Arc::new(Mutex::new(steps)),
+            steps: Arc::new(Mutex::new(step_maps)),
             model_function: model_fn,
             loss_function: loss_fn,
             optimizer: optimizer.clone(),
-            data: data_copy,
-            batch_size: batch,
+            initial: Arc::new(initial),
+            segments: Arc::new(segments),
+            checkpoint_every: every,
+            checkpoints: Arc::new(checkpoints),
+            last: Arc::new(state),
         })?;
         let mut result_value = Value::training_result(result);
         if data_is_reactive {
@@ -4977,11 +4649,384 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    /// Run `step_count` incremental optimizer steps over `data_current` (an
-    /// array of [x, target] pairs or a lazy dataset), extending the prior
-    /// training result's step history. The prior result is unchanged; a new
-    /// `VAL_TRAINING_RESULT` is returned. Shared by `update` (explicit) and the
-    /// reactive `observe` path. Mirrors `incremental_train` in `6aacbde2f67f:vm/c/vm.c`.
+    fn train_functions_valid(&self, model_fn: u32, loss_fn: u32) -> bool {
+        let functions = &self.chunk.functions;
+        (model_fn as usize) < functions.len()
+            && (loss_fn as usize) < functions.len()
+            && functions[model_fn as usize].arity == 2
+            && functions[loss_fn as usize].arity == 2
+    }
+
+    /// The example count of a training dataset: an array of `[x, target]` pairs or a lazy
+    /// dataset whose function maps an index to a pair. An empty dataset is refused.
+    fn train_dataset_size(&self, data: &Value) -> Result<usize, LanaError> {
+        let size = match &data.kind {
+            ValueKind::Array(array) => array.lock().unwrap().items.len(),
+            ValueKind::Lazy { function, bound } => {
+                if *function as usize >= self.chunk.functions.len()
+                    || self.chunk.functions[*function as usize].arity != 1
+                {
+                    return Err(LanaError::Type);
+                }
+                *bound
+            }
+            _ => return Err(LanaError::Type),
+        };
+        if size == 0 {
+            return Err(LanaError::InvalidParameters);
+        }
+        Ok(size)
+    }
+
+    /// The dataset a recipe keeps: immutable, so a shallow clone without runtime metadata.
+    fn training_data_copy(data: &Value) -> Value {
+        let mut copy = data.clone();
+        copy.reactive = None;
+        copy.claim = None;
+        copy.planned_effect = None;
+        copy
+    }
+
+    /// D067: the state before the first step: a private parameter copy and zeroed optimizer state.
+    fn train_state_new(
+        &mut self,
+        optimizer: &Optimizer,
+        params: &Tensor,
+    ) -> Result<TrainingState, LanaError> {
+        let params = self.train_params_copy(params)?;
+        let zeros = |vm: &Self| -> Result<Option<Arc<Tensor>>, LanaError> {
+            let t = tensor::tensor_new_dtype(&vm.heap, params.ndim, &params.shape, params.dtype)?;
+            Ok(Some(Arc::new(t)))
+        };
+        let (m, v, velocity) = if &*optimizer.name == "adam" {
+            (zeros(self)?, zeros(self)?, None)
+        } else if optimizer.momentum != 0.0 {
+            (None, None, zeros(self)?)
+        } else {
+            (None, None, None)
+        };
+        Ok(TrainingState {
+            params,
+            derivation: None,
+            m,
+            v,
+            velocity,
+            adam_t: 0,
+        })
+    }
+
+    /// D067: a copy of `state` whose optimizer tensors the next steps may update in place.
+    /// Parameters are never updated in place, so they are shared.
+    fn train_state_copy(&mut self, state: &TrainingState) -> Result<TrainingState, LanaError> {
+        let mut copy = state.clone();
+        for slot in [&mut copy.m, &mut copy.v, &mut copy.velocity] {
+            if let Some(t) = slot.clone() {
+                *slot = Some(self.train_snapshot(&t)?);
+            }
+        }
+        Ok(copy)
+    }
+
+    /// D067: the provenance of a call's trained parameters: one approximate derivation per
+    /// `train`, `update`, or `resume` call (optimization finds a fit), not one per step, so
+    /// provenance does not grow with the step count either.
+    fn train_record(
+        &mut self,
+        operation: &str,
+        inputs: &[&Value],
+        optimizer: &Optimizer,
+        steps: usize,
+    ) -> Result<Arc<Derivation>, LanaError> {
+        let details = format!("optimizer={} steps={}", optimizer.name, steps);
+        self.record_derivation(
+            DerivationKind::Operation,
+            operation,
+            inputs,
+            "",
+            0,
+            DerivationExactness::Approximate,
+            &details,
+            DerivationOutcome::Success,
+            "none",
+        )
+        .ok_or(LanaError::Oom)
+    }
+
+    /// The final parameters as a value carrying their provenance.
+    fn training_params_value(state: &TrainingState) -> Value {
+        let mut value = Value::tensor(state.params.clone());
+        value.derivation = state.derivation.clone();
+        value
+    }
+
+    fn train_step_map(
+        &mut self,
+        epoch: usize,
+        batch: usize,
+        loss: f64,
+    ) -> Result<Value, LanaError> {
+        let mut map = Map::new(&self.heap, 3)?;
+        map.set(Arc::from("epoch"), Value::number(epoch as f64), true)?;
+        map.set(Arc::from("batch"), Value::number(batch as f64), true)?;
+        map.set(Arc::from("loss"), Value::number(loss), true)?;
+        Ok(Value::map(Arc::new(Mutex::new(map))))
+    }
+
+    /// D067: run global steps `range.0..range.1` of `segments` from `state`, pushing each
+    /// step's `(epoch, batch, loss)` to `records` and a state copy to `checkpoints` after
+    /// every multiple of `every` global steps (none when `every` is 0).
+    #[allow(clippy::too_many_arguments)]
+    fn train_run_steps(
+        &mut self,
+        model_fn: u32,
+        loss_fn: u32,
+        optimizer: &Optimizer,
+        segments: &[TrainingSegment],
+        state: &mut TrainingState,
+        range: (usize, usize),
+        every: usize,
+        checkpoints: &mut Vec<TrainingState>,
+        records: &mut Vec<(usize, usize, f64)>,
+        scratch_register: u32,
+    ) -> Result<(), LanaError> {
+        let mut offset = 0usize;
+        for segment in segments {
+            let size = self.train_dataset_size(&segment.data)?;
+            let per_epoch = size.div_ceil(segment.batch_size);
+            for global in range.0.max(offset)..range.1.min(offset + segment.steps) {
+                let local = global - offset;
+                let batch_index = local % per_epoch;
+                let start = batch_index * segment.batch_size;
+                let end = (start + segment.batch_size).min(size);
+                // The first segment is `train`'s epochs; each later step is one `update` step.
+                let (epoch, batch_label) = if offset == 0 {
+                    (local / per_epoch, batch_index)
+                } else {
+                    (global, 0)
+                };
+                let loss = self.train_step(
+                    model_fn,
+                    loss_fn,
+                    optimizer,
+                    state,
+                    &segment.data,
+                    (start, end),
+                    scratch_register,
+                )?;
+                records.push((epoch, batch_label, loss));
+                if every > 0 && (global + 1) % every == 0 {
+                    checkpoints.push(self.train_state_copy(state)?);
+                }
+            }
+            offset += segment.steps;
+        }
+        Ok(())
+    }
+
+    /// D067: one optimizer step over examples `range.0..range.1` of `data`, the only step
+    /// rule `train`, `update`, and `resume` use. Returns the mean loss over the examples,
+    /// the objective whose gradient the step applied.
+    #[allow(clippy::too_many_arguments)]
+    fn train_step(
+        &mut self,
+        model_fn: u32,
+        loss_fn: u32,
+        optimizer: &Optimizer,
+        state: &mut TrainingState,
+        data: &Value,
+        range: (usize, usize),
+        scratch_register: u32,
+    ) -> Result<f64, LanaError> {
+        let params = state.params.clone();
+        let count = tensor::tensor_element_count(&params);
+        let device = params.device != TensorDevice::Cpu;
+        let batch_actual = range.1 - range.0;
+        let mut batch_grad =
+            tensor::tensor_new_dtype(&self.heap, params.ndim, &params.shape, params.dtype)?;
+        let mut dev_bg: Option<Tensor> = None;
+        let mut loss_total = 0.0;
+
+        for i in range.0..range.1 {
+            let pair = match &data.kind {
+                ValueKind::Array(array) => array.lock().unwrap().items[i].clone(),
+                ValueKind::Lazy { function, .. } => {
+                    let index_value = Value::number(i as f64);
+                    let mut pair = Value::null();
+                    let error =
+                        self.run_function(*function, &index_value, scratch_register, &mut pair);
+                    if error != LanaError::Ok {
+                        return Err(error);
+                    }
+                    pair
+                }
+                _ => return Err(LanaError::Type),
+            };
+            let ValueKind::Array(pair_array) = &pair.kind else {
+                return Err(LanaError::Type);
+            };
+            let (mut x, mut target) = {
+                let pair_items = pair_array.lock().unwrap();
+                if pair_items.items.len() != 2 {
+                    return Err(LanaError::Type);
+                }
+                (pair_items.items[0].clone(), pair_items.items[1].clone())
+            };
+            // Examples need no gradient: off the tape, backward never writes cotangents into
+            // the dataset's long-lived derivations. The call's derivation cites the data.
+            x.derivation = None;
+            target.derivation = None;
+
+            let leaf = self.record_derivation_payload(
+                DerivationKind::Operation,
+                "input",
+                &[],
+                "",
+                0,
+                DerivationExactness::Exact,
+                "autodiff",
+                DerivationOutcome::Success,
+                "none",
+            );
+            let Some(mut leaf) = leaf else {
+                return Err(LanaError::Oom);
+            };
+            leaf.ad_a = Some(params.clone());
+            let leaf = self.managed_payload(leaf)?;
+
+            let mut params_with_deriv = Value::tensor(params.clone());
+            params_with_deriv.derivation = Some(leaf.clone());
+
+            self.ad_recording = true;
+            let mut y = Value::null();
+            let mut error =
+                self.run_function2(model_fn, &params_with_deriv, &x, scratch_register, &mut y);
+            if error == LanaError::Ok {
+                let y_arg = y.clone();
+                error = self.run_function2(loss_fn, &y_arg, &target, scratch_register, &mut y);
+            }
+            self.ad_recording = false;
+            if error != LanaError::Ok {
+                return Err(error);
+            }
+
+            let loss_value = match &y.kind {
+                ValueKind::Number(n) => *n,
+                _ => return Err(LanaError::Type),
+            };
+            if !loss_value.is_finite() {
+                return Err(LanaError::InvalidParameters);
+            }
+            loss_total += loss_value;
+
+            let mut seed = tensor::tensor_new(&self.heap, 0, &[], false)?;
+            tensor_set_real(&mut seed, 0, 1.0 / batch_actual as f64);
+            if let Some(derivation) = &y.derivation {
+                let error = self.ad_backward(derivation, &seed, None);
+                if error != LanaError::Ok {
+                    return Err(error);
+                }
+            }
+
+            let grad = {
+                let guard = leaf.ad_grad.lock().unwrap();
+                if let Some(t) = guard.as_ref() {
+                    t.try_clone(&self.heap)?
+                } else {
+                    tensor::tensor_new_dtype(&self.heap, params.ndim, &params.shape, params.dtype)?
+                }
+            };
+            if device {
+                dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
+            } else {
+                for k in 0..count {
+                    let g = tensor_get_real(&grad, k);
+                    if !g.is_finite() {
+                        return Err(LanaError::InvalidParameters);
+                    }
+                    let cur = tensor_get_real(&batch_grad, k);
+                    tensor_set_real(&mut batch_grad, k, cur + g);
+                }
+            }
+        }
+
+        let mut new_params = if device {
+            self.train_device_update(
+                optimizer,
+                &params,
+                dev_bg.as_ref(),
+                &mut state.m,
+                &mut state.v,
+                &mut state.velocity,
+                &mut state.adam_t,
+            )?
+        } else {
+            let mut next =
+                tensor::tensor_new_dtype(&self.heap, params.ndim, &params.shape, params.dtype)?;
+            if &*optimizer.name == "adam" {
+                state.adam_t += 1;
+                let bc1 = 1.0 - optimizer.beta1.powf(state.adam_t as f64);
+                let bc2 = 1.0 - optimizer.beta2.powf(state.adam_t as f64);
+                let m_tensor = Arc::get_mut(state.m.as_mut().ok_or(LanaError::Type)?)
+                    .ok_or(LanaError::Type)?;
+                let v_tensor = Arc::get_mut(state.v.as_mut().ok_or(LanaError::Type)?)
+                    .ok_or(LanaError::Type)?;
+                for k in 0..count {
+                    let g = tensor_get_real(&batch_grad, k);
+                    let m_new = optimizer.beta1 * tensor_get_real(m_tensor, k)
+                        + (1.0 - optimizer.beta1) * g;
+                    let v_new = optimizer.beta2 * tensor_get_real(v_tensor, k)
+                        + (1.0 - optimizer.beta2) * g * g;
+                    tensor_set_real(m_tensor, k, m_new);
+                    tensor_set_real(v_tensor, k, v_new);
+                    let m_stored = tensor_get_real(m_tensor, k);
+                    let v_stored = tensor_get_real(v_tensor, k);
+                    if !m_stored.is_finite() || !v_stored.is_finite() {
+                        return Err(LanaError::InvalidParameters);
+                    }
+                    let m_hat = m_stored / bc1;
+                    let v_hat = v_stored / bc2;
+                    tensor_set_real(
+                        &mut next,
+                        k,
+                        tensor_get_real(&params, k)
+                            - optimizer.learning_rate * m_hat / (v_hat.sqrt() + optimizer.epsilon),
+                    );
+                }
+            } else if let Some(vel) = state.velocity.as_mut() {
+                let vel_tensor = Arc::get_mut(vel).ok_or(LanaError::Type)?;
+                for k in 0..count {
+                    let vel_new = optimizer.momentum * tensor_get_real(vel_tensor, k)
+                        - optimizer.learning_rate * tensor_get_real(&batch_grad, k);
+                    tensor_set_real(vel_tensor, k, vel_new);
+                    let vel_stored = tensor_get_real(vel_tensor, k);
+                    if !vel_stored.is_finite() {
+                        return Err(LanaError::InvalidParameters);
+                    }
+                    tensor_set_real(&mut next, k, tensor_get_real(&params, k) + vel_stored);
+                }
+            } else {
+                for k in 0..count {
+                    tensor_set_real(
+                        &mut next,
+                        k,
+                        tensor_get_real(&params, k)
+                            - optimizer.learning_rate * tensor_get_real(&batch_grad, k),
+                    );
+                }
+            }
+            next
+        };
+        if device {
+            new_params = self.ad_place(&new_params, &params)?;
+        }
+
+        state.params = Arc::new(new_params);
+        Ok(loss_total / batch_actual as f64)
+    }
+
+    /// Run `step_count` full-batch optimizer steps over `data_current` from the prior
+    /// result's last state (D067), appending one recipe segment. The prior result is
+    /// unchanged. Shared by `update` (explicit) and the reactive `observe` path.
     fn incremental_train(
         &mut self,
         prior: &TrainingResult,
@@ -4991,457 +5036,65 @@ impl<'a> Vm<'a> {
         scratch_register: u32,
         out: &mut Value,
     ) -> Result<(), LanaError> {
-        if prior.model_function as usize >= self.chunk.functions.len()
-            || prior.loss_function as usize >= self.chunk.functions.len()
-        {
-            return Err(LanaError::Type);
-        }
-        if self.chunk.functions[prior.model_function as usize].arity != 2
-            || self.chunk.functions[prior.loss_function as usize].arity != 2
-        {
+        if !self.train_functions_valid(prior.model_function, prior.loss_function) {
             return Err(LanaError::Type);
         }
         if dataset_size == 0 {
             return Err(LanaError::InvalidParameters);
         }
-
-        let optimizer = &prior.optimizer;
-        let is_adam = &*optimizer.name == "adam";
         let prior_count = prior.steps.lock().unwrap().items.len();
+        let mut state = self.train_state_copy(&prior.last)?;
+        let mut segments = prior.segments.as_ref().clone();
+        segments.push(TrainingSegment {
+            data: Self::training_data_copy(data_current),
+            batch_size: dataset_size,
+            steps: step_count,
+        });
+        let total = prior_count
+            .checked_add(step_count)
+            .ok_or(LanaError::InvalidParameters)?;
+        let mut checkpoints = prior.checkpoints.as_ref().clone();
+        let mut records = Vec::new();
+        self.train_run_steps(
+            prior.model_function,
+            prior.loss_function,
+            &prior.optimizer,
+            &segments,
+            &mut state,
+            (prior_count, total),
+            prior.checkpoint_every,
+            &mut checkpoints,
+            &mut records,
+            scratch_register,
+        )?;
 
-        // Recover the optimizer state and params provenance from the last step
-        // map, so the incremental run resumes exactly where batch training left
-        // off.
-        let mut m: Option<Arc<Tensor>> = None;
-        let mut v: Option<Arc<Tensor>> = None;
-        let mut velocity: Option<Arc<Tensor>> = None;
-        let mut adam_t = 0usize;
-        let mut params_deriv: Option<Arc<Derivation>> = None;
-        if prior_count > 0 {
-            let last_step = prior.steps.lock().unwrap().items[prior_count - 1].clone();
-            let ValueKind::Map(last_map) = &last_step.kind else {
-                return Err(LanaError::Type);
-            };
-            let state_value = last_map
-                .lock()
-                .unwrap()
-                .get("optimizer_state")
-                .cloned()
-                .ok_or(LanaError::Type)?;
-            let ValueKind::Map(state_map) = &state_value.kind else {
-                return Err(LanaError::Type);
-            };
-            let (m_value, v_value, t_value, vel_value) = {
-                let guard = state_map.lock().unwrap();
-                let m_value = if is_adam {
-                    guard.get("m").cloned()
-                } else {
-                    None
-                };
-                let v_value = if is_adam {
-                    guard.get("v").cloned()
-                } else {
-                    None
-                };
-                let t_value = if is_adam {
-                    guard.get("t").cloned()
-                } else {
-                    None
-                };
-                let vel_value = if !is_adam && optimizer.momentum != 0.0 {
-                    guard.get("velocity").cloned()
-                } else {
-                    None
-                };
-                (m_value, v_value, t_value, vel_value)
-            };
-            if is_adam {
-                let m_value = m_value.ok_or(LanaError::Type)?;
-                let v_value = v_value.ok_or(LanaError::Type)?;
-                let t_value = t_value.ok_or(LanaError::Type)?;
-                let ValueKind::Tensor(m_tensor) = &m_value.kind else {
-                    return Err(LanaError::Type);
-                };
-                let ValueKind::Tensor(v_tensor) = &v_value.kind else {
-                    return Err(LanaError::Type);
-                };
-                let ValueKind::Number(t) = t_value.kind else {
-                    return Err(LanaError::Type);
-                };
-                m = Some(self.train_snapshot(m_tensor)?);
-                v = Some(self.train_snapshot(v_tensor)?);
-                adam_t = t as usize;
-            } else if optimizer.momentum != 0.0 {
-                let vel_value = vel_value.ok_or(LanaError::Type)?;
-                let ValueKind::Tensor(vel_tensor) = &vel_value.kind else {
-                    return Err(LanaError::Type);
-                };
-                velocity = Some(self.train_snapshot(vel_tensor)?);
-            }
-            let params_value = last_map
-                .lock()
-                .unwrap()
-                .get("parameters")
-                .cloned()
-                .ok_or(LanaError::Type)?;
-            params_deriv = params_value.derivation.clone();
-        } else if is_adam {
-            let alloc = self.heap.clone();
-            let m_t = tensor::tensor_new_dtype(
-                &alloc,
-                prior.params.ndim,
-                &prior.params.shape,
-                if prior.params.dtype == TensorDtype::Complex {
-                    TensorDtype::F64
-                } else {
-                    prior.params.dtype
-                },
-            )?;
-            let v_t = tensor::tensor_new_dtype(
-                &alloc,
-                prior.params.ndim,
-                &prior.params.shape,
-                if prior.params.dtype == TensorDtype::Complex {
-                    TensorDtype::F64
-                } else {
-                    prior.params.dtype
-                },
-            )?;
-            m = Some(Arc::new(m_t));
-            v = Some(Arc::new(v_t));
-        } else if optimizer.momentum != 0.0 {
-            let alloc = self.heap.clone();
-            let vel = tensor::tensor_new_dtype(
-                &alloc,
-                prior.params.ndim,
-                &prior.params.shape,
-                if prior.params.dtype == TensorDtype::Complex {
-                    TensorDtype::F64
-                } else {
-                    prior.params.dtype
-                },
-            )?;
-            velocity = Some(Arc::new(vel));
+        let before = Self::training_params_value(&prior.last);
+        state.derivation = Some(self.train_record(
+            "update",
+            &[&before, data_current],
+            &prior.optimizer,
+            step_count,
+        )?);
+        let mut steps = Array::new(&self.heap, total)?;
+        for item in prior.steps.lock().unwrap().items.iter() {
+            steps.items.push(item.clone())?;
         }
-
-        let mut params = prior.params.clone();
-        let param_count = tensor::tensor_element_count(&params);
-
-        let device = params.device != TensorDevice::Cpu;
-
-        let mut dev_bg: Option<Tensor>;
-
-        let mut batch_grad = {
-            let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new_dtype(
-                &alloc,
-                params.ndim,
-                &params.shape,
-                if params.dtype == TensorDtype::Complex {
-                    TensorDtype::F64
-                } else {
-                    params.dtype
-                },
-            )?)
-        };
-
-        let mut steps = Array::new(&self.heap, prior_count + step_count)?;
-        {
-            let prior_items = prior.steps.lock().unwrap();
-            for item in prior_items.items.iter() {
-                steps.items.push(item.clone())?;
-            }
-        }
-
-        for step in 0..step_count {
-            dev_bg = None;
-            if !device {
-                let bg = Arc::get_mut(&mut batch_grad).unwrap();
-                for k in 0..param_count {
-                    tensor_set_real(bg, k, 0.0);
-                }
-            }
-
-            let mut i = 0usize;
-            while i < dataset_size {
-                let pair = match &data_current.kind {
-                    ValueKind::Array(array) => array.lock().unwrap().items[i].clone(),
-                    ValueKind::Lazy { function, .. } => {
-                        let index_value = Value::number(i as f64);
-                        let mut pair = Value::null();
-                        let error =
-                            self.run_function(*function, &index_value, scratch_register, &mut pair);
-                        if error != LanaError::Ok {
-                            return Err(error);
-                        }
-                        pair
-                    }
-                    _ => return Err(LanaError::Type),
-                };
-                let ValueKind::Array(pair_array) = &pair.kind else {
-                    return Err(LanaError::Type);
-                };
-                let pair_items = pair_array.lock().unwrap();
-                if pair_items.items.len() != 2 {
-                    return Err(LanaError::Type);
-                }
-                let x = pair_items.items[0].clone();
-                let target = pair_items.items[1].clone();
-                drop(pair_items);
-
-                let leaf = self.record_derivation_payload(
-                    DerivationKind::Operation,
-                    "input",
-                    &[],
-                    "",
-                    0,
-                    DerivationExactness::Exact,
-                    "autodiff",
-                    DerivationOutcome::Success,
-                    "none",
-                );
-                let Some(mut leaf) = leaf else {
-                    return Err(LanaError::Oom);
-                };
-                leaf.ad_a = Some(params.clone());
-                let leaf = self.managed_payload(leaf)?;
-
-                let mut params_with_deriv = Value::tensor(params.clone());
-                params_with_deriv.derivation = Some(leaf.clone());
-
-                self.ad_recording = true;
-                let mut y = Value::null();
-                let mut error = self.run_function2(
-                    prior.model_function,
-                    &params_with_deriv,
-                    &x,
-                    scratch_register,
-                    &mut y,
-                );
-                if error == LanaError::Ok {
-                    let y_arg = y.clone();
-                    error = self.run_function2(
-                        prior.loss_function,
-                        &y_arg,
-                        &target,
-                        scratch_register,
-                        &mut y,
-                    );
-                }
-                self.ad_recording = false;
-                if error != LanaError::Ok {
-                    return Err(error);
-                }
-
-                let loss_value = match &y.kind {
-                    ValueKind::Number(n) => *n,
-                    _ => return Err(LanaError::Type),
-                };
-                if !loss_value.is_finite() {
-                    return Err(LanaError::InvalidParameters);
-                }
-
-                let mut seed = {
-                    let alloc = self.heap.clone();
-                    tensor::tensor_new(&alloc, 0, &[], false)?
-                };
-                tensor_set_real(&mut seed, 0, 1.0 / dataset_size as f64);
-                if let Some(derivation) = &y.derivation {
-                    let error = self.ad_backward(derivation, &seed, None);
-                    if error != LanaError::Ok {
-                        return Err(error);
-                    }
-                }
-
-                let grad = {
-                    let guard = leaf.ad_grad.lock().unwrap();
-                    if let Some(t) = guard.as_ref() {
-                        t.try_clone(&self.heap)?
-                    } else {
-                        let alloc = self.heap.clone();
-                        tensor::tensor_new_dtype(
-                            &alloc,
-                            params.ndim,
-                            &params.shape,
-                            if params.dtype == TensorDtype::Complex {
-                                TensorDtype::F64
-                            } else {
-                                params.dtype
-                            },
-                        )?
-                    }
-                };
-                if device {
-                    dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
-                } else {
-                    let bg = Arc::get_mut(&mut batch_grad).unwrap();
-                    for k in 0..param_count {
-                        if !tensor_get_real(&grad, k).is_finite() {
-                            return Err(LanaError::InvalidParameters);
-                        }
-                        let cur = tensor_get_real(bg, k);
-                        tensor_set_real(bg, k, cur + tensor_get_real(&grad, k));
-                    }
-                }
-
-                i += 1;
-            }
-
-            let mut new_params = {
-                let alloc = self.heap.clone();
-                Arc::new(tensor::tensor_new_dtype(
-                    &alloc,
-                    params.ndim,
-                    &params.shape,
-                    if params.dtype == TensorDtype::Complex {
-                        TensorDtype::F64
-                    } else {
-                        params.dtype
-                    },
-                )?)
-            };
-            if device {
-                new_params = Arc::new(self.train_device_update(
-                    optimizer,
-                    &params,
-                    dev_bg.as_ref(),
-                    &mut m,
-                    &mut v,
-                    &mut velocity,
-                    &mut adam_t,
-                )?);
-            } else if is_adam {
-                adam_t += 1;
-                let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
-                let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
-                let m_tensor = Arc::get_mut(m.as_mut().unwrap()).unwrap();
-                let v_tensor = Arc::get_mut(v.as_mut().unwrap()).unwrap();
-                let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                for k in 0..param_count {
-                    let g = tensor_get_real(bg_tensor, k);
-                    let m_cur = tensor_get_real(m_tensor, k);
-                    tensor_set_real(
-                        m_tensor,
-                        k,
-                        optimizer.beta1 * m_cur + (1.0 - optimizer.beta1) * g,
-                    );
-                    let v_cur = tensor_get_real(v_tensor, k);
-                    tensor_set_real(
-                        v_tensor,
-                        k,
-                        optimizer.beta2 * v_cur + (1.0 - optimizer.beta2) * g * g,
-                    );
-                    let m_hat = tensor_get_real(m_tensor, k) / bc1;
-                    let v_hat = tensor_get_real(v_tensor, k) / bc2;
-                    tensor_set_real(
-                        np_tensor,
-                        k,
-                        tensor_get_real(&params, k)
-                            - optimizer.learning_rate * m_hat / (v_hat.sqrt() + optimizer.epsilon),
-                    );
-                }
-            } else if let Some(vel) = velocity.as_mut() {
-                let vel_tensor = Arc::get_mut(vel).unwrap();
-                let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                for k in 0..param_count {
-                    let vel_cur = tensor_get_real(vel_tensor, k);
-                    let bg_cur = tensor_get_real(bg_tensor, k);
-                    tensor_set_real(
-                        vel_tensor,
-                        k,
-                        optimizer.momentum * vel_cur - optimizer.learning_rate * bg_cur,
-                    );
-                    let vel_new = tensor_get_real(vel_tensor, k);
-                    tensor_set_real(np_tensor, k, tensor_get_real(&params, k) + vel_new);
-                }
-            } else {
-                let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                for k in 0..param_count {
-                    let bg_cur = tensor_get_real(bg_tensor, k);
-                    tensor_set_real(
-                        np_tensor,
-                        k,
-                        tensor_get_real(&params, k) - optimizer.learning_rate * bg_cur,
-                    );
-                }
-            }
-
-            if params.device != TensorDevice::Cpu {
-                new_params = Arc::new(self.ad_place(&new_params, &params)?);
-            }
-
-            let mut pre_value = Value::tensor(params.clone());
-            pre_value.derivation = params_deriv.clone();
-            let grad_snap = match dev_bg.as_ref() {
-                Some(g) => Arc::new(g.try_clone(&self.heap)?),
-                None => self.tensor_copy_contiguous(&batch_grad)?,
-            };
-            let grad_value = Value::tensor(grad_snap);
-            let inputs = [&pre_value, &grad_value];
-            let details = format!("epoch={} batch={}", prior_count + step, 0usize);
-            let step_deriv = self.record_derivation(
-                DerivationKind::Operation,
-                "train_step",
-                &inputs,
-                "",
-                0,
-                DerivationExactness::Exact,
-                &details,
-                DerivationOutcome::Success,
-                "none",
-            );
-            let Some(step_deriv) = step_deriv else {
-                return Err(LanaError::Oom);
-            };
-            let mut new_params_value = Value::tensor(new_params.clone());
-            new_params_value.derivation = Some(step_deriv.clone());
-
-            let mut step_map = Map::new(&self.heap, 5)?;
-            step_map.set(
-                Arc::from("epoch"),
-                Value::number((prior_count + step) as f64),
-                true,
-            )?;
-            step_map.set(Arc::from("batch"), Value::number(0.0), true)?;
-            step_map.set(Arc::from("parameters"), new_params_value, true)?;
-            step_map.set(Arc::from("gradient"), grad_value, true)?;
-
-            let mut state_map = Map::new(&self.heap, 3)?;
-            if is_adam {
-                let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
-                let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
-                state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
-                state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
-                state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
-            } else if let Some(vel) = velocity.as_ref() {
-                let vel_snap = self.train_snapshot(vel)?;
-                state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
-            }
-            step_map.set(
-                Arc::from("optimizer_state"),
-                Value::map(Arc::new(Mutex::new(state_map))),
-                true,
-            )?;
-
+        for (epoch, batch_index, step_loss) in records {
             steps
                 .items
-                .push(Value::map(Arc::new(Mutex::new(step_map))))?;
-
-            params = new_params;
-            params_deriv = Some(step_deriv);
+                .push(self.train_step_map(epoch, batch_index, step_loss)?)?;
         }
 
         *out = Value::training_result(self.managed_payload(TrainingResult {
-            params,
             steps: Arc::new(Mutex::new(steps)),
             model_function: prior.model_function,
             loss_function: prior.loss_function,
             optimizer: prior.optimizer.clone(),
-            data: prior.data.clone(),
-            batch_size: prior.batch_size,
+            initial: prior.initial.clone(),
+            segments: Arc::new(segments),
+            checkpoint_every: prior.checkpoint_every,
+            checkpoints: Arc::new(checkpoints),
+            last: Arc::new(state),
         })?);
         Ok(())
     }
@@ -5481,22 +5134,7 @@ impl<'a> Vm<'a> {
         }
 
         let data_current = self.reactive_value(new_data);
-        let dataset_size = match &data_current.kind {
-            ValueKind::Array(array) => array.lock().unwrap().items.len(),
-            ValueKind::Lazy { function, bound } => {
-                if *function as usize >= self.chunk.functions.len()
-                    || self.chunk.functions[*function as usize].arity != 1
-                {
-                    return Err(LanaError::Type);
-                }
-                *bound
-            }
-            _ => return Err(LanaError::Type),
-        };
-        if dataset_size == 0 {
-            return Err(LanaError::InvalidParameters);
-        }
-
+        let dataset_size = self.train_dataset_size(&data_current)?;
         self.incremental_train(
             prior,
             &data_current,
@@ -5540,12 +5178,10 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `resume(run, i) -> VAL_TRAINING_RESULT`, mirroring `host_resume` in
-    /// `6aacbde2f67f:vm/c/vm.c`. The original run is unchanged; the returned run continues
-    /// from step `i` with the parameters and optimizer state the original run
-    /// had at that step, recomputing steps `i+1..` byte-identically to the
-    /// original. The training loop is deterministic (no RNG consumption), so the
-    /// continuation is byte-identical by construction.
+    /// `resume(run, i) -> VAL_TRAINING_RESULT` (D067). The original run is unchanged; the
+    /// returned run rebuilds the state after step `i` by replaying the recipe from the latest
+    /// checkpoint at or before it, then replays the remaining recorded steps. The step rule
+    /// consumes no randomness, so on the CPU the continuation equals the original run.
     fn host_resume(
         &mut self,
         arguments: &[Value],
@@ -5572,17 +5208,9 @@ impl<'a> Vm<'a> {
         }
         let step_index = index as usize;
 
-        if prior.model_function as usize >= self.chunk.functions.len()
-            || prior.loss_function as usize >= self.chunk.functions.len()
-        {
+        if !self.train_functions_valid(prior.model_function, prior.loss_function) {
             return Err(LanaError::Type);
         }
-        if self.chunk.functions[prior.model_function as usize].arity != 2
-            || self.chunk.functions[prior.loss_function as usize].arity != 2
-        {
-            return Err(LanaError::Type);
-        }
-
         if !self.has_named_capability("train") {
             return Err(LanaError::Capability);
         }
@@ -5592,457 +5220,69 @@ impl<'a> Vm<'a> {
             return Err(LanaError::Key);
         }
 
-        // Resolve the stored dataset and effective batch size.
-        let data_current = &prior.data;
-        let (lazy_fn, dataset_size) = match &data_current.kind {
-            ValueKind::Array(array) => (None, array.lock().unwrap().items.len()),
-            ValueKind::Lazy { function, bound } => {
-                if *function as usize >= self.chunk.functions.len()
-                    || self.chunk.functions[*function as usize].arity != 1
-                {
-                    return Err(LanaError::Type);
-                }
-                (Some(*function), *bound)
-            }
-            _ => return Err(LanaError::Type),
+        // The latest checkpoint at or before the state after step `step_index`.
+        let kept = (step_index + 1)
+            .checked_div(prior.checkpoint_every)
+            .unwrap_or(0)
+            .min(prior.checkpoints.len());
+        let mut state = if kept == 0 {
+            self.train_state_copy(&prior.initial)?
+        } else {
+            self.train_state_copy(&prior.checkpoints[kept - 1])?
         };
-        if dataset_size == 0 {
-            return Err(LanaError::InvalidParameters);
-        }
+        let replay_from = kept * prior.checkpoint_every;
+        let mut checkpoints = prior.checkpoints[..kept].to_vec();
+        let mut records = Vec::new();
+        self.train_run_steps(
+            prior.model_function,
+            prior.loss_function,
+            &prior.optimizer,
+            &prior.segments,
+            &mut state,
+            (replay_from, total_steps),
+            prior.checkpoint_every,
+            &mut checkpoints,
+            &mut records,
+            scratch_register,
+        )?;
 
-        let mut batch = prior.batch_size;
-        if batch == 0 || batch > dataset_size {
-            batch = dataset_size;
-        }
-        let batches_per_epoch = dataset_size.div_ceil(batch);
-
-        let optimizer = prior.optimizer.clone();
-        let is_adam = &*optimizer.name == "adam";
-
-        // Recover the parameters and optimizer state from the step map at
-        // `step_index`, so the continuation resumes exactly where the original
-        // run was at that step.
-        let mut m: Option<Arc<Tensor>> = None;
-        let mut v: Option<Arc<Tensor>> = None;
-        let mut velocity: Option<Arc<Tensor>> = None;
-        let mut adam_t = 0usize;
-        let mut params_deriv: Option<Arc<Derivation>>;
-
-        let step_value = prior.steps.lock().unwrap().items[step_index].clone();
-        let ValueKind::Map(step_map) = &step_value.kind else {
-            return Err(LanaError::Type);
-        };
-        let state_value = step_map
-            .lock()
-            .unwrap()
-            .get("optimizer_state")
-            .cloned()
-            .ok_or(LanaError::Type)?;
-        let ValueKind::Map(state_map) = &state_value.kind else {
-            return Err(LanaError::Type);
-        };
-        let (m_value, v_value, t_value, vel_value) = {
-            let guard = state_map.lock().unwrap();
-            let m_value = if is_adam {
-                guard.get("m").cloned()
-            } else {
-                None
-            };
-            let v_value = if is_adam {
-                guard.get("v").cloned()
-            } else {
-                None
-            };
-            let t_value = if is_adam {
-                guard.get("t").cloned()
-            } else {
-                None
-            };
-            let vel_value = if !is_adam && optimizer.momentum != 0.0 {
-                guard.get("velocity").cloned()
-            } else {
-                None
-            };
-            (m_value, v_value, t_value, vel_value)
-        };
-        if is_adam {
-            let m_value = m_value.ok_or(LanaError::Type)?;
-            let v_value = v_value.ok_or(LanaError::Type)?;
-            let t_value = t_value.ok_or(LanaError::Type)?;
-            let ValueKind::Tensor(m_tensor) = &m_value.kind else {
-                return Err(LanaError::Type);
-            };
-            let ValueKind::Tensor(v_tensor) = &v_value.kind else {
-                return Err(LanaError::Type);
-            };
-            let ValueKind::Number(t) = t_value.kind else {
-                return Err(LanaError::Type);
-            };
-            m = Some(self.train_snapshot(m_tensor)?);
-            v = Some(self.train_snapshot(v_tensor)?);
-            adam_t = t as usize;
-        } else if optimizer.momentum != 0.0 {
-            let vel_value = vel_value.ok_or(LanaError::Type)?;
-            let ValueKind::Tensor(vel_tensor) = &vel_value.kind else {
-                return Err(LanaError::Type);
-            };
-            velocity = Some(self.train_snapshot(vel_tensor)?);
-        }
-        let params_value = step_map
-            .lock()
-            .unwrap()
-            .get("parameters")
-            .cloned()
-            .ok_or(LanaError::Type)?;
-        let ValueKind::Tensor(params_tensor) = &params_value.kind else {
-            return Err(LanaError::Type);
-        };
-        let mut params = self.train_params_copy(params_tensor)?;
-        params_deriv = params_value.derivation.clone();
-
-        let param_count = tensor::tensor_element_count(&params);
-
-        let device = params.device != TensorDevice::Cpu;
-
-        let mut dev_bg: Option<Tensor>;
-
-        let mut batch_grad = {
-            let alloc = self.heap.clone();
-            Arc::new(tensor::tensor_new_dtype(
-                &alloc,
-                params.ndim,
-                &params.shape,
-                if params.dtype == TensorDtype::Complex {
-                    TensorDtype::F64
-                } else {
-                    params.dtype
-                },
-            )?)
-        };
-
-        // New step history: copy steps 0..=step_index, recompute step_index+1..
+        let before = Self::training_params_value(&prior.last);
+        state.derivation = Some(self.train_record(
+            "resume",
+            &[&before],
+            &prior.optimizer,
+            total_steps - replay_from,
+        )?);
+        // Steps up to `step_index` keep their recorded maps; later steps are the replay's.
         let mut steps = Array::new(&self.heap, total_steps)?;
+        for item in prior
+            .steps
+            .lock()
+            .unwrap()
+            .items
+            .iter()
+            .take(step_index + 1)
         {
-            let prior_items = prior.steps.lock().unwrap();
-            for item in prior_items.items.iter().take(step_index + 1) {
-                steps.items.push(item.clone())?;
-            }
+            steps.items.push(item.clone())?;
         }
-
-        for j in (step_index + 1)..total_steps {
-            let epoch = j / batches_per_epoch;
-            let batch_index = j % batches_per_epoch;
-            let mut batch_start = batch_index * batch;
-            let mut batch_end = batch_start + batch;
-            if batch_end > dataset_size {
-                batch_end = dataset_size;
-            }
-            let batch_actual = batch_end - batch_start;
-
-            dev_bg = None;
-
-            if !device {
-                let bg = Arc::get_mut(&mut batch_grad).unwrap();
-                for k in 0..param_count {
-                    tensor_set_real(bg, k, 0.0);
-                }
-            }
-
-            while batch_start < batch_end {
-                let pair = if let Some(lazy_fn) = lazy_fn {
-                    let index_value = Value::number(batch_start as f64);
-                    let mut pair = Value::null();
-                    let error =
-                        self.run_function(lazy_fn, &index_value, scratch_register, &mut pair);
-                    if error != LanaError::Ok {
-                        return Err(error);
-                    }
-                    pair
-                } else {
-                    let ValueKind::Array(array) = &data_current.kind else {
-                        unreachable!("array dataset");
-                    };
-                    array.lock().unwrap().items[batch_start].clone()
-                };
-                let ValueKind::Array(pair_array) = &pair.kind else {
-                    return Err(LanaError::Type);
-                };
-                let pair_items = pair_array.lock().unwrap();
-                if pair_items.items.len() != 2 {
-                    return Err(LanaError::Type);
-                }
-                let x = pair_items.items[0].clone();
-                let target = pair_items.items[1].clone();
-                drop(pair_items);
-
-                let leaf = self.record_derivation_payload(
-                    DerivationKind::Operation,
-                    "input",
-                    &[],
-                    "",
-                    0,
-                    DerivationExactness::Exact,
-                    "autodiff",
-                    DerivationOutcome::Success,
-                    "none",
-                );
-                let Some(mut leaf) = leaf else {
-                    return Err(LanaError::Oom);
-                };
-                leaf.ad_a = Some(params.clone());
-                let leaf = self.managed_payload(leaf)?;
-
-                let mut params_with_deriv = Value::tensor(params.clone());
-                params_with_deriv.derivation = Some(leaf.clone());
-
-                self.ad_recording = true;
-                let mut y = Value::null();
-                let mut error = self.run_function2(
-                    prior.model_function,
-                    &params_with_deriv,
-                    &x,
-                    scratch_register,
-                    &mut y,
-                );
-                if error == LanaError::Ok {
-                    let y_arg = y.clone();
-                    error = self.run_function2(
-                        prior.loss_function,
-                        &y_arg,
-                        &target,
-                        scratch_register,
-                        &mut y,
-                    );
-                }
-                self.ad_recording = false;
-                if error != LanaError::Ok {
-                    return Err(error);
-                }
-
-                let loss_value = match &y.kind {
-                    ValueKind::Number(n) => *n,
-                    _ => return Err(LanaError::Type),
-                };
-                if !loss_value.is_finite() {
-                    return Err(LanaError::InvalidParameters);
-                }
-
-                let mut seed = {
-                    let alloc = self.heap.clone();
-                    tensor::tensor_new(&alloc, 0, &[], false)?
-                };
-                tensor_set_real(&mut seed, 0, 1.0 / batch_actual as f64);
-                if let Some(derivation) = &y.derivation {
-                    let error = self.ad_backward(derivation, &seed, None);
-                    if error != LanaError::Ok {
-                        return Err(error);
-                    }
-                }
-
-                let grad = {
-                    let guard = leaf.ad_grad.lock().unwrap();
-                    if let Some(t) = guard.as_ref() {
-                        t.try_clone(&self.heap)?
-                    } else {
-                        let alloc = self.heap.clone();
-                        tensor::tensor_new_dtype(
-                            &alloc,
-                            params.ndim,
-                            &params.shape,
-                            if params.dtype == TensorDtype::Complex {
-                                TensorDtype::F64
-                            } else {
-                                params.dtype
-                            },
-                        )?
-                    }
-                };
-                if device {
-                    dev_bg = Some(self.train_device_add(dev_bg.take(), &grad, &params)?);
-                } else {
-                    let bg = Arc::get_mut(&mut batch_grad).unwrap();
-                    for k in 0..param_count {
-                        if !tensor_get_real(&grad, k).is_finite() {
-                            return Err(LanaError::InvalidParameters);
-                        }
-                        let cur = tensor_get_real(bg, k);
-                        tensor_set_real(bg, k, cur + tensor_get_real(&grad, k));
-                    }
-                }
-
-                batch_start += 1;
-            }
-
-            let mut new_params = {
-                let alloc = self.heap.clone();
-                Arc::new(tensor::tensor_new_dtype(
-                    &alloc,
-                    params.ndim,
-                    &params.shape,
-                    if params.dtype == TensorDtype::Complex {
-                        TensorDtype::F64
-                    } else {
-                        params.dtype
-                    },
-                )?)
-            };
-            if device {
-                new_params = Arc::new(self.train_device_update(
-                    &optimizer,
-                    &params,
-                    dev_bg.as_ref(),
-                    &mut m,
-                    &mut v,
-                    &mut velocity,
-                    &mut adam_t,
-                )?);
-            } else if is_adam {
-                adam_t += 1;
-                let bc1 = 1.0 - optimizer.beta1.powf(adam_t as f64);
-                let bc2 = 1.0 - optimizer.beta2.powf(adam_t as f64);
-                let m_tensor = Arc::get_mut(m.as_mut().unwrap()).unwrap();
-                let v_tensor = Arc::get_mut(v.as_mut().unwrap()).unwrap();
-                let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                for k in 0..param_count {
-                    let g = tensor_get_real(bg_tensor, k);
-                    let m_cur = tensor_get_real(m_tensor, k);
-                    tensor_set_real(
-                        m_tensor,
-                        k,
-                        optimizer.beta1 * m_cur + (1.0 - optimizer.beta1) * g,
-                    );
-                    let v_cur = tensor_get_real(v_tensor, k);
-                    tensor_set_real(
-                        v_tensor,
-                        k,
-                        optimizer.beta2 * v_cur + (1.0 - optimizer.beta2) * g * g,
-                    );
-                    let m_hat = tensor_get_real(m_tensor, k) / bc1;
-                    let v_hat = tensor_get_real(v_tensor, k) / bc2;
-                    tensor_set_real(
-                        np_tensor,
-                        k,
-                        tensor_get_real(&params, k)
-                            - optimizer.learning_rate * m_hat / (v_hat.sqrt() + optimizer.epsilon),
-                    );
-                }
-            } else if let Some(vel) = velocity.as_mut() {
-                let vel_tensor = Arc::get_mut(vel).unwrap();
-                let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                for k in 0..param_count {
-                    let vel_cur = tensor_get_real(vel_tensor, k);
-                    let bg_cur = tensor_get_real(bg_tensor, k);
-                    tensor_set_real(
-                        vel_tensor,
-                        k,
-                        optimizer.momentum * vel_cur - optimizer.learning_rate * bg_cur,
-                    );
-                    let vel_new = tensor_get_real(vel_tensor, k);
-                    tensor_set_real(np_tensor, k, tensor_get_real(&params, k) + vel_new);
-                }
-            } else {
-                let bg_tensor = Arc::get_mut(&mut batch_grad).unwrap();
-                let np_tensor = Arc::get_mut(&mut new_params).unwrap();
-                for k in 0..param_count {
-                    let bg_cur = tensor_get_real(bg_tensor, k);
-                    tensor_set_real(
-                        np_tensor,
-                        k,
-                        tensor_get_real(&params, k) - optimizer.learning_rate * bg_cur,
-                    );
-                }
-            }
-
-            // Non-finite optimizer state after a step → InvalidParameters.
-            if is_adam {
-                let m_tensor = m.as_ref().unwrap();
-                let v_tensor = v.as_ref().unwrap();
-                for k in 0..param_count {
-                    if !tensor_get_real(m_tensor, k).is_finite()
-                        || !tensor_get_real(v_tensor, k).is_finite()
-                    {
-                        return Err(LanaError::InvalidParameters);
-                    }
-                }
-            } else if let Some(vel) = velocity.as_ref() {
-                for k in 0..param_count {
-                    if !tensor_get_real(vel, k).is_finite() {
-                        return Err(LanaError::InvalidParameters);
-                    }
-                }
-            }
-
-            if params.device != TensorDevice::Cpu {
-                new_params = Arc::new(self.ad_place(&new_params, &params)?);
-            }
-
-            let mut pre_value = Value::tensor(params.clone());
-            pre_value.derivation = params_deriv.clone();
-            let grad_snap = match dev_bg.as_ref() {
-                Some(g) => Arc::new(g.try_clone(&self.heap)?),
-                None => self.tensor_copy_contiguous(&batch_grad)?,
-            };
-            let grad_value = Value::tensor(grad_snap);
-            let inputs = [&pre_value, &grad_value];
-            let details = format!("epoch={} batch={}", epoch, batch_index);
-            let step_deriv = self.record_derivation(
-                DerivationKind::Operation,
-                "train_step",
-                &inputs,
-                "",
-                0,
-                DerivationExactness::Exact,
-                &details,
-                DerivationOutcome::Success,
-                "none",
-            );
-            let Some(step_deriv) = step_deriv else {
-                return Err(LanaError::Oom);
-            };
-            let mut new_params_value = Value::tensor(new_params.clone());
-            new_params_value.derivation = Some(step_deriv.clone());
-
-            let mut step_map = Map::new(&self.heap, 5)?;
-            step_map.set(Arc::from("epoch"), Value::number(epoch as f64), true)?;
-            step_map.set(Arc::from("batch"), Value::number(batch_index as f64), true)?;
-            step_map.set(Arc::from("parameters"), new_params_value, true)?;
-            step_map.set(Arc::from("gradient"), grad_value, true)?;
-
-            let mut state_map = Map::new(&self.heap, 3)?;
-            if is_adam {
-                let m_snap = self.train_snapshot(m.as_ref().unwrap())?;
-                let v_snap = self.train_snapshot(v.as_ref().unwrap())?;
-                state_map.set(Arc::from("m"), Value::tensor(m_snap), true)?;
-                state_map.set(Arc::from("v"), Value::tensor(v_snap), true)?;
-                state_map.set(Arc::from("t"), Value::number(adam_t as f64), true)?;
-            } else if let Some(vel) = velocity.as_ref() {
-                let vel_snap = self.train_snapshot(vel)?;
-                state_map.set(Arc::from("velocity"), Value::tensor(vel_snap), true)?;
-            }
-            step_map.set(
-                Arc::from("optimizer_state"),
-                Value::map(Arc::new(Mutex::new(state_map))),
-                true,
-            )?;
-
+        for (epoch, batch_index, step_loss) in
+            records.into_iter().skip(step_index + 1 - replay_from)
+        {
             steps
                 .items
-                .push(Value::map(Arc::new(Mutex::new(step_map))))?;
-
-            params = new_params;
-            params_deriv = Some(step_deriv);
+                .push(self.train_step_map(epoch, batch_index, step_loss)?)?;
         }
 
         let mut result_value = Value::training_result(self.managed_payload(TrainingResult {
-            params,
             steps: Arc::new(Mutex::new(steps)),
             model_function: prior.model_function,
             loss_function: prior.loss_function,
             optimizer: prior.optimizer.clone(),
-            data: prior.data.clone(),
-            batch_size: prior.batch_size,
+            initial: prior.initial.clone(),
+            segments: prior.segments.clone(),
+            checkpoint_every: prior.checkpoint_every,
+            checkpoints: Arc::new(checkpoints),
+            last: Arc::new(state),
         })?);
 
         // Record the resumption point as a run-level derivation.
@@ -6441,6 +5681,11 @@ impl<'a> Vm<'a> {
             if error != LanaError::Ok {
                 return Err(error);
             }
+            // A model that returns its parameters keeps the last sample alive.
+            if Arc::get_mut(&mut params).is_none() {
+                let alloc = self.heap.clone();
+                params = Arc::new(tensor::tensor_new(&alloc, prior.ndim, &prior.shape, false)?);
+            }
             {
                 let eps_tensor = Arc::get_mut(&mut eps).unwrap();
                 let sigma_tensor = Arc::get_mut(&mut sigma).unwrap();
@@ -6718,8 +5963,11 @@ impl<'a> Vm<'a> {
         if self.chunk.functions[model_fn as usize].arity != 1 {
             return Err(LanaError::Type);
         }
-        let ValueKind::Tensor(prior_tensor) = &prior.kind else {
-            return Err(LanaError::Type);
+        // D068: a training result starts from its final parameters.
+        let prior_tensor = match &prior.kind {
+            ValueKind::Tensor(tensor) => tensor,
+            ValueKind::TrainingResult(run) => &run.last.params,
+            _ => return Err(LanaError::Type),
         };
         if prior_tensor.is_complex {
             return Err(LanaError::Type);
@@ -7183,7 +6431,7 @@ impl<'a> Vm<'a> {
                             return LanaError::Type;
                         };
                         let field = if ins.c == 0 {
-                            Value::tensor(result.params.clone())
+                            Self::training_params_value(&result.last)
                         } else {
                             Value::array(result.steps.clone())
                         };
@@ -10282,15 +9530,17 @@ impl<'a> Vm<'a> {
                 else {
                     return Err(LanaError::Type);
                 };
-                let data = self.deep_clone_value(&training.data, memo)?;
+                let mut segments = Vec::with_capacity(training.segments.len());
+                for segment in training.segments.iter() {
+                    segments.push(TrainingSegment {
+                        data: self.deep_clone_value(&segment.data, memo)?,
+                        ..segment.clone()
+                    });
+                }
                 cloned.kind = ValueKind::TrainingResult(self.managed_payload(TrainingResult {
-                    params: training.params.clone(),
                     steps,
-                    model_function: training.model_function,
-                    loss_function: training.loss_function,
-                    optimizer: training.optimizer.clone(),
-                    data,
-                    batch_size: training.batch_size,
+                    segments: Arc::new(segments),
+                    ..training.as_ref().clone()
                 })?);
             }
             ValueKind::Posterior(posterior) if memo.transfer => {

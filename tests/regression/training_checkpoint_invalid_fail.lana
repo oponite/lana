@@ -1,0 +1,5 @@
+// D067: checkpoint_every must be a nonnegative integer.
+fn model(p, x) { return sum(p * x); }
+fn loss(pred, y) { let d = pred - y; return d * d; }
+let token = grant(capability("train"), "use");
+train(model, [[tensor([1.0]), 1.0]], loss, sgd(0.1), tensor([0.0]), 1, 1, 1.5);

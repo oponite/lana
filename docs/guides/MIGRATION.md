@@ -1,3 +1,21 @@
+# Migrating to Lana 4.5.0
+
+- Training step maps are exactly `{epoch, batch, loss}`. Code that read
+  `parameters`, `gradient`, or `optimizer_state` from a step should use
+  `run.params`, or `resume(run, i).params` for the parameters after step `i`.
+- Trained parameters report evidence status `modeled` instead of `exact`.
+- `train` with complex or STATE `initial_params` now fails with
+  `LANA_ERR_UNSUPPORTED_OPERATION` instead of crashing.
+- `resume` after `update` replays the update's own data, so its parameters
+  can differ from 4.4.x, which replayed the original data.
+- Write `distribution(...)` and `kernel(...)` instead of `core.distribution(...)`
+  and `core.kernel(...)`. The old forms warn now and are removed in 4.7.
+- Rename variables, parameters, functions, and types that use an information
+  word (`sample`, `state`, `evidence`, `kernel`, ...; the full list is in
+  `docs/authority/SPEC.md`). They warn now and are errors in 4.7.
+
+Bytecode is unchanged; no new host IDs.
+
 # Migrating to Lana 4.4.1
 
 Nothing that ran on 4.4.0 changes. `evidence` and `assume` labels with spaces

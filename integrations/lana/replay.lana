@@ -4,13 +4,13 @@ import "./policy.lana" as policy;
 // re-executes an effect. Replay checks that the recorded authorization follows
 // from the same evidence and fixed policy parameters.
 
-fn threshold_authorization(evidence, minimum, current_time, max_age, minimum_confidence, effect_kind, effect_payload, seed) {
-    let decision = policy.threshold(evidence, minimum, current_time, max_age, minimum_confidence);
+fn threshold_authorization(evidence_record, minimum, current_time, max_age, minimum_confidence, effect_kind, effect_payload, seed) {
+    let decision = policy.threshold(evidence_record, minimum, current_time, max_age, minimum_confidence);
     return {
         "schema": 1,
         "kind": "threshold_authorization",
         "inputs": {
-            "evidence": evidence,
+            "evidence": evidence_record,
             "policy": {
                 "minimum": minimum,
                 "current_time": current_time,
@@ -43,18 +43,18 @@ fn replay_threshold(record) {
     assert(map_has(record, "decision"), "replay decision is required");
     assert(map_has(record, "authorization"), "replay authorization is required");
     let expected = record["decision"];
-    let evidence = expected["evidence"];
+    let evidence_record = expected["evidence"];
     let settings = record["policy"];
     if (map_has(record, "inputs")) {
         let inputs = record["inputs"];
-        evidence = inputs["evidence"];
+        evidence_record = inputs["evidence"];
         assert(json_stringify(inputs["policy"]) == json_stringify(settings), "replay policy inputs changed");
         assert(inputs["seed"] == record["seed"], "replay seed inputs changed");
         assert(inputs["effect"]["kind"] == record["authorization"]["effect_kind"], "replay effect kind changed");
         assert(json_stringify(inputs["effect"]["payload"]) == json_stringify(record["authorization"]["effect_payload"]), "replay effect payload changed");
     }
     let actual = policy.threshold(
-        evidence,
+        evidence_record,
         settings["minimum"],
         settings["current_time"],
         settings["max_age"],

@@ -1,0 +1,3 @@
+// D068: a probability outside [0,1] is refused.
+import "std/core" as info;
+info.combine(tensor([0.4, 1.2]), tensor([0.5, 0.5]), "independent", 0);
