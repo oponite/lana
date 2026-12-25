@@ -35,3 +35,150 @@ fn network(root_joint, nodes) { return core_network(root_joint, nodes); }
 fn infer(network_value, query_names, evidence_map) {
     return core_infer(network_value, query_names, evidence_map);
 }
+
+// D068: declared binning of real tensors into a finite joint, for entropy and information.
+fn empirical_edges(edges) {
+    assert(type_of(edges) == "array", "edges must be an array");
+    assert(array_length(edges) >= 2, "edges need at least two numbers");
+    let index = 0;
+    while (index < array_length(edges)) {
+        assert(type_of(edges[index]) == "number", "edges must be numbers");
+        assert(edges[index] - edges[index] == 0, "edges must be finite");
+        if (index > 0) { assert(edges[index - 1] < edges[index], "edges must strictly increase"); }
+        index = index + 1;
+    }
+    return array_length(edges) - 1;
+}
+
+fn empirical_elements(values) {
+    let flat = to_cpu(values);
+    let count = 1;
+    let sizes = shape(flat);
+    let index = 0;
+    while (index < array_length(sizes)) {
+        count = count * sizes[index];
+        index = index + 1;
+    }
+    return reshape(flat, [count]);
+}
+
+fn empirical_bin(value, edges) {
+    assert(value == value, "elements must be finite");
+    assert(value >= edges[0], "element below the first edge");
+    let last = array_length(edges) - 1;
+    assert(value <= edges[last], "element above the last edge");
+    let bin = 0;
+    while (bin < last - 1) {
+        if (value < edges[bin + 1]) { return bin; }
+        bin = bin + 1;
+    }
+    return bin;
+}
+
+// Cell counts over the first `count` elements of up to three binned tensors, as support rows.
+fn empirical_rows(columns, edges, count) {
+    let sizes = array_new(0);
+    let cells = 1;
+    let index = 0;
+    while (index < array_length(edges)) {
+        array_push(sizes, empirical_edges(edges[index]));
+        cells = cells * sizes[index];
+        index = index + 1;
+    }
+    let counts = array_new(0);
+    index = 0;
+    while (index < cells) { array_push(counts, 0); index = index + 1; }
+    let element = 0;
+    while (element < count) {
+        let cell = 0;
+        let column = 0;
+        while (column < array_length(columns)) {
+            cell = cell * sizes[column] + empirical_bin(columns[column][element], edges[column]);
+            column = column + 1;
+        }
+        index_set(counts, cell, counts[cell] + 1);
+        element = element + 1;
+    }
+    let rows = array_new(0);
+    let cell = 0;
+    while (cell < cells) {
+        if (counts[cell] > 0) {
+            let row = array_new(0);
+            let rest = cell;
+            let column = array_length(columns) - 1;
+            while (column >= 0) {
+                array_push(row, rest - sizes[column] * floor(rest / sizes[column]));
+                rest = floor(rest / sizes[column]);
+                column = column - 1;
+            }
+            let ordered = array_new(0);
+            let position = array_length(row) - 1;
+            while (position >= 0) { array_push(ordered, row[position]); position = position - 1; }
+            array_push(ordered, counts[cell] / count);
+            array_push(rows, ordered);
+        }
+        cell = cell + 1;
+    }
+    return rows;
+}
+
+fn empirical_count(left, right) {
+    let count = shape(left)[0];
+    assert(count == shape(right)[0], "tensors must have equal element counts");
+    assert(count > 0, "tensors must not be empty");
+    return count;
+}
+
+fn empirical_pair(x, y, x_edges, y_edges) {
+    let xs = empirical_elements(x);
+    let ys = empirical_elements(y);
+    let rows = empirical_rows([xs, ys], [x_edges, y_edges], empirical_count(xs, ys));
+    return joint correlated (x, y) with support: rows;
+}
+
+fn empirical_triple(t, x, y, t_edges, x_edges, y_edges) {
+    let ts = empirical_elements(t);
+    let xs = empirical_elements(x);
+    let ys = empirical_elements(y);
+    let count = empirical_count(ts, xs);
+    empirical_count(xs, ys);
+    let rows = empirical_rows([ts, xs, ys], [t_edges, x_edges, y_edges], count);
+    return joint correlated (t, x, y) with support: rows;
+}
+
+// D068: an `infer` posterior as an uncertainty-carrying tensor.
+fn posterior_uncertainty(posterior) {
+    return {prediction: posterior.mean, uncertainty: posterior.variance};
+}
+
+// D068: elementwise relationship-aware APPEND (semantics §8.2) as differentiable tensor maths.
+// A pure function cannot assert, so a refusal is sqrt of a negative constant: it fails with
+// LANA_ERR_INVALID_PARAMETERS inside and outside grad, and adds 0 when nothing is refused.
+fn combine_refuse(count) { return sqrt(zeros(shape(count)) - count); }
+
+fn combine_outside(t, low, high, high_operation) {
+    let below = tensor_compare(t, zeros(shape(t)) + low, "lt");
+    return below + tensor_compare(t, zeros(shape(t)) + high, high_operation);
+}
+
+fn combine_overlap(a, b, mode, strength) {
+    if (mode == "redundant") { return (1 - strength) * a * b + strength * (a - relu(a - b)); }
+    return (1 - strength) * a * b + strength * relu(a + b - 1);
+}
+
+fn combine(a, b, mode, r) {
+    let refused = combine_outside(a, 0, 1, "gt") + combine_outside(b, 0, 1, "gt");
+    if (mode == "independent") {
+        if (type_of(r) != "number") { return combine_refuse(ones([1])); }
+        if (r != 0) { return combine_refuse(ones([1])); }
+        return a + b - a * b + combine_refuse(refused);
+    }
+    let strength = zeros(shape(a)) + r;
+    if (mode == "redundant") {
+        return a + b - combine_overlap(a, b, mode, strength)
+            + combine_refuse(refused + combine_outside(strength, 0, 1, "ge"));
+    }
+    if (mode != "complementary") { return combine_refuse(ones([1])); }
+    return a + b - combine_overlap(a, b, mode, strength)
+        + combine_refuse(refused + combine_outside(strength, 0, 1, "gt"));
+}

@@ -452,6 +452,59 @@ fn value_of_information(current_information, candidate_observations, actions, ut
     return evidence(result, "std/decision.value_of_information");
 }
 
+fn paired_mean(values) {
+    let total = 0;
+    let index = 0;
+    while (index < array_length(values)) {
+        total = total + values[index];
+        index = index + 1;
+    }
+    return total / array_length(values);
+}
+
+fn training_value_of_information(before_losses, after_losses, epoch_cost, improvement_value, check_cost) {
+    assert(type_of(before_losses) == "array", "before_losses must be an array");
+    assert(type_of(after_losses) == "array", "after_losses must be an array");
+    assert(array_length(before_losses) == array_length(after_losses), "losses must be paired");
+    assert(array_length(before_losses) >= 2, "at least two paired losses are required");
+    assert(finite_number(epoch_cost), "epoch_cost must be a finite number");
+    assert(epoch_cost >= 0, "epoch_cost must be nonnegative");
+    assert(finite_number(improvement_value), "improvement_value must be a finite number");
+    assert(improvement_value >= 0, "improvement_value must be nonnegative");
+    let improvement = array_new(0);
+    let improved = 0;
+    let index = 0;
+    while (index < array_length(before_losses)) {
+        assert(finite_number(before_losses[index]), "losses must be finite numbers");
+        assert(finite_number(after_losses[index]), "losses must be finite numbers");
+        let difference = before_losses[index] - after_losses[index];
+        array_push(improvement, difference);
+        if (difference > 0) { improved = improved + 1; }
+        index = index + 1;
+    }
+    let probability = improved / array_length(improvement);
+    let states = [{state: "improving", probability: probability}, {state: "flat", probability: 1 - probability}];
+    let utility = [
+        {action: "continue", state: "improving", value: improvement_value - epoch_cost},
+        {action: "continue", state: "flat", value: 0 - epoch_cost},
+        {action: "stop", state: "improving", value: 0},
+        {action: "stop", state: "flat", value: 0}
+    ];
+    let check = [
+        {state: "improving", outcome: "improving", probability: probability},
+        {state: "flat", outcome: "flat", probability: 1 - probability}
+    ];
+    let decision = value_of_information(states, [{name: "held_out_check", joint: check}],
+        ["continue", "stop"], utility, [{observation: "held_out_check", value: check_cost}]);
+    return {
+        advisory: true,
+        interval: bootstrap(improvement, paired_mean),
+        probability_improving: probability,
+        actions: decision.baseline.actions,
+        decision: decision
+    };
+}
+
 fn decision_context(alternatives, utility_table, evidence_ids, provenance_ids, assumptions, evaluated_at, recommendation) {
     assert(type_of(alternatives) == "array", "alternatives must be an array");
     assert(type_of(utility_table) == "array", "utility_table must be an array");

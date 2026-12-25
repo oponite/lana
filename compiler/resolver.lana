@@ -2579,7 +2579,7 @@ fn resolve_type_declaration(node, environment) {
     return null;
 }
 
-fn resolve_program_with_symbols(program, imported_objects, tracking, import_names) {
+fn resolve_program_with_symbols(program, imported_objects, tracking, import_names, import_effects) {
     let box = symbol_box_new(); box[3] = tracking;
     if (tracking) { if (array_length(program) > 6) { box[1] = program[6]; } }
     let registry = type_registry_new(); registry[2] = imported_objects;
@@ -2589,7 +2589,11 @@ fn resolve_program_with_symbols(program, imported_objects, tracking, import_name
     oo_prepare(program, registry);
     let generators = map_new();
     let asyncs = map_new();
-    let function_effects = map_new();
+    // An imported function keeps the effect its own module inferred, so a pure one stays pure.
+    let function_effects = map_new(); let import_keys = map_keys(import_effects); let import_key = 0;
+    while (import_key < array_length(import_keys)) {
+        function_effects[import_keys[import_key]] = import_effects[import_keys[import_key]]; import_key = import_key + 1;
+    }
     let uses_ad = map_new();
     let function_ops = map_new();
     let core_distribution_aliases = map_new();
@@ -2652,7 +2656,7 @@ fn resolve_program_with_symbols(program, imported_objects, tracking, import_name
     oo_validate(registry[2], function_effects);
     oo_symbols(top_environment);
     let statements = resolve_list_with_environment(program[2], top_environment);
-    return [100, functions, statements, program[3], box, registry, map_has(uses_ad, "yes")];
+    return [100, functions, statements, program[3], box, registry, map_has(uses_ad, "yes"), function_effects];
 }
 
 fn oo_error(member, message) { return type_error([member["line"], member["column"]], message); }

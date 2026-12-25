@@ -1,0 +1,46 @@
+// D068: std/core.combine is scalar relationship-aware APPEND, elementwise and differentiable.
+import "std/core" as info;
+
+fn near(a, b) { return (a - b) * (a - b) < 0.000000000001; }
+
+state a = state(p: 0.4, d: 0.2);
+state b = state(p: 0.8, d: -0.1);
+let pa = tensor([0.4]);
+let pb = tensor([0.8]);
+assert(near(info.combine(pa, pb, "independent", 0)[0],
+    expect(append a with b as independent, probability).value), "independent matches APPEND");
+assert(near(info.combine(pa, pb, "redundant", 0.8)[0],
+    expect(append a with b as redundant 0.8, probability).value), "redundant matches APPEND");
+assert(near(info.combine(pa, pb, "complementary", 0.3)[0],
+    expect(append a with b as complementary 0.3, probability).value), "complementary matches APPEND");
+
+// A strength tensor sets each element's relationship.
+let mixed = info.combine(tensor([0.6, 0.4]), tensor([0.7, 0.4]), "redundant", tensor([0.0, 0.5]));
+assert(near(mixed[0], 0.88), "strength 0 is independent");
+assert(near(mixed[1], 0.52), "q = 0.5 * 0.16 + 0.5 * 0.4");
+
+// Gradients: d/da of a + b - ((1-r)ab + r min(a,b)) is 1 - (1-r)b - r [a < b, ties to a].
+fn redundant_sum(x) {
+    return sum(info.combine(x, tensor([0.4, 0.7, 0.2]), "redundant", 0.5));
+}
+let g = grad(redundant_sum, tensor([0.4, 0.3, 0.8]));
+assert(near(g[0], 1 - 0.5 * 0.4 - 0.5), "a tie sends the minimum's gradient to a");
+assert(near(g[1], 1 - 0.5 * 0.7 - 0.5), "a below b takes the minimum's gradient");
+assert(near(g[2], 1 - 0.5 * 0.2), "a above b takes none of it");
+
+// Finite differences agree away from the kinks.
+fn complementary_sum(x) {
+    return sum(info.combine(x, tensor([0.5, 0.9]), "complementary", 0.4));
+}
+let at = tensor([0.3, 0.6]);
+let h = 0.000001;
+let gc = grad(complementary_sum, at);
+let fd0 = (complementary_sum(at + tensor([h, 0.0])) - complementary_sum(at - tensor([h, 0.0]))) / (2 * h);
+let fd1 = (complementary_sum(at + tensor([0.0, h])) - complementary_sum(at - tensor([0.0, h]))) / (2 * h);
+assert((gc[0] - fd0) * (gc[0] - fd0) < 0.0000001, "below the bound matches finite differences");
+assert((gc[1] - fd1) * (gc[1] - fd1) < 0.0000001, "above the bound matches finite differences");
+
+// A strength tensor is differentiable too.
+fn by_strength(r) { return sum(info.combine(tensor([0.4]), tensor([0.8]), "redundant", r)); }
+assert(near(grad(by_strength, tensor([0.5]))[0], 0.32 - 0.4), "d p_C / d r = I - U");
+print("CORE_COMBINE_PASS");
