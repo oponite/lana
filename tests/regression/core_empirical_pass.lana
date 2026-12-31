@@ -1,0 +1,23 @@
+// D068: declared binning of tensors into finite joints for entropy, information, and broja.
+import "std/core" as info;
+
+let x = tensor([0.1, 0.6, 0.2, 0.7, 0.3, 0.8, 0.4, 0.9]);
+let same = info.empirical_pair(x, x, [0, 0.5, 1], [0, 0.5, 1]);
+assert(info.entropy(same, ["x"]) == 1, "two equally likely bins");
+assert(info.mutual_information(same, ["x"], ["y"]) == 1, "a copy shares all information");
+
+// Every pairing of bins appears equally often, so the variables are independent.
+let a = tensor([[0.1, 0.1], [0.9, 0.9]]);
+let b = tensor([[0.1, 0.9], [0.1, 0.9]]);
+let apart = info.empirical_pair(a, b, [0, 0.5, 1], [0, 0.5, 1]);
+assert(info.mutual_information(apart, ["x"], ["y"]) == 0, "independent bins share nothing");
+
+// The last bin holds its upper edge; t is the XOR of x and y.
+let t = tensor([0.0, 1.0, 1.0, 0.0]);
+let xs = tensor([0.0, 0.0, 1.0, 1.0]);
+let ys = tensor([0.0, 1.0, 0.0, 1.0]);
+let xor = info.empirical_triple(t, xs, ys, [0, 0.5, 1], [0, 0.5, 1], [0, 0.5, 1]);
+let parts = info.broja(xor, "t", "x", "y");
+assert(parts.status == "converged", "XOR decomposes");
+assert(parts.synergy > 0.99, "XOR is synergy");
+print("CORE_EMPIRICAL_PASS");

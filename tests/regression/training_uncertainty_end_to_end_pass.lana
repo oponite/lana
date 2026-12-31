@@ -1,0 +1,58 @@
+// D067-D069 together: learn an APPEND redundancy strength, then check the fit.
+import "std/core" as info;
+import "std/decision" as decision;
+
+// Strength in [0,1) from an unconstrained parameter.
+fn strength(p) { return 1 - exp(0 - p * p); }
+fn model(p, x) { return sum(info.combine(x[0:1], x[1:2], "redundant", strength(p))); }
+fn loss(pred, y) { let d = pred - y; return d * d; }
+fn remainder(i, n) { return i - n * floor(i / n); }
+fn rows(from, count) {
+    let out = array_new(0);
+    let i = 0;
+    while (i < count) {
+        let x = tensor([0.05 + 0.9 * remainder(from + i, 7) / 7, 0.05 + 0.9 * remainder(from + i, 5) / 5]);
+        array_push(out, [x, model(tensor([0.957]), x)]);
+        i = i + 1;
+    }
+    return out;
+}
+fn losses(params, data) {
+    let out = array_new(0);
+    let i = 0;
+    while (i < array_length(data)) { array_push(out, loss(model(params, data[i][0]), data[i][1])); i = i + 1; }
+    return out;
+}
+
+let t1 = grant(capability("train"), "use");
+let t2 = grant(capability("infer"), "use");
+let start = tensor([0.3]);
+let run = train(model, rows(0, 30), loss, adam(0.05), start, 60, 10, 50);
+let learned = strength(run.params)[0];
+assert((learned - 0.6) * (learned - 0.6) < 0.0004, "recovers the true strength 0.6");
+assert(derivation(run.params).status == "modeled", "a fit is modeled");
+assert(resume(run, 99).params[0] == run.params[0], "replay from a checkpoint is exact");
+
+let held = rows(100, 20);
+let before = losses(start, held);
+let after = losses(run.params, held);
+let advice = decision.training_value_of_information(before, after, 0.0001, 1, 0.00001);
+assert(advice.interval.ci_low > 0, "held-out loss fell");
+assert(advice.probability_improving > 0.5, "most held-out examples improved");
+
+// The fit carries what the targets carry: binned predictions and targets share their entropy.
+let predicted = array_new(0);
+let targets = array_new(0);
+let i = 0;
+while (i < array_length(held)) {
+    array_push(predicted, model(run.params, held[i][0]));
+    array_push(targets, held[i][1]);
+    i = i + 1;
+}
+let edges = [0, 0.25, 0.5, 0.75, 1];
+let pairs = info.empirical_pair(tensor(predicted), tensor(targets), edges, edges);
+let shared = info.mutual_information(pairs, ["x"], ["y"]);
+let target_entropy = info.entropy(pairs, ["y"]);
+assert(target_entropy > 1, "held-out targets spread over the bins");
+assert((shared - target_entropy) * (shared - target_entropy) < 0.01, "predictions keep nearly all target information");
+print("TRAINING_UNCERTAINTY_END_TO_END_PASS");

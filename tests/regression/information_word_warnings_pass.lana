@@ -1,0 +1,12 @@
+import "std/core" as core;
+
+fn keep(evidence) { return evidence; }
+
+let sample = 1;
+for state_value in [1, 2] { sample = sample + state_value; }
+fn pick() { return core.distribution([[1, 1]]); }
+let chosen = core.distribution([[1, 1]]);
+assert(resolve(pick()) == 1, "deprecated form works in a function");
+assert(resolve(chosen) == 1, "deprecated form still works");
+assert(keep(sample) == 4, "warned names still work");
+print("WARNINGS_PASS");

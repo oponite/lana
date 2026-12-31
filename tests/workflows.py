@@ -136,7 +136,7 @@ def run(name, cli, compiler, work, env):
         assert result.returncode == 0, result.stdout + result.stderr
         # Imports must use the installed standard library, without the checkout as cwd.
         example = work / "installed.lana"
-        example.write_text('import "std/core" as core; print(resolve(core.distribution([[1, 1]])));\n')
+        example.write_text('import "std/core" as core; print(resolve(distribution([[1, 1]])));\n')
         call(installed, "run", example, clean=True)
         assert (ROOT / 'VERSION').read_text().strip() in call(installed, 'version', clean=True)
     else:

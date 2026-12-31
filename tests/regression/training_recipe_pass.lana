@@ -1,0 +1,56 @@
+// D067: training keeps a recipe, not per-step copies. Step maps are {epoch, batch, loss};
+// resume replays the recipe (from checkpoints when kept) and equals the original run on the CPU.
+fn model(p, x) { return sum(p * x); }
+fn loss(pred, y) { let d = pred - y; return d * d; }
+fn same(a, b, label) {
+    let i = 0;
+    while (i < 2) {
+        assert(a[i] == b[i], label);
+        i = i + 1;
+    }
+    return null;
+}
+
+let token = grant(capability("train"), "use");
+let data = [[tensor([1.0, 2.0]), 5.0], [tensor([2.0, 1.0]), 4.0], [tensor([3.0, 3.0]), 9.0]];
+let more = [[tensor([1.0, 1.0]), 3.0], [tensor([0.0, 2.0]), 4.0]];
+let start = tensor([0.0, 0.0]);
+
+let plain = train(model, data, loss, adam(0.05), start, 20, 2);
+let kept = train(model, data, loss, adam(0.05), start, 20, 2, 7);
+assert(array_length(plain.steps) == 40, "20 epochs of 2 batches");
+let first = plain.steps[0];
+assert(array_length(map_keys(first)) == 3, "step map has exactly three fields");
+assert(first.epoch == 0, "first epoch");
+assert(first.batch == 0, "first batch");
+// Mean of (0 - 5)^2 and (0 - 4)^2 over the first batch of two examples.
+assert(first.loss == 20.5, "first step loss is the batch mean");
+assert(plain.steps[1].batch == 1, "second batch");
+assert(plain.steps[2].epoch == 1, "second epoch");
+assert(plain.steps[39].loss < first.loss, "loss falls");
+
+same(kept.params, plain.params, "checkpoints do not change training");
+let index = 0;
+while (index < 40) {
+    same(resume(plain, index).params, plain.params, "replay from the initial state");
+    same(resume(kept, index).params, plain.params, "replay from a checkpoint");
+    index = index + 13;
+}
+same(resume(kept, 39).params, plain.params, "resume at the last step");
+
+// update appends a segment with its own data; resume replays it with that data.
+let grown = update(kept, more, 3);
+assert(array_length(grown.steps) == 43, "update appends steps");
+assert(grown.steps[42].epoch == 42, "update steps are numbered globally");
+same(resume(grown, 2).params, grown.params, "resume replays update data");
+same(resume(grown, 41).params, grown.params, "resume inside the update segment");
+same(update(plain, more, 3).params, grown.params, "update continues from the final state");
+// A fit is modeled, not exact; each call records one derivation, not one per step.
+assert(derivation(plain.params).status == "modeled", "trained params are modeled");
+assert(derivation(plain.params).operation == "train", "train records its call");
+assert(derivation(grown.params).operation == "update", "update records its call");
+assert(derivation(grown.params).inputs[0][1] == derivation(kept.params).id[1], "update cites the prior params");
+assert(derivation(resume(plain, 3).params).status == "modeled", "replayed params are modeled");
+fn objective(p) { return sum(p * tensor([1.0, 2.0])); }
+assert(derivation(grad(objective, start)).status == "exact", "a gradient of fixed inputs stays exact");
+print("TRAINING_RECIPE_PASS");

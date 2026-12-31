@@ -4,47 +4,47 @@ import "./evidence.lana" as evidence_contract;
 // Evidence is an ordinary map. Its status remains explicit until Lana 2.0
 // provides algebraic data types and pattern matching.
 
-fn decision(outcome, reason, evidence) {
-    return {"outcome": outcome, "reason": reason, "evidence": evidence};
+fn decision(outcome, reason, record) {
+    return {"outcome": outcome, "reason": reason, "evidence": record};
 }
 
-fn accept(reason, evidence) {
-    return decision("accept", reason, evidence);
+fn accept(reason, record) {
+    return decision("accept", reason, record);
 }
 
-fn reject(reason, evidence) {
-    return decision("reject", reason, evidence);
+fn reject(reason, record) {
+    return decision("reject", reason, record);
 }
 
-fn abstain(reason, evidence) {
-    return decision("abstain", reason, evidence);
+fn abstain(reason, record) {
+    return decision("abstain", reason, record);
 }
 
-fn request_more_evidence(reason, evidence) {
-    return abstain(reason, evidence);
+fn request_more_evidence(reason, record) {
+    return abstain(reason, record);
 }
 
-fn escalate(reason, evidence) {
-    return decision("escalate", reason, evidence);
+fn escalate(reason, record) {
+    return decision("escalate", reason, record);
 }
 
-fn evidence_status(evidence) {
-    let validated = evidence_contract.validate(evidence);
+fn evidence_status(record) {
+    let validated = evidence_contract.validate(record);
     return validated["status"];
 }
 
-fn evidence_is_stale(evidence, current_time, max_age) {
-    assert(map_has(evidence, "observed_at"), "evidence observed_at is required");
+fn evidence_is_stale(record, current_time, max_age) {
+    assert(map_has(record, "observed_at"), "evidence observed_at is required");
     assert(max_age >= 0, "maximum evidence age must be nonnegative");
-    assert(current_time >= evidence["observed_at"], "current time precedes evidence");
-    return current_time - evidence["observed_at"] > max_age;
+    assert(current_time >= record["observed_at"], "current time precedes evidence");
+    return current_time - record["observed_at"] > max_age;
 }
 
-fn threshold(evidence, minimum, current_time, max_age, minimum_confidence) {
-    let status = evidence_status(evidence);
-    if (status == "conflict") { return escalate("evidence conflicts", evidence); }
-    if (status != "resolved") { return abstain("evidence is not resolved", evidence); }
-    let validated = evidence_contract.validate(evidence);
+fn threshold(record, minimum, current_time, max_age, minimum_confidence) {
+    let status = evidence_status(record);
+    if (status == "conflict") { return escalate("evidence conflicts", record); }
+    if (status != "resolved") { return abstain("evidence is not resolved", record); }
+    let validated = evidence_contract.validate(record);
     assert(minimum_confidence >= 0, "minimum confidence must be nonnegative");
     assert(minimum_confidence <= 1, "minimum confidence must not exceed one");
     if (evidence_is_stale(validated, current_time, max_age)) {
@@ -66,12 +66,12 @@ fn require_human_review(value, required) {
     return value;
 }
 
-fn fail_closed(reason, evidence) {
-    return reject(reason, evidence);
+fn fail_closed(reason, record) {
+    return reject(reason, record);
 }
 
-fn fail_open(reason, evidence) {
-    return accept(reason, evidence);
+fn fail_open(reason, record) {
+    return accept(reason, record);
 }
 
 fn quorum(values, required) {

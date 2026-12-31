@@ -1,0 +1,8 @@
+// D067: a gradient step cannot keep a density matrix valid, so STATE parameters are refused.
+fn model(s, w) {
+    let px = povm([tensor([[0.5, 0.5], [0.5, 0.5]]), tensor([[0.5, -0.5], [-0.5, 0.5]])]);
+    return sum(measure_with(s, px) * w);
+}
+fn loss(y, t) { return (y - t) * (y - t); }
+let token = grant(capability("train"), "use");
+train(model, [[tensor([[2.0, -1.0]]), 0.5]], loss, sgd(0.01), state_tensor([[[0.5, 0.2], [0.2, 0.5]]]), 1, 1);

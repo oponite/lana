@@ -1,0 +1,7 @@
+// D068: an imported function keeps its inferred effect; an impure one cannot be differentiated.
+import "std/decision" as decision;
+fn loss(x) {
+    let advice = decision.training_value_of_information([2, 3], [1, 2], 1, 10, 0.5);
+    return sum(x) * advice.probability_improving;
+}
+print(grad(loss, tensor([1.0])));

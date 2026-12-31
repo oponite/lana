@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix="lana-binary-package-") as directory:
     installed = work / "unpacked"
     assert (installed / "share/doc/lana/LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
     check = work / "check.lana"
-    check.write_text('import "std/core" as core; print(resolve(core.distribution([[42, 1]])));\n')
+    check.write_text('import "std/core" as core; print(resolve(distribution([[42, 1]])));\n')
     env = dict(os.environ)
     for key in ["LANA_COMPILER_LABC", "LANA_STDLIB_DIR"]:
         env.pop(key, None)

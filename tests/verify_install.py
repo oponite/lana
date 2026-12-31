@@ -41,7 +41,7 @@ def main():
         core_bytecode = directory / "core-v5.labc"
         core_source.write_text(
             'import "std/core" as info;\n'
-            'let weighted = info.distribution([["confirmed", 1.0]]);\n'
+            'let weighted = distribution([["confirmed", 1.0]]);\n'
             'assert(sample_value(sample(weighted)) == "confirmed", "Core distribution");\n',
             encoding="utf-8")
         command = [str(prefix / "bin" / "lana")]

@@ -1,0 +1,14 @@
+// D070: distribution and kernel are built in, like possibility.
+fn chances(input) {
+    if (input[0] == "sunny") { return [["late", 0.25], ["on_time", 0.75]]; }
+    return [["late", 0.5], ["on_time", 0.5]];
+}
+
+fn weather() { return distribution([["sunny", 0.5], ["snow", 0.5]]); }
+
+let table = kernel([["sunny", "snow"]], ["late", "on_time"], chances);
+assert(type_of(table) == "kernel", "kernel type");
+assert(resolve(condition(weather(), "snow")) == "snow", "distribution conditions");
+let seen = sample_value(sample(weather()));
+if (seen != "sunny") { assert(seen == "snow", "distribution samples"); }
+print("BARE_CONSTRUCTORS_PASS");

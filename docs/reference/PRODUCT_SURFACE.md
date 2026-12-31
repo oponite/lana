@@ -47,8 +47,6 @@ it as `persistent_information.lana` and run
 `lana run persistent_information.lana -- /tmp/lana-beliefs [batch-id]`:
 
 ```lana
-import "std/core" as info;
-
 fn belief_rows(source) { return materialize(source); }
 
 store_open(args()[0]);
@@ -57,7 +55,7 @@ dataset_source("outputs");
 dataset_query("beliefs", ["beliefs"], "belief_rows", "v1");
 let saved = dataset_snapshot("beliefs", null);
 if (array_length(saved.rows) == 0) {
-    let law = snapshot(info.distribution([[10, 0.25], [20, 0.75]]));
+    let law = snapshot(distribution([[10, 0.25], [20, 0.75]]));
     dataset_apply("beliefs", store_current_revision(), "initial", [
         {op: "add", id: "choice", row: {value: law}}
     ]);
@@ -95,7 +93,7 @@ Other bases support exact results for concrete States, but only sampling for Sta
 
 | Operation | What it does | Output |
 | --- | --- | --- |
-| `information(value)`<br>`possibility(values)`<br>`info.distribution(rows)` | Declares definite values, alternatives, or weights. `information` creates a live root. | Information, Possibility, or Distribution |
+| `information(value)`<br>`possibility(values)`<br>`distribution(rows)` | Declares definite values, alternatives, or weights. `information` creates a live root. | Information, Possibility, or Distribution |
 | `condition(info, evidence)` | `condition` narrows a derived value without changing its source. | Refined Information |
 | `observe(info, evidence)` | `observe` narrows the live source and records evidence. | Refined Information |
 | `project(joint, names)` | `project` selects named variables from a Joint and computes their exact marginal. | Projected Joint |

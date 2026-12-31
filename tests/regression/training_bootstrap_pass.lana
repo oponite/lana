@@ -1,0 +1,48 @@
+// A training run checked with paired held-out losses and a bootstrap interval (D067).
+fn model(p, x) { return sum(p * x); }
+fn loss(pred, y) { let d = pred - y; return d * d; }
+fn average(values) {
+    let total = 0;
+    let i = 0;
+    while (i < array_length(values)) { total = total + values[i]; i = i + 1; }
+    return total / array_length(values);
+}
+fn remainder(i, n) { return i - n * floor(i / n); }
+fn example(i) {
+    let a = remainder(i, 7) / 7;
+    let b = remainder(i, 5) / 5;
+    return [tensor([a, b]), 3 * a - 2 * b + 0.1 * (remainder(i, 3) - 1)];
+}
+fn examples(from, count) {
+    let rows = array_new(0);
+    let i = 0;
+    while (i < count) { array_push(rows, example(from + i)); i = i + 1; }
+    return rows;
+}
+fn held_out_losses(params, rows) {
+    let out = array_new(0);
+    let i = 0;
+    while (i < array_length(rows)) {
+        array_push(out, loss(model(params, rows[i][0]), rows[i][1]));
+        i = i + 1;
+    }
+    return out;
+}
+
+let token = grant(capability("train"), "use");
+let start = tensor([0.0, 0.0]);
+let run = train(model, examples(0, 40), loss, adam(0.05), start, 30, 8);
+let held_out = examples(1000, 25);
+let before = held_out_losses(start, held_out);
+let after = held_out_losses(run.params, held_out);
+let improvement = array_new(0);
+let i = 0;
+while (i < array_length(before)) { array_push(improvement, before[i] - after[i]); i = i + 1; }
+
+let interval = bootstrap(improvement, average);
+assert(interval.estimate == average(improvement), "the estimate is the statistic of the data");
+assert(interval.ci_low > 0, "the run improved held-out loss");
+assert(interval.ci_low <= interval.estimate, "interval holds the estimate");
+assert(interval.estimate <= interval.ci_high, "interval holds the estimate");
+assert(interval.sample_count == 2000, "default resample count");
+print("TRAINING_BOOTSTRAP_PASS");

@@ -1492,6 +1492,16 @@ Every mode satisfies $L\le q\le U$. The disposition distribution remains the
 Section 4 APPEND distribution with its relationship-specific $p_C$.
 Synergistic APPEND and distributed-input couplings are undefined.
 
+`std/core.combine(a, b, mode, r)` applies $p_C=p_A+p_B-q$ elementwise to
+equal-shape tensors of probabilities in $[0,1]$, for the independent,
+redundant, and complementary modes only. It returns the observable
+probability tensor, not a distribution over states. Writing
+$\min(a,b)=a-\operatorname{relu}(a-b)$ and
+$\max(0,a+b-1)=\operatorname{relu}(a+b-1)$, it is a composition of
+differentiable tensor operations, so its gradient with respect to $a$, $b$,
+and a tensor $r$ follows from theirs; at a tie $a=b$ the minimum's gradient
+goes to $a$, and at $a+b=1$ the complementary bound's gradient is zero.
+
 ### 8.3 Evidence status and replay
 
 Evidence status is one of
@@ -1506,6 +1516,10 @@ Combining evidence cannot upgrade its weakest input:
 \operatorname{status}(e_1\oplus e_2)
 =\min(\operatorname{status}(e_1),\operatorname{status}(e_2)).
 ```
+
+A training step is an approximate derivation: optimization finds a fit, not
+the parameters' true value. Trained parameters therefore have status
+`modeled`. A gradient of fixed inputs is an exact computation.
 
 Producer and logical time belong to the resulting operation; input producers
 and times remain in provenance. A causal link is a declared conditional law,

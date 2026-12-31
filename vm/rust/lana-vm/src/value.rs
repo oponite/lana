@@ -548,21 +548,42 @@ pub struct Optimizer {
     pub epsilon: f64,
 }
 
-/// docs/authority/SPEC.md training contract training result, mirroring `struct LanaTrainingResult` in
-/// `6aacbde2f67f:vm/include/value.h`: the trained parameters plus the per-step history.
-/// docs/authority/SPEC.md incremental-training contract adds the model/loss function indices and the optimizer descriptor so
-/// an incremental `update` (or a reactive recomputation) can resume the
-/// optimizer from the last step map. docs/authority/SPEC.md replay contract adds the resolved dataset and the
-/// effective batch size so `resume` can continue the run from any step.
+/// D067: parameters and optimizer state between training steps. `derivation` is the
+/// provenance of `params`; `m`/`v`/`adam_t` are Adam's, `velocity` is momentum SGD's.
+#[derive(Debug, Clone)]
+pub struct TrainingState {
+    pub params: Arc<Tensor>,
+    pub derivation: Option<Arc<Derivation>>,
+    pub m: Option<Arc<Tensor>>,
+    pub v: Option<Arc<Tensor>>,
+    pub velocity: Option<Arc<Tensor>>,
+    pub adam_t: usize,
+}
+
+/// D067: `steps` optimizer steps over `data` in batches of `batch_size` examples, in order,
+/// wrapping to the start after the last batch (a `train` epoch boundary).
+#[derive(Debug, Clone)]
+pub struct TrainingSegment {
+    pub data: Value,
+    pub batch_size: usize,
+    pub steps: usize,
+}
+
+/// docs/authority/SPEC.md training contract training result (D067): a recipe (initial state,
+/// functions, optimizer, segments) plus the final state, per-step `{epoch, batch, loss}`
+/// maps, and optional checkpoints. `checkpoints[k]` is the state after `(k + 1) *
+/// checkpoint_every` steps; any other step is rebuilt by replay.
 #[derive(Debug, Clone)]
 pub struct TrainingResult {
-    pub params: Arc<Tensor>,
     pub steps: Arc<Mutex<Array>>,
     pub model_function: u32,
     pub loss_function: u32,
     pub optimizer: Arc<Optimizer>,
-    pub data: Value,
-    pub batch_size: usize,
+    pub initial: Arc<TrainingState>,
+    pub segments: Arc<Vec<TrainingSegment>>,
+    pub checkpoint_every: usize,
+    pub checkpoints: Arc<Vec<TrainingState>>,
+    pub last: Arc<TrainingState>,
 }
 
 /// docs/authority/SPEC.md inference contract inference algorithm descriptor, mirroring

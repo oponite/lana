@@ -1,0 +1,27 @@
+// D068: infer starts from a training result; posterior_uncertainty carries the variance.
+import "std/core" as info;
+
+fn model(p, x) { return sum(p * x); }
+fn loss(pred, y) { let d = pred - y; return d * d; }
+fn identity(p) { return p; }
+fn near(a, b, tolerance) { return (a - b) * (a - b) < tolerance * tolerance; }
+
+let t1 = grant(capability("train"), "use");
+let t2 = grant(capability("infer"), "use");
+let run = train(model, [[tensor([1.0, 0.0]), 2.0], [tensor([0.0, 1.0]), -1.0]], loss,
+    adam(0.1), tensor([0.0, 0.0]), 200, 2);
+
+// Unit-variance Gaussian likelihood around the data: the posterior is N(data, 1) per element.
+let sampled = infer(run, identity, tensor([2.0, -1.0]), mcmc(20000, 2000));
+assert(near(sampled.mean[0], 2, 0.5), "posterior mean near the data");
+assert(near(sampled.mean[1], -1, 0.5), "posterior mean near the data");
+assert(near(sampled.variance[0], 1, 0.5), "unit posterior variance");
+assert(near(sampled.variance[1], 1, 0.5), "unit posterior variance");
+
+// The model returns its own parameters: each sample needs a fresh buffer.
+let fitted = infer(run, identity, tensor([2.0, -1.0]), vi());
+let spread = info.posterior_uncertainty(fitted);
+assert(spread.uncertainty[0] == fitted.variance[0], "uncertainty is the posterior variance");
+assert(spread.prediction[1] == fitted.mean[1], "prediction is the posterior mean");
+assert(spread.uncertainty[0] > 0, "a fitted posterior has spread");
+print("TRAINING_INFER_PASS");

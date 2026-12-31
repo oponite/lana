@@ -1642,7 +1642,9 @@ impl Graph {
             }
             Node::Training(v) => {
                 self.edge(Node::Array(v.steps.clone()), true, vm)?;
-                self.value(&v.data, vm)?;
+                for segment in v.segments.iter() {
+                    self.value(&segment.data, vm)?;
+                }
             }
             Node::Posterior(v) => self.edge(Node::Array(v.steps.clone()), true, vm)?,
             Node::Dataset(v) => {
@@ -1780,9 +1782,9 @@ impl Graph {
                     self.edge(Node::Array(value.steps.clone()), true, vm)?;
                     return Ok(Some(false));
                 }
-                if cursor == 1 {
-                    self.nodes[index].trace_cursor = 2;
-                    self.value(&value.data, vm)?;
+                if let Some(segment) = value.segments.get(cursor - 1) {
+                    self.nodes[index].trace_cursor = cursor + 1;
+                    self.value(&segment.data, vm)?;
                     return Ok(Some(false));
                 }
                 return Ok(Some(true));

@@ -1,0 +1,21 @@
+// D069: an advisory continue/stop choice from paired held-out losses.
+import "std/decision" as decision;
+
+let falling = decision.training_value_of_information([4, 5, 6, 5], [3, 4, 5, 4], 1, 10, 0.5);
+assert(falling.advisory, "advisory only");
+assert(falling.probability_improving == 1, "every example improved");
+assert(falling.actions[0] == "continue", "a cheap epoch that helps is worth it");
+assert(array_length(falling.actions) == 1, "one best action");
+assert(falling.interval.ci_low > 0, "improvement interval above zero");
+
+let flat = decision.training_value_of_information([4, 5, 6, 5], [4, 5, 6, 5], 1, 10, 0.5);
+assert(flat.probability_improving == 0, "no example improved");
+assert(flat.actions[0] == "stop", "an epoch that never helps is not worth it");
+
+let unsure = decision.training_value_of_information([4, 5, 6, 5], [3, 5, 7, 5], 2, 10, 0.5);
+assert(unsure.probability_improving == 0.25, "one of four improved");
+assert(unsure.actions[0] == "continue", "expected value 0.25 * 10 - 2 = 0.5 is above stopping");
+// Knowing the state first is worth 0.25 * 8 = 2 against 0.5 blind: 1.5 above its 0.5 cost.
+assert(unsure.decision.recommended[0] == "held_out_check", "checking first is worth its cost");
+assert(unsure.decision.candidates[0].net_value == 1, "value of the check net of cost");
+print("DECISION_TRAINING_VOI_PASS");
