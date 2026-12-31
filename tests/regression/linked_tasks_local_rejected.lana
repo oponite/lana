@@ -1,0 +1,5 @@
+// D073: a source made in a task is not the source made here.
+fn make() { return distribution([[1, 0.5], [2, 0.5]]); }
+let a = join(fork make());
+let b = make();
+print(resolve(a - b));

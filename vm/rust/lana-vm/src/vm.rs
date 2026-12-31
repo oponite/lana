@@ -50,6 +50,7 @@ mod http;
 mod objects;
 pub use class_gc::RootedValue;
 mod object_effects;
+mod outcomes;
 mod tensors;
 
 fn shared_derivation_text(text: &'static str) -> Arc<str> {
@@ -319,6 +320,8 @@ struct PathExecution {
     dependency_id: u64,
     true_weight: Option<f64>,
     false_weight: Option<f64>,
+    true_outcomes: Vec<(u32, f64)>,
+    false_outcomes: Vec<(u32, f64)>,
     previous_path_count: usize,
     running_false: bool,
     split: bool,
@@ -965,6 +968,12 @@ fn mix64(value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// The low 53 bits, which a Lana number holds exactly, so neighboring sources of
+/// one task still look different.
+fn visible_dependency_id(id: u64) -> f64 {
+    (id & ((1 << 53) - 1)) as f64
+}
+
 #[derive(Clone)]
 enum ChunkStorage<'a> {
     Borrowed(&'a Chunk),
@@ -1024,6 +1033,9 @@ pub struct Vm<'a> {
     program_argv: Vec<Arc<str>>,
     shared_references: Vec<Arc<SharedInformation>>,
     path_execution: Vec<PathExecution>,
+    /// The outcomes each running branch or lifted alternative is limited to,
+    /// innermost last: `(dependency_id, outcomes)`.
+    active_outcomes: Vec<(u64, Vec<u32>)>,
     frames: Vec<Frame>,
     max_registers: Vec<usize>,
     result: Value,
@@ -1378,6 +1390,7 @@ impl<'a> Vm<'a> {
             program_argv: Vec::new(),
             shared_references: Vec::new(),
             path_execution: Vec::new(),
+            active_outcomes: Vec::new(),
             frames: vec![entry_frame],
             max_registers,
             result: Value::null(),
@@ -1978,6 +1991,8 @@ impl<'a> Vm<'a> {
                 self.spawn_counter
             },
         );
+        // Joined values keep their source IDs, so each task needs its own range.
+        child.next_dependency_id = child.lineage;
         child.seed(mix64(self.root_seed ^ child.lineage));
         child.root_seed = self.root_seed;
         child.cancelled = self.cancelled.clone();
@@ -7792,7 +7807,11 @@ impl<'a> Vm<'a> {
             }
             Resolve => {
                 let source = self.current_frame().registers[ins.a as usize].clone();
-                let result = match self.information_resolve(&source) {
+                let limited = match self.limit_to_branch(&source) {
+                    Ok(limited) => limited,
+                    Err(error) => return error,
+                };
+                let result = match self.information_resolve(limited.as_ref().unwrap_or(&source)) {
                     Ok(result) => result,
                     Err(error) => return error,
                 };
@@ -9760,6 +9779,7 @@ impl<'a> Vm<'a> {
                     values,
                     weights: possibility.weights.clone(),
                     dependency_id: possibility.dependency_id,
+                    outcomes: possibility.outcomes.clone(),
                 })?);
             }
             ValueKind::PathSet(paths) => {
@@ -9768,6 +9788,7 @@ impl<'a> Vm<'a> {
                     alternatives.push(PathAlternative {
                         guard: alternative.guard,
                         weight: alternative.weight,
+                        outcomes: alternative.outcomes.clone(),
                         result: self.deep_clone_value(&alternative.result, memo)?,
                     });
                 }
@@ -10024,6 +10045,11 @@ impl<'a> Vm<'a> {
 
     /// Split execution on a condition, mirroring `path_split` in `6aacbde2f67f:vm/c/vm.c`.
     fn path_split(&mut self, condition: &Value, false_ip: usize) -> LanaError {
+        let current = self.reactive_value(condition);
+        let condition = &match self.limit_to_branch(&current) {
+            Ok(limited) => limited.unwrap_or(current),
+            Err(error) => return error,
+        };
         if matches!(condition.kind, ValueKind::Bool(_)) {
             if !condition.as_bool() {
                 self.ip = false_ip;
@@ -10034,8 +10060,8 @@ impl<'a> Vm<'a> {
         let ValueKind::Possibility(possibility) = &condition.kind else {
             return LanaError::Type;
         };
-        let mut has_true = false;
-        let mut has_false = false;
+        let mut true_outcomes = Vec::new();
+        let mut false_outcomes = Vec::new();
         let legacy_weights = self.chunk.version < lana_bytecode::opcode::LABC_VERSION_5;
         let mut true_weight = (possibility.weights.is_some() || legacy_weights).then_some(0.0);
         let mut false_weight = (possibility.weights.is_some() || legacy_weights).then_some(0.0);
@@ -10052,23 +10078,23 @@ impl<'a> Vm<'a> {
                 return LanaError::Type;
             }
             if value.as_bool() {
-                has_true = true;
+                true_outcomes.push((possibility.outcome(index), weight));
                 if let Some(total) = &mut true_weight {
                     *total += weight;
                 }
             } else {
-                has_false = true;
+                false_outcomes.push((possibility.outcome(index), weight));
                 if let Some(total) = &mut false_weight {
                     *total += weight;
                 }
             }
         }
-        if !has_true {
+        if true_outcomes.is_empty() {
             self.ip = false_ip;
             self.path_execution.push(PathExecution::default());
             return LanaError::Ok;
         }
-        if !has_false {
+        if false_outcomes.is_empty() {
             self.path_execution.push(PathExecution::default());
             return LanaError::Ok;
         }
@@ -10079,6 +10105,10 @@ impl<'a> Vm<'a> {
             Ok(frames) => frames,
             Err(error) => return error,
         };
+        self.active_outcomes.push((
+            possibility.dependency_id,
+            true_outcomes.iter().map(|(outcome, _)| *outcome).collect(),
+        ));
         self.path_execution.push(PathExecution {
             false_frames,
             true_frames: Vec::new(),
@@ -10087,6 +10117,8 @@ impl<'a> Vm<'a> {
             dependency_id: possibility.dependency_id,
             true_weight,
             false_weight,
+            true_outcomes,
+            false_outcomes,
             previous_path_count: self.active_path_count,
             running_false: false,
             split: true,
@@ -10117,6 +10149,10 @@ impl<'a> Vm<'a> {
             self.frames = false_frames;
             self.ip = false_ip;
             execution.running_false = true;
+            let outcomes = execution.false_outcomes.iter().map(|(o, _)| *o).collect();
+            if let Some(active) = self.active_outcomes.last_mut() {
+                active.1 = outcomes;
+            }
             return LanaError::Ok;
         }
         if self.frames.len() != execution.frame_count {
@@ -10126,7 +10162,10 @@ impl<'a> Vm<'a> {
         let dependency_id = execution.dependency_id;
         let true_weight = execution.true_weight;
         let false_weight = execution.false_weight;
+        let true_outcomes = execution.true_outcomes.clone();
+        let false_outcomes = execution.false_outcomes.clone();
         let previous_path_count = execution.previous_path_count;
+        self.active_outcomes.pop();
         for frame_index in 0..self.frames.len() {
             for register_index in 0..self.frames[frame_index].registers.len() {
                 let true_value = &true_frames[frame_index].registers[register_index];
@@ -10140,22 +10179,25 @@ impl<'a> Vm<'a> {
                 {
                     return LanaError::UnsupportedOperation;
                 }
-                let paths = match self.managed_payload(PathSet {
-                    alternatives: vec![
+                let paths = self.linked_paths(
+                    vec![
                         PathAlternative {
                             guard: true,
                             weight: true_weight,
                             result: true_value.clone(),
+                            outcomes: true_outcomes.clone(),
                         },
                         PathAlternative {
                             guard: false,
                             weight: false_weight,
                             result: false_value.clone(),
+                            outcomes: false_outcomes.clone(),
                         },
                     ],
                     dependency_id,
-                }) {
-                    Ok(payload) => payload,
+                );
+                let mut value = match paths {
+                    Ok(value) => value,
                     Err(error) => return error,
                 };
                 let inputs = [true_value, &false_value];
@@ -10173,7 +10215,6 @@ impl<'a> Vm<'a> {
                 let Some(derivation) = derivation else {
                     return LanaError::Oom;
                 };
-                let mut value = Value::paths(paths);
                 value.derivation = Some(derivation);
                 self.frames[frame_index].registers[register_index] = value;
             }
@@ -12174,7 +12215,11 @@ impl<'a> Vm<'a> {
                 Err(error) => return error,
             };
             let mut built = (*built).clone();
-            built.dependency_id = source.dependency_id;
+            // Merged duplicates no longer line up with the source's outcomes.
+            if built.values.len() == source.values.len() {
+                built.dependency_id = source.dependency_id;
+                built.outcomes = source.outcomes.clone();
+            }
             built
         } else {
             if source.weights.is_some() {
@@ -12242,6 +12287,7 @@ impl<'a> Vm<'a> {
             let mut built = (*built).clone();
             built.weights = Some(weights);
             built.dependency_id = source.dependency_id;
+            built.outcomes = source.outcomes.clone();
             built
         };
         let operation = if host_id == LANA_HOST_CORE_FORGET_WEIGHTS {
@@ -12719,10 +12765,16 @@ impl<'a> Vm<'a> {
                     .map(|&index| weights[index] / total)
                     .collect()
             });
+            let outcomes = if indices.len() == possibility.values.len() {
+                possibility.outcomes.clone()
+            } else {
+                Some(indices.iter().map(|&i| possibility.outcome(i)).collect())
+            };
             return Ok(Value::possibility(self.managed_payload(Possibility {
                 values,
                 weights,
                 dependency_id: possibility.dependency_id,
+                outcomes,
             })?));
         }
         if !joint_value_is_definite(&current) {
@@ -12881,6 +12933,7 @@ impl<'a> Vm<'a> {
             values: cloned,
             weights: None,
             dependency_id,
+            outcomes: None,
         })
     }
 
@@ -12930,6 +12983,7 @@ impl<'a> Vm<'a> {
             values: cloned,
             weights: Some(weights),
             dependency_id,
+            outcomes: None,
         })
     }
 
@@ -13275,14 +13329,24 @@ impl<'a> Vm<'a> {
         operation: u32,
         out: &mut Value,
     ) -> LanaError {
+        let (limited_left, limited_right) =
+            match (self.limit_to_branch(left), self.limit_to_branch(right)) {
+                (Ok(left), Ok(right)) => (left, right),
+                (Err(error), _) | (_, Err(error)) => return error,
+            };
+        // A result limited to one branch must not recompute over every outcome.
+        let limited = limited_left.is_some() || limited_right.is_some();
         let error = self.lift_binary_raw(
-            &self.reactive_value(left),
-            &self.reactive_value(right),
+            &limited_left.unwrap_or_else(|| self.reactive_value(left)),
+            &limited_right.unwrap_or_else(|| self.reactive_value(right)),
             kind,
             operation,
             out,
         );
-        if error != LanaError::Ok || (left.reactive.is_none() && right.reactive.is_none()) {
+        if error != LanaError::Ok
+            || limited
+            || (left.reactive.is_none() && right.reactive.is_none())
+        {
             return error;
         }
         self.reactive_derived_value(
@@ -13307,14 +13371,6 @@ impl<'a> Vm<'a> {
         operation: u32,
         out: &mut Value,
     ) -> LanaError {
-        let left_paths = match &left.kind {
-            ValueKind::PathSet(paths) => Some(paths.clone()),
-            _ => None,
-        };
-        let right_paths = match &right.kind {
-            ValueKind::PathSet(paths) => Some(paths.clone()),
-            _ => None,
-        };
         let left_possibility = match &left.kind {
             ValueKind::Possibility(possibility) => Some(possibility.clone()),
             _ => None,
@@ -13409,52 +13465,15 @@ impl<'a> Vm<'a> {
             *out = Value::tensor(Arc::new(t));
             return LanaError::Ok;
         }
-        if let Some(first) = left_paths.as_ref().or(right_paths.as_ref()) {
-            if let (Some(lp), Some(rp)) = (&left_paths, &right_paths) {
-                if lp.dependency_id != rp.dependency_id
-                    || lp.alternatives.len() != rp.alternatives.len()
-                {
-                    return LanaError::UnsupportedOperation;
+        if matches!(left.kind, ValueKind::PathSet(_)) || matches!(right.kind, ValueKind::PathSet(_))
+        {
+            return match self.lift_paths(left, right, kind, operation) {
+                Ok(value) => {
+                    *out = value;
+                    LanaError::Ok
                 }
-            }
-            let count = first.alternatives.len();
-            let dependency_id = first.dependency_id;
-            let mut alternatives = Vec::with_capacity(count);
-            for index in 0..count {
-                let left_value = match &left_paths {
-                    Some(paths) => &paths.alternatives[index].result,
-                    None => left,
-                };
-                let right_value = match &right_paths {
-                    Some(paths) => &paths.alternatives[index].result,
-                    None => right,
-                };
-                let (guard, weight) = (
-                    first.alternatives[index].guard,
-                    first.alternatives[index].weight,
-                );
-                let mut result = Value::null();
-                let error =
-                    self.lift_binary_raw(left_value, right_value, kind, operation, &mut result);
-                if error != LanaError::Ok {
-                    return error;
-                }
-                alternatives.push(PathAlternative {
-                    guard,
-                    weight,
-                    result,
-                });
-            }
-            *out = Value::paths(
-                match self.managed_payload(PathSet {
-                    alternatives,
-                    dependency_id,
-                }) {
-                    Ok(payload) => payload,
-                    Err(error) => return error,
-                },
-            );
-            return LanaError::Ok;
+                Err(error) => error,
+            };
         }
         if left_possibility.is_some() || right_possibility.is_some() {
             let left_count = match &left_possibility {
@@ -13469,6 +13488,8 @@ impl<'a> Vm<'a> {
                 && right_possibility.is_some()
                 && left_possibility.as_ref().unwrap().dependency_id
                     == right_possibility.as_ref().unwrap().dependency_id
+                && left_possibility.as_ref().unwrap().outcomes
+                    == right_possibility.as_ref().unwrap().outcomes
                 && left_count == right_count;
             if left_possibility.is_some() && right_possibility.is_some() && !zipped {
                 return LanaError::UnsupportedOperation;
@@ -13525,6 +13546,7 @@ impl<'a> Vm<'a> {
                     values: results,
                     weights,
                     dependency_id: source.dependency_id,
+                    outcomes: source.outcomes.clone(),
                 }) {
                     Ok(payload) => payload,
                     Err(error) => return error,
@@ -13538,9 +13560,14 @@ impl<'a> Vm<'a> {
     /// Lift a unary operation over paths/possibilities, mirroring `lift_unary`
     /// in `6aacbde2f67f:vm/c/vm.c`.
     fn lift_unary(&mut self, source: &Value, operation: u32, out: &mut Value) -> LanaError {
-        let current = self.reactive_value(source);
+        let limited = match self.limit_to_branch(source) {
+            Ok(limited) => limited,
+            Err(error) => return error,
+        };
+        let is_limited = limited.is_some();
+        let current = limited.unwrap_or_else(|| self.reactive_value(source));
         let error = self.lift_unary_raw(&current, operation, out);
-        if error != LanaError::Ok || source.reactive.is_none() {
+        if error != LanaError::Ok || is_limited || source.reactive.is_none() {
             return error;
         }
         self.reactive_derived_value(source, None, ReactiveKind::Unary, operation, out)
@@ -13581,44 +13608,50 @@ impl<'a> Vm<'a> {
                 let mut alternatives = Vec::with_capacity(paths.alternatives.len());
                 for alternative in &paths.alternatives {
                     let mut result = Value::null();
+                    let outcomes = alternative.outcomes.iter().map(|(o, _)| *o).collect();
+                    self.active_outcomes.push((paths.dependency_id, outcomes));
                     let error =
                         self.lift_pointwise(&alternative.result, &mut result, depth + 1, map);
+                    self.active_outcomes.pop();
                     if error != LanaError::Ok {
                         return error;
                     }
                     alternatives.push(PathAlternative {
-                        guard: alternative.guard,
-                        weight: alternative.weight,
                         result,
+                        ..alternative.clone()
                     });
                 }
-                *out = Value::paths(
-                    match self.managed_payload(PathSet {
-                        alternatives,
-                        dependency_id: paths.dependency_id,
-                    }) {
-                        Ok(payload) => payload,
-                        Err(error) => return error,
-                    },
-                );
+                *out = match self.linked_paths(alternatives, paths.dependency_id) {
+                    Ok(value) => value,
+                    Err(error) => return error,
+                };
                 LanaError::Ok
             }
             ValueKind::Possibility(possibility) => {
-                let source_dependency_id = possibility.dependency_id;
+                let dependency_id = possibility.dependency_id;
                 let mut results = Vec::with_capacity(possibility.values.len());
-                for value in &possibility.values {
+                for (index, value) in possibility.values.iter().enumerate() {
                     let mut result = Value::null();
+                    let outcome = possibility.outcome(index);
+                    self.active_outcomes.push((dependency_id, vec![outcome]));
                     let error = self.lift_pointwise(value, &mut result, depth + 1, map);
+                    self.active_outcomes.pop();
                     if error != LanaError::Ok {
                         return error;
                     }
-                    results.push(result);
+                    results.push(
+                        match self.limit_outcomes(&result, dependency_id, &[outcome], 0) {
+                            Ok(result) => result,
+                            Err(error) => return error,
+                        },
+                    );
                 }
                 *out = Value::possibility(
                     match self.managed_payload(Possibility {
                         values: results,
                         weights: possibility.weights.clone(),
-                        dependency_id: source_dependency_id,
+                        dependency_id,
+                        outcomes: possibility.outcomes.clone(),
                     }) {
                         Ok(payload) => payload,
                         Err(error) => return error,
@@ -13956,6 +13989,7 @@ impl<'a> Vm<'a> {
                     values,
                     weights: possibility.weights.clone(),
                     dependency_id: possibility.dependency_id,
+                    outcomes: possibility.outcomes.clone(),
                 })?);
             }
             ValueKind::PathSet(paths) => {
@@ -13964,6 +13998,7 @@ impl<'a> Vm<'a> {
                     alternatives.push(PathAlternative {
                         guard: alternative.guard,
                         weight: alternative.weight,
+                        outcomes: alternative.outcomes.clone(),
                         result: self.deep_clone_live_value_memo(
                             &alternative.result,
                             reactive_memo,
@@ -19761,7 +19796,7 @@ impl<'a> Vm<'a> {
             checked_set!(
                 metadata,
                 Arc::from("dependency_identity"),
-                Value::number(reactive.dependency_id as f64),
+                Value::number(visible_dependency_id(reactive.dependency_id)),
                 true
             );
             checked_set!(
@@ -19986,7 +20021,7 @@ impl<'a> Vm<'a> {
             checked_set!(
                 inspection,
                 Arc::from("dependency_identity"),
-                Value::number(reactive.dependency_id as f64),
+                Value::number(visible_dependency_id(reactive.dependency_id)),
                 true,
             );
             checked_set!(
@@ -22692,11 +22727,13 @@ mod tests {
                     guard: true,
                     weight: Some(0.75),
                     result: fields.clone(),
+                    outcomes: vec![(0, 0.75)],
                 },
                 PathAlternative {
                     guard: false,
                     weight: Some(0.25),
                     result: Value::number(2.0),
+                    outcomes: vec![(1, 0.25)],
                 },
             ],
         }));
@@ -25273,6 +25310,50 @@ mod tests {
         );
         assert_eq!(error, LanaError::Ok);
         assert_eq!(result, "paths{true => 10, false => null}");
+    }
+
+    #[test]
+    fn branch_results_stay_linked_to_their_source() {
+        let setup = "LOAD_CONST R0 1\nLOAD_CONST R1 2\nLOAD_CONST R2 3\nARRAY_NEW R3 R0 3\nPOSSIBILITY_BUILD R3 R4\nCOMPARE R4 == R0 R5\nCOMPARE R4 == R1 R6\nLOAD_CONST R7 0\n";
+        let branch = |guard: &str, out: &str, name: &str| {
+            format!("PATH_SPLIT {guard} {name}_else\nBINARY R4 add R7 {out}\nJUMP {name}_join\n{name}_else:\nLOAD_CONST {out} 0\n{name}_join:\nPATH_JOIN\n")
+        };
+        let first = branch("R5", "R10", "a");
+        // The branch sees only outcome 1; the joined result keeps every outcome.
+        let (error, result) = run_chunk(&format!("{setup}{first}RETURN R10\n"));
+        assert_eq!(error, LanaError::Ok);
+        assert_eq!(result, "paths{true => 1, false => 0}");
+        // Different guards of one source: 1, then 0 - 2, then 0.
+        let second = branch("R6", "R11", "b");
+        let (error, result) = run_chunk(&format!(
+            "{setup}{first}{second}BINARY R10 sub R11 R12\nRETURN R12\n"
+        ));
+        assert_eq!(error, LanaError::Ok);
+        assert_eq!(result, "paths{true => 1, false => -2, false => 0}");
+        // An unlimited result is split so that each outcome keeps its own value.
+        let (error, result) = run_chunk(&format!(
+            "{setup}{first}BINARY R10 sub R4 R12\nRETURN R12\n"
+        ));
+        assert_eq!(error, LanaError::Ok);
+        assert_eq!(result, "paths{true => 0, false => -2, false => -3}");
+        // A container built in the branch holds only that branch's outcome.
+        let (error, result) = run_chunk(&format!(
+            "{setup}LOAD_CONST R10 0\nPATH_SPLIT R5 joined\nARRAY_NEW R10 R4 1\njoined:\nPATH_JOIN\nRETURN R10\n"
+        ));
+        assert_eq!(error, LanaError::Ok);
+        assert_eq!(result, "paths{true => [1], false => 0}");
+    }
+
+    #[test]
+    fn a_source_nested_under_another_branch_stays_linked() {
+        let (error, result) = run_chunk(
+            "LOAD_CONST R0 1\nLOAD_CONST R1 2\nARRAY_NEW R3 R0 2\nPOSSIBILITY_BUILD R3 R4\nLOAD_CONST R5 true\nLOAD_CONST R6 false\nARRAY_NEW R7 R5 2\nPOSSIBILITY_BUILD R7 R8\nPATH_SPLIT R8 other\nMOVE R10 R4\nJUMP joined\nother:\nLOAD_CONST R10 9\njoined:\nPATH_JOIN\nBINARY R10 sub R4 R12\nRETURN R12\n",
+        );
+        assert_eq!(error, LanaError::Ok);
+        assert_eq!(
+            result,
+            "paths{true => possibility{0, 0}, false => possibility{8, 7}}"
+        );
     }
 
     #[test]

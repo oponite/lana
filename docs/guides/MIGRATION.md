@@ -1,3 +1,20 @@
+# Migrating to Lana 4.5.1
+
+Three changes can stop a program that ran on 4.5.0:
+
+- `execution.authorize` needs a decision made for that exact webhook. Set the
+  policy's `rule_effect` to `"webhook"` and the evaluation's `target` to the
+  plan's path. For `plan_webhook("/ok", ...)`, change `target: "webhook"` to
+  `target: "/ok"`. Anything else fails with `LANA_ERR_CAPABILITY`.
+- Combining a branch result with an unrelated distribution, or two subsets of
+  one source that cover different outcomes, fails with
+  `LANA_ERR_UNSUPPORTED_OPERATION`. State the relationship with a `joint`.
+- Combining uncertain values made in different `fork` tasks fails the same way.
+  4.5.0 could treat them as one value.
+
+Results of branches on an uncertain value can differ from 4.5.0, which could
+include impossible outcomes. Bytecode is unchanged; no new host IDs.
+
 # Migrating to Lana 4.5.0
 
 - Training step maps are exactly `{epoch, batch, loss}`. Code that read

@@ -1,0 +1,5 @@
+// D072: subsets of one source that cover different outcomes cannot line up.
+let p = possibility([1, 2, 3]);
+let low = condition(p, possibility([1, 2]));
+let high = condition(p, possibility([2, 3]));
+print(resolve(high - low));

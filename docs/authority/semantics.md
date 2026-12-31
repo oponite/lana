@@ -284,6 +284,18 @@ An execution path is the immutable tuple
  pending effects, optional probability weight)
 ```
 
+A finite value and everything derived from it share one source. Its outcomes
+keep their identity through derivation, conditioning, and branching. A path
+condition selects a set of outcomes of the guard's source. Within that path,
+and within the matching alternative after the join, every value of that source
+is restricted to those outcomes, and an alternative's weight is the sum of its
+outcomes' weights. Values of one source combine outcome by outcome. They must
+cover the same outcomes; otherwise the combination is unsupported. A path set
+combines with an unresolved value of another source only when one operand
+already contains the other's source. Independence is never assumed. Sources created in
+different tasks are different sources; a value keeps its source when it moves
+between tasks.
+
 An unresolved Boolean used as an `if` guard creates guarded alternatives. Path
 conditions remain separate from dependencies inside a joint law. Pure functions
 map over each guarded path and preserve its condition and information. Joining

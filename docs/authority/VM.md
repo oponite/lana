@@ -147,6 +147,10 @@ Kernels contain ordered input and output domains with complete normalized rows. 
 
 Before materializing a projected, product, coupled, or network law, check cardinality overflow and charge enumeration, callbacks, and BROJA work to the VM budgets. BROJA reports `converged` only with the certified residual and objective error bound in [the semantics](semantics.md). It otherwise returns `unconverged` without component values. The same input and budget produce the same row order and diagnostic.
 
+## Outcome identity
+
+A finite value records which outcomes of its source its entries belong to; an unconditioned value stores no list because entry `i` is outcome `i`. A path alternative stores its outcomes with their weights. While a branch or a lifted alternative runs, the VM keeps the active outcomes for each source and limits operands, guards, and `resolve` to them. A path join splits any result that still depends on the guard's source, so an alternative never holds an unresolved value of its own source. Limited results carry no live link, because recomputing them would restore excluded outcomes. Splitting and same-source alignment charge one work unit per outcome. Dataset encoding has no outcome numbers, so laws that cover different outcomes of one source get different saved labels and do not combine after reload. Each task numbers its sources from its deterministic task lineage, so sources made in different tasks get different IDs and transfer can copy IDs unchanged.
+
 ## Immutable capture
 
 Host ID 220 implements `snapshot`. It copies the current value of every live input, removes live links, and records the captured revision. Joint rows, weights, path guards, and dependency labels survive. Captured arrays and maps reject writes. Capture uses the VM budget, rejects nesting beyond 64, and publishes nothing on failure.

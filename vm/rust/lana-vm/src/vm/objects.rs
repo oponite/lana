@@ -284,7 +284,9 @@ impl Vm<'_> {
                     // Captured parameters must not smuggle mutable/live dependencies into replay.
                     self.validate_value_field(&parameters, false, &mut Vec::new(), 0)?;
                     let function = method.function_index.ok_or(LanaError::Format)?;
-                    let current = self.reactive_value(&receiver);
+                    let limited = self.limit_to_branch(&receiver)?;
+                    let is_limited = limited.is_some();
+                    let current = limited.unwrap_or_else(|| self.reactive_value(&receiver));
                     let mut result = Value::null();
                     let error = self.lift_object_method_raw(
                         &current,
@@ -310,7 +312,7 @@ impl Vm<'_> {
                         )
                         .ok_or(LanaError::Oom)?,
                     );
-                    if receiver.reactive.is_some() {
+                    if receiver.reactive.is_some() && !is_limited {
                         let error = self.reactive_derived_value(
                             &receiver,
                             Some(&parameters),
@@ -916,6 +918,7 @@ mod tests {
             values: vec![first.clone(), second],
             weights: Some(vec![0.25, 0.75]),
             dependency_id: 91,
+            outcomes: None,
         }));
         let root = vm.information_root(&alternatives).unwrap();
         let call = chunk.code[4];
@@ -952,6 +955,7 @@ mod tests {
                 guard: true,
                 weight: Some(0.4),
                 result: first.clone(),
+                outcomes: vec![(0, 0.4)],
             }],
         }));
         let joint = Value::joint(Arc::new(JointState {

@@ -1,5 +1,27 @@
 # Changelog
 
+## 4.5.1
+
+Security fix and correctness fix.
+
+- Security: `execution.authorize` now checks what was approved (D071). The
+  decision's effect must be `"webhook"` and its target must equal the plan's
+  path. Before, an approval for one action could authorize any webhook path.
+- Values from one uncertain source stay linked through branches (D072).
+  Branching on `x` and then combining the result with `x`, or with another
+  branch on `x`, no longer creates impossible outcomes or a wrong definite
+  `resolve` result. A nested guard already decided by an outer one runs only
+  its possible side.
+- Uncertain values made in different `fork` tasks are no longer mistaken for
+  the same value (D073). Subtracting two of them could `resolve` to a wrong
+  definite `0`; combining them is now refused, as for any unrelated values.
+- Subsets of one source that cover different outcomes no longer line up by
+  position; combining them is refused.
+
+Breaking: `authorize` rejects decisions with another effect or target. A
+branch result combined with an unrelated distribution now fails with
+`LANA_ERR_UNSUPPORTED_OPERATION`, as the specification already required.
+
 ## 4.5.0
 
 Training records what it did and meets Lana's uncertainty maths.

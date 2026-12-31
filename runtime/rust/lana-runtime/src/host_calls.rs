@@ -616,6 +616,14 @@ impl StoreHost {
         if decision.outcome != PolicyOutcome::Authorize {
             return LanaError::Capability;
         }
+        let (path, _) = match execution::validate_plan(&args[2]) {
+            Ok(plan) => plan,
+            Err(error) => return error,
+        };
+        // The approval must name this action and this exact path (D071).
+        if decision.effect.as_deref() != Some("webhook") || decision.target != path {
+            return LanaError::Capability;
+        }
         let digest = match execution::plan_digest(&args[2]) {
             Ok(digest) => digest,
             Err(error) => return error,
@@ -2948,6 +2956,76 @@ mod tests {
             LanaError::Capability
         );
     }
+    #[test]
+    fn authorization_requires_the_approved_effect_and_exact_path() {
+        use super::*;
+        for (effect, target, expected) in [
+            ("webhook", "/events", LanaError::Ok),
+            ("send_newsletter", "/events", LanaError::Capability),
+            ("Webhook", "/events", LanaError::Capability),
+            ("webhook", "webhook", LanaError::Capability),
+            ("webhook", "/Events", LanaError::Capability),
+            ("webhook", "/events/", LanaError::Capability),
+        ] {
+            let mut host = StoreHost::new();
+            let capability = host.opaque_token();
+            host.execution = Some((
+                capability.clone(),
+                ExecutionCapability::new("test", "https://example.test").unwrap(),
+            ));
+            let policy = map(&[
+                ("policy_id", string("p")),
+                ("rule_kind", number(0.0)),
+                ("rule_field", string("ok")),
+                ("rule_threshold", number(0.5)),
+                ("rule_effect", string(effect)),
+            ]);
+            let evaluation = map(&[
+                ("decision_id", number(1.0)),
+                ("target", string(target)),
+                ("scope", string("test")),
+                ("input_revision", number(0.0)),
+                ("evaluation_time", number(0.0)),
+                ("reason", string("test")),
+            ]);
+            let mut decision = Value::null();
+            assert_eq!(
+                host.policy_evaluate(
+                    &[policy, map(&[("ok", number(1.0))]), evaluation],
+                    &mut decision
+                ),
+                LanaError::Ok
+            );
+            let plan = map(&[
+                ("record_schema", number(1.0)),
+                ("id", Value::null()),
+                ("kind", string("webhook")),
+                ("transport_status", string("planned")),
+                ("domain_status", string("ready")),
+                ("payload", Value::null()),
+                ("error", Value::null()),
+                ("evidence", Value::null()),
+                ("assumptions", Value::null()),
+                ("exactness", string("exact")),
+                ("metadata", Value::null()),
+                ("path", string("/events")),
+            ]);
+            let mut output = Value::null();
+            assert_eq!(
+                host.execution_authorize(
+                    &[Value::capability(capability), decision, plan],
+                    &mut output
+                ),
+                expected,
+                "{effect} {target}"
+            );
+            assert_eq!(
+                host.authorizations.len(),
+                usize::from(expected == LanaError::Ok)
+            );
+        }
+    }
+
     #[test]
     fn numeric_ids_reject_truncation_saturation_and_nonfinite_values() {
         for number in [-1.0, 0.5, f64::NAN, f64::INFINITY, 18446744073709551616.0] {

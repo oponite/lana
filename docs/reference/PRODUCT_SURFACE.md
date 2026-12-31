@@ -170,7 +170,7 @@ If a commit outcome is uncertain, reopen the store and inspect the stable ID bef
 | --- | --- | --- | --- |
 | `execution.plan_webhook(path, payload)` ([reference](../../tests/regression/execution_plan_pass.lana)) | Webhook plan map | No capability required to plan. Sends no request | Absolute URL, query, fragment, control characters, or unresolved payload |
 | `execution.capability()` | Opaque execution capability | Obtains the opaque capability from host configuration. Sends no request | Missing or invalid host configuration |
-| `execution.authorize(capability, decision, plan)` | Opaque authorization token | Requires the unchanged host-issued Authorize decision. Binds the capability and exact plan without sending | Source-created or changed decision; decision without host-issued authorization |
+| `execution.authorize(capability, decision, plan)` | Opaque authorization token | Requires the unchanged host-issued Authorize decision with effect `"webhook"` and a target equal to the plan's path. Binds the capability and exact plan without sending | Source-created or changed decision; decision without host-issued authorization; decision for another effect or path |
 | `execution.execute(capability, authorization, plan)` ([reference](../../tests/regression/execution_live_success_pass.lana)) | `Succeeded`, `Failed`, or `Unknown` receipt | Requires matching authorization. Commits Pending before one HTTPS POST attempt | Revoked/mismatched authorization; duplicate ID; unrelated staged writes; redirects |
 
 ### Future-message inbox

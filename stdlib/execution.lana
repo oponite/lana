@@ -71,6 +71,7 @@ fn capability() {
 }
 
 /// Bind an Authorize decision, this capability, and this exact plan.
+/// The decision's effect must be "webhook" and its target must equal the plan's path.
 fn authorize(capability, decision, plan) {
     return execution_authorize(capability, decision, plan);
 }

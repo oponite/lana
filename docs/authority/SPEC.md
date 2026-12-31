@@ -445,6 +445,22 @@ Paths from an unweighted guard remain unweighted, and `sample` on them returns
 `LANA_ERR_UNSUPPORTED_OPERATION`. A weighted guard retains its branch weights.
 Unresolved loop guards are rejected. Printing, host calls, task creation, and
 observation inside an unresolved branch fail before producing an effect.
+Inside a branch, and in the joined result, every value from the guard's source
+is limited to the outcomes that lead there:
+
+```lana
+let x = distribution([[1, 0.5], [2, 0.5]]);
+let r = 0;
+if (x == 1) { r = 1; } else { r = 2; }
+assert(resolve(r - x) == 0, "r and x stay linked");
+```
+
+A nested guard that the outer branch already decides runs only its possible
+side. Values from one source combine outcome by outcome, whichever guard
+produced them. Combining values that cover different outcomes of one source,
+such as `condition(x, possibility([1, 2]))` and
+`condition(x, possibility([2, 3]))`, or a branch result with a source it does
+not contain, returns `LANA_ERR_UNSUPPORTED_OPERATION`.
 `condition` does not record an event; successful `observe` does. Path count is
 bounded by the VM and exhaustion returns `LANA_ERR_PATH_LIMIT` without exposing a
 partial result.
@@ -1344,7 +1360,10 @@ without changing their record schema. Consumers check both versions.
 - `authorize(capability, decision, plan)` binds an Authorize decision to this
   capability and the digest of this exact plan. The decision must be the
   unchanged map issued by `policy_evaluate` in the same VM; a source-created
-  or modified Authorize map has no execution authority.
+  or modified Authorize map has no execution authority. The decision's `effect`
+  must be exactly `"webhook"` and its `target` must equal the plan's `path`;
+  otherwise the call fails with `LANA_ERR_CAPABILITY` and issues no token. The
+  decision does not name the payload.
 - `execute(capability, authorization, plan)` commits a Pending receipt before
   one POST attempt, then returns a schema-1 receipt record with `status` of
   Succeeded, Failed, or Unknown, plus its plan digest and authorization ID.
@@ -1888,7 +1907,9 @@ Numbers, booleans, strings, null, arrays, functions, control flow, host calls,
 history, indexes, CLI commands, and task syntax retain their prior behavior.
 Forked tasks own independent VM heaps, budgets, error states, and RNG streams.
 Arguments and joined results are deep-copied; shared distribution subgraphs stay
-shared inside the receiving VM and are never shared across VMs.
+shared inside the receiving VM and are never shared across VMs. A copied value
+keeps its uncertain source, so it stays linked to other values from that source.
+Sources created in different tasks are never treated as the same source.
 
 The filesystem host calls `directory_list(path)`, `directory_create(path)`,
 `path_exists(path)`, and `write_text_atomic(path, text)` are effectful local

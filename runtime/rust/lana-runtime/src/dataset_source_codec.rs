@@ -1,6 +1,6 @@
 //! Immutable source cells. Batch-local labels make retries deterministic; bindings
 //! give those labels durable identities without serializing process-local IDs.
-use crate::dataset_snapshot::CellEncoder;
+use crate::dataset_snapshot::{CellEncoder, DependencyKey};
 use crate::information_codec::{self, Tagged};
 use lana_bytecode::LanaError;
 use lana_vm::derivation::{Derivation, DerivationExactness, DerivationKind, DerivationOutcome};
@@ -14,7 +14,7 @@ type Bindings = (BTreeMap<String, String>, BTreeMap<String, String>);
 
 #[derive(Default)]
 pub(crate) struct Registry {
-    dependencies: HashMap<u64, String>,
+    dependencies: HashMap<DependencyKey, String>,
     // Retain the allocation while its pointer is an in-memory lookup key.
     relationships: HashMap<usize, (Arc<JointState>, String)>,
 }
@@ -263,7 +263,7 @@ impl Encoder {
         for (live, label) in &self.cells.dependencies {
             registry
                 .dependencies
-                .insert(*live, dependencies[label].clone());
+                .insert(live.clone(), dependencies[label].clone());
         }
         for (live, label) in &self.cells.relationships {
             registry.relationships.insert(
@@ -712,6 +712,29 @@ mod tests {
             panic!()
         };
         law.dependency_id
+    }
+
+    #[test]
+    fn differently_conditioned_laws_do_not_share_a_saved_label() {
+        let chunk = lana_bytecode::Chunk::new(5, 0);
+        let mut vm = Vm::new(&chunk);
+        let law = vm
+            .possibility_build(&[Value::number(1.), Value::number(2.)])
+            .unwrap();
+        let part = |outcomes: Option<Vec<u32>>| {
+            let mut part = (*law).clone();
+            part.outcomes = outcomes;
+            Value::possibility(Arc::new(part))
+        };
+        let mut cells = CellEncoder::default();
+        let mut label = |value: Value| match cells.encode(&value, 0).unwrap() {
+            Tagged::Possibility { dependency_id, .. } => dependency_id,
+            _ => panic!("possibility"),
+        };
+        let low = label(part(Some(vec![0, 1])));
+        assert_ne!(low, label(part(Some(vec![1, 2]))));
+        assert_ne!(low, label(part(None)));
+        assert_eq!(low, label(part(Some(vec![0, 1]))));
     }
 
     #[test]

@@ -1,0 +1,24 @@
+// D073: a value returned from a task keeps its source.
+fn make() { return distribution([[1, 0.5], [2, 0.5]]); }
+fn pair() { let x = make(); return [x, x + 1]; }
+fn nested() { return join(fork pair()); }
+
+let task = fork make();
+let first = join(task);
+let again = join(task);
+assert(resolve(first - again) == 0, "joining twice gives the same source");
+
+let both = join(fork pair());
+assert(resolve(both[1] - both[0]) == 1, "values of one task stay linked");
+
+let deep = join(fork nested());
+assert(resolve(deep[1] - deep[0]) == 1, "a nested task keeps links");
+
+fn live() {
+    let a = information(possibility([1, 2]));
+    let b = information(possibility([1, 2]));
+    return [inspect_information(a).dependency_identity, inspect_information(b).dependency_identity];
+}
+let ids = join(fork live());
+assert(ids[0] != ids[1], "sources of one task show different identities");
+print("LINKED_TASKS_PASS");

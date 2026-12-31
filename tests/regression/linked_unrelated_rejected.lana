@@ -1,0 +1,7 @@
+// D072: a branch result does not combine with an unrelated source.
+let g = distribution([[true, 0.5], [false, 0.5]]);
+let r = 0;
+if (g) { r = 1; } else { r = 2; }
+let y = distribution([[1, 0.5], [2, 0.5]]);
+let z = r + y;
+print("combined");
