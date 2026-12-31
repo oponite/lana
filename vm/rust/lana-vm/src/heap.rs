@@ -200,9 +200,13 @@ managed_payloads! {
             |total, node| total.checked_add(vector_bytes(&node.parents)?).ok_or(LanaError::Oom))
     },
     Possibility(crate::value::Possibility) => |value: &crate::value::Possibility| {
-        add_bytes(&[vector_bytes(&value.values)?, value.weights.as_ref().map(vector_bytes).transpose()?.unwrap_or(0)])
+        add_bytes(&[vector_bytes(&value.values)?, value.weights.as_ref().map(vector_bytes).transpose()?.unwrap_or(0),
+            value.outcomes.as_ref().map(vector_bytes).transpose()?.unwrap_or(0)])
     },
-    Paths(crate::value::PathSet) => |value: &crate::value::PathSet| vector_bytes(&value.alternatives),
+    Paths(crate::value::PathSet) => |value: &crate::value::PathSet| {
+        value.alternatives.iter().try_fold(vector_bytes(&value.alternatives)?, |total, alternative|
+            total.checked_add(vector_bytes(&alternative.outcomes)?).ok_or(LanaError::Oom))
+    },
     Adt(crate::value::Adt) => |value: &crate::value::Adt| vector_bytes(&value.fields),
     Object(crate::value::ObjectValue) => |value: &crate::value::ObjectValue| vector_bytes(&value.fields),
     Training(crate::value::TrainingResult) => |_: &crate::value::TrainingResult| Ok(0),

@@ -1,0 +1,57 @@
+// D072: values from one source stay linked through branches.
+fn same(a, b) { return a - b; }
+
+let x = distribution([[1, 0.5], [2, 0.5]]);
+let r = 0;
+if (x == 1) { r = 1; } else { r = 2; }
+assert(resolve(r - x) == 0, "branch result follows its guard's source");
+assert(resolve(same(x, r)) == 0, "link survives a function call");
+
+let g = distribution([[true, 0.25], [false, 0.75]]);
+let twice = 0;
+if (g) { twice = 1; } else { twice = 2; }
+if (g) { twice = twice + 10; } else { twice = twice + 20; }
+assert(resolve((twice - 11) * (twice - 22)) == 0, "only 11 and 22 are possible");
+let i = 0;
+let high = 0;
+while (i < 4000) {
+    let drawn = sample_value(sample(twice));
+    assert((drawn - 11) * (drawn - 22) == 0, "sample yields a possible definite value");
+    if (drawn == 22) { high = high + 1; }
+    i = i + 1;
+}
+assert(high > 2800, "branch weights come from the source");
+assert(high < 3200, "branch weights come from the source");
+
+let nested = 0;
+if (g) { if (g) { nested = 1; } else { nested = 2; } } else { nested = 1; }
+assert(resolve(nested) == 1, "impossible side of a nested guard never runs");
+
+let y = distribution([[0, 0.5], [2, 0.5]]);
+let safe = distribution([[0, 1]]);
+if (y == 0) { safe = y + 5; } else { safe = 10 / y; }
+assert(resolve(safe) == 5, "guarded division never sees the excluded zero");
+
+let z = distribution([[1, 0.2], [2, 0.3], [3, 0.5]]);
+let a = 0;
+let b = 0;
+if (z == 1) { a = 1; } else { a = 0; }
+if (z == 2) { b = 1; } else { b = 0; }
+assert(resolve(a * b) == 0, "different guards of one source exclude each other");
+let d = a - b;
+let ones = 0;
+let minus = 0;
+i = 0;
+while (i < 10000) {
+    let s = sample_value(sample(d));
+    if (s == 1) { ones = ones + 1; }
+    if (s == -1) { minus = minus + 1; }
+    i = i + 1;
+}
+assert(ones > 1800, "weight 0.2 is kept");
+assert(ones < 2200, "weight 0.2 is kept");
+assert(minus > 2800, "weight 0.3 is kept");
+assert(minus < 3200, "weight 0.3 is kept");
+assert(resolve((a + b) - (b + a)) == 0, "path results stay aligned with themselves");
+
+print("LINKED_BRANCHES_PASS");

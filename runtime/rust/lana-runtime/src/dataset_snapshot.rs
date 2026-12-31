@@ -102,15 +102,19 @@ fn validate_tagged(value: &Tagged, depth: usize) -> Result<(), LanaError> {
     Ok(())
 }
 
+pub(crate) type DependencyKey = (u64, Option<Vec<u32>>);
+
 #[derive(Default)]
 pub(crate) struct CellEncoder {
-    pub(crate) dependencies: HashMap<u64, String>,
+    /// Labels by source and covered outcomes: the saved form has no outcome
+    /// numbers, so differently conditioned laws must not share a label.
+    pub(crate) dependencies: HashMap<DependencyKey, String>,
     pub(crate) relationships: HashMap<usize, String>,
     active: HashSet<usize>,
 }
 
 impl CellEncoder {
-    fn dependency(&mut self, live: u64) -> String {
+    fn dependency(&mut self, live: DependencyKey) -> String {
         if let Some(id) = self.dependencies.get(&live) {
             return id.clone();
         }
@@ -167,7 +171,7 @@ impl CellEncoder {
                 if law.values.is_empty() || law.values.len() > 1_024 {
                     return Err(LanaError::Limit);
                 }
-                let dependency_id = self.dependency(law.dependency_id);
+                let dependency_id = self.dependency((law.dependency_id, law.outcomes.clone()));
                 let values = law
                     .values
                     .iter()

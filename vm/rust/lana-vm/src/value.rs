@@ -420,6 +420,28 @@ pub struct Possibility {
     pub values: Vec<Value>,
     pub weights: Option<Vec<f64>>,
     pub dependency_id: u64,
+    /// The source outcome each value belongs to, ascending. `None` means value
+    /// `i` belongs to outcome `i`; conditioning keeps the original numbers.
+    pub outcomes: Option<Vec<u32>>,
+}
+
+impl Possibility {
+    /// The source outcome of the value at `index`.
+    pub fn outcome(&self, index: usize) -> u32 {
+        self.outcomes
+            .as_ref()
+            .map_or(index as u32, |outcomes| outcomes[index])
+    }
+
+    /// The index of the value for a source outcome, if it is still possible.
+    pub fn position(&self, outcome: u32) -> Option<usize> {
+        match &self.outcomes {
+            Some(outcomes) => outcomes.binary_search(&outcome).ok(),
+            None => (outcome as usize)
+                .lt(&self.values.len())
+                .then_some(outcome as usize),
+        }
+    }
 }
 
 /// A set of guarded alternatives, mirroring `struct LanaPathSet`.
@@ -434,6 +456,9 @@ pub struct PathAlternative {
     pub guard: bool,
     pub weight: Option<f64>,
     pub result: Value,
+    /// The source outcomes that lead here, ascending, with their weights
+    /// (zero when the guard is unweighted).
+    pub outcomes: Vec<(u32, f64)>,
 }
 
 /// An algebraic data type value, mirroring `struct LanaAdt` in
@@ -2195,6 +2220,7 @@ mod tests {
             values: vec![Value::number(1.), Value::number(2.)],
             weights: None,
             dependency_id: 1,
+            outcomes: None,
         }));
         roots[0].lock().unwrap().items[0] = Value::adt(Arc::new(Adt {
             variant: 0,

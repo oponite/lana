@@ -1,0 +1,7 @@
+// D072: resolve must refuse r - q, which is 1, -1 or 0 depending on x.
+let x = distribution([[1, 0.2], [2, 0.3], [3, 0.5]]);
+let r = 0;
+let q = 0;
+if (x == 1) { r = 1; } else { r = 0; }
+if (x == 2) { q = 1; } else { q = 0; }
+print(resolve(r - q));

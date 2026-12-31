@@ -1,0 +1,12 @@
+// D072: live Information keeps its links, and a resolved guard runs one side.
+let x = information(possibility([1, 2]));
+let r = 0;
+if (x == 1) { r = 1; } else { r = 2; }
+assert(resolve(r - x) == 0, "live source stays linked");
+let guard = x == 1;
+let seen = observe(x, 1);
+let after = 0;
+if (guard) { after = 1; } else { after = 2; }
+assert(resolve(after) == 1, "an observed guard runs only its possible side");
+assert(resolve(x + 1) == 2, "source still recomputes");
+print("LINKED_INFORMATION_PASS");
