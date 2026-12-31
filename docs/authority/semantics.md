@@ -292,7 +292,9 @@ is restricted to those outcomes, and an alternative's weight is the sum of its
 outcomes' weights. Values of one source combine outcome by outcome. They must
 cover the same outcomes; otherwise the combination is unsupported. A path set
 combines with an unresolved value of another source only when one operand
-already contains the other's source. Independence is never assumed.
+already contains the other's source. Independence is never assumed. Sources created in
+different tasks are different sources; a value keeps its source when it moves
+between tasks.
 
 An unresolved Boolean used as an `if` guard creates guarded alternatives. Path
 conditions remain separate from dependencies inside a joint law. Pure functions

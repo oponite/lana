@@ -1907,7 +1907,9 @@ Numbers, booleans, strings, null, arrays, functions, control flow, host calls,
 history, indexes, CLI commands, and task syntax retain their prior behavior.
 Forked tasks own independent VM heaps, budgets, error states, and RNG streams.
 Arguments and joined results are deep-copied; shared distribution subgraphs stay
-shared inside the receiving VM and are never shared across VMs.
+shared inside the receiving VM and are never shared across VMs. A copied value
+keeps its uncertain source, so it stays linked to other values from that source.
+Sources created in different tasks are never treated as the same source.
 
 The filesystem host calls `directory_list(path)`, `directory_create(path)`,
 `path_exists(path)`, and `write_text_atomic(path, text)` are effectful local

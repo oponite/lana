@@ -12,6 +12,9 @@ Security fix and correctness fix.
   branch on `x`, no longer creates impossible outcomes or a wrong definite
   `resolve` result. A nested guard already decided by an outer one runs only
   its possible side.
+- Uncertain values made in different `fork` tasks are no longer mistaken for
+  the same value (D073). Subtracting two of them could `resolve` to a wrong
+  definite `0`; combining them is now refused, as for any unrelated values.
 - Subsets of one source that cover different outcomes no longer line up by
   position; combining them is refused.
 

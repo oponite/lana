@@ -1,0 +1,5 @@
+// D073: two tasks make two sources.
+fn make() { return distribution([[1, 0.5], [2, 0.5]]); }
+let a = join(fork make());
+let b = join(fork make());
+print(resolve(a - b));

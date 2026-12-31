@@ -968,6 +968,12 @@ fn mix64(value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// The low 53 bits, which a Lana number holds exactly, so neighboring sources of
+/// one task still look different.
+fn visible_dependency_id(id: u64) -> f64 {
+    (id & ((1 << 53) - 1)) as f64
+}
+
 #[derive(Clone)]
 enum ChunkStorage<'a> {
     Borrowed(&'a Chunk),
@@ -1985,6 +1991,8 @@ impl<'a> Vm<'a> {
                 self.spawn_counter
             },
         );
+        // Joined values keep their source IDs, so each task needs its own range.
+        child.next_dependency_id = child.lineage;
         child.seed(mix64(self.root_seed ^ child.lineage));
         child.root_seed = self.root_seed;
         child.cancelled = self.cancelled.clone();
@@ -19788,7 +19796,7 @@ impl<'a> Vm<'a> {
             checked_set!(
                 metadata,
                 Arc::from("dependency_identity"),
-                Value::number(reactive.dependency_id as f64),
+                Value::number(visible_dependency_id(reactive.dependency_id)),
                 true
             );
             checked_set!(
@@ -20013,7 +20021,7 @@ impl<'a> Vm<'a> {
             checked_set!(
                 inspection,
                 Arc::from("dependency_identity"),
-                Value::number(reactive.dependency_id as f64),
+                Value::number(visible_dependency_id(reactive.dependency_id)),
                 true,
             );
             checked_set!(
