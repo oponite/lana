@@ -1,0 +1,18 @@
+import "./common.lana" as common;
+
+let argv = args();
+assert(array_length(argv) == 5, "usage: infer_dense.lana RUN_DIR EXPERT_COUNT OFFSET COUNT OUTPUT");
+let count_result = string_to_number(argv[1]); let offset_result = string_to_number(argv[2]); let rows_result = string_to_number(argv[3]);
+assert(count_result[0], "expert count must be numeric"); assert(offset_result[0], "offset must be numeric"); assert(rows_result[0], "rows must be numeric");
+let run_dir = argv[0]; let expert_count = count_result[1]; let offset = offset_result[1]; let rows = rows_result[1]; let output = argv[4];
+let data = common.materialize_test(expert_count, offset, rows);
+let predictions = common.predict_values(common.load_model(common.dense_path(run_dir, expert_count)), data.x);
+let correct = 0; let brier_sum = 0.0; let index = 0;
+while (index < rows) {
+    let predicted = 0.0; if (predictions[index] >= 0.5) { predicted = 1.0; }
+    if (predicted == data.y[index]) { correct = correct + 1; }
+    brier_sum = brier_sum + common.brier(predictions[index], data.y[index]); index = index + 1;
+}
+common.write_json(output, {mode: "dense", offset: offset, rows: rows, correct: correct, brier_sum: brier_sum,
+    router_correct: 0, router_total: 0, confusion: [], evaluation: "batched"});
+print(json_stringify({mode: "dense", offset: offset, rows: rows, correct: correct}));

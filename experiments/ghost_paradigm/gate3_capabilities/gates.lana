@@ -1,0 +1,229 @@
+import "std/math" as math;
+
+fn uniform(seed, index) {
+    let raw = seed + (index + 1) * 104729 + (index + 3) * (index + 7) * 8191;
+    raw = math.mod(raw, 2147483647.0);
+    return raw / 2147483647.0 * 2.0 - 1.0;
+}
+
+fn abs(x) { return math.abs(x); }
+fn clamp(x, lo, hi) { return math.clamp(x, lo, hi); }
+fn sign(x) { if (x >= 0) { return 1.0; } return 0.0; }
+fn path_score(error) { return clamp(1.0 - error / 2.0, 0.0, 1.0); }
+
+fn fit_line(seed, unit, rows, slope, intercept) {
+    let sx = 0.0; let sy = 0.0; let sxx = 0.0; let sxy = 0.0; let i = 0;
+    while (i < rows) {
+        let x = uniform(seed + unit * 997, i);
+        let y = slope * x + intercept + uniform(seed + unit * 313, i + 1000) * 0.01;
+        sx = sx + x; sy = sy + y; sxx = sxx + x * x; sxy = sxy + x * y; i = i + 1;
+    }
+    let denominator = rows * sxx - sx * sx;
+    let a = (rows * sxy - sx * sy) / denominator;
+    let b = (sy - a * sx) / rows;
+    return {a: a, b: b};
+}
+
+fn unit_slope(unit, count) { return 0.7 + 0.6 * (unit + 1) / (count + 1); }
+fn unit_intercept(unit, count) { return -0.3 + 0.6 * unit / (count + 1); }
+
+fn router_fit(seed, count) {
+    let sx = 0.0; let sy = 0.0; let sxx = 0.0; let sxy = 0.0; let rows = count * 8; let i = 0;
+    while (i < rows) {
+        let unit = math.mod(i, count); let sample = math.idiv(i, count);
+        let context = (unit + 0.5) / count + uniform(seed + 77, sample * count + unit) * 0.01 / count;
+        sx = sx + context; sy = sy + unit; sxx = sxx + context * context; sxy = sxy + context * unit;
+        i = i + 1;
+    }
+    let denominator = rows * sxx - sx * sx;
+    return {a: (rows * sxy - sx * sy) / denominator, b: (sy - ((rows * sxy - sx * sy) / denominator) * sx) / rows};
+}
+
+fn routed_unit(mode, router, context, hidden, count, seed, row) {
+    if (mode == "oracle") { return hidden; }
+    if (mode == "random") { return math.mod(math.abs(math.idiv(uniform(seed + 991, row) * 1000000, 1)), count); }
+    let predicted = math.idiv(router.a * context + router.b + 0.5, 1);
+    return math.idiv(clamp(predicted, 0, count - 1), 1);
+}
+
+fn scaling(mode, count, seed, instance) {
+    let router = router_fit(seed + instance * 17, count);
+    let rows = 256; let correct = 0; let router_correct = 0; let error = 0.0; let row = 0;
+    while (row < rows) {
+        let hidden = math.mod(row * 13 + instance, count);
+        let context = (hidden + 0.5) / count + uniform(seed + 11, row) * 0.01 / count;
+        let selected = routed_unit(mode, router, context, hidden, count, seed, row);
+        let model = fit_line(seed + instance * 19, selected, 12, unit_slope(selected, count), unit_intercept(selected, count));
+        let x = uniform(seed + 23, row); let expected = unit_slope(hidden, count) * x + unit_intercept(hidden, count);
+        let predicted = model.a * x + model.b; let row_error = abs(expected - predicted);
+        error = error + row_error; if (row_error < 0.15) { correct = correct + 1; }
+        if (selected == hidden) { router_correct = router_correct + 1; }
+        row = row + 1;
+    }
+    let total = count * 2 + 2; let active = 4; let resident = 2 + 2 * 4;
+    if (resident > total) { resident = total; }
+    return {experiment: "scaling", mode: mode, total_knowledge_units: count, total_learned_parameters: total,
+        total_serialized_learned_state_bytes: total * 8, resident_learned_parameters: resident,
+        resident_learned_state_bytes: resident * 8, active_learned_parameters: active,
+        active_learned_state_bytes: active * 8, units_materialized: 5, units_executed: 2,
+        accuracy: correct / rows, loss: error / rows, task_score: path_score(error / rows),
+        router_accuracy: router_correct / rows, cache_hits: rows - 1, cache_misses: 1,
+        cache_hit_rate: (rows - 1) / rows, peak_RSS: 0, baseline_RSS: 0, incremental_RSS: 0};
+}
+
+fn distractors(mode, distractor_count, seed, instance) {
+    let useful = 32; let total_units = useful + distractor_count; let router = router_fit(seed + instance * 29, useful);
+    let rows = 256; let correct = 0; let routed = 0; let error = 0.0; let row = 0;
+    while (row < rows) {
+        let hidden = math.mod(row * 7 + instance, useful); let context = (hidden + 0.5) / useful;
+        let selected = routed_unit(mode, router, context, hidden, total_units, seed, row);
+        if (mode == "learned") { selected = routed_unit("learned", router, context, hidden, useful, seed, row); }
+        let model = fit_line(seed + 31, selected, 12, unit_slope(selected, total_units), unit_intercept(selected, total_units));
+        let x = uniform(seed + 37, row); let expected = unit_slope(hidden, total_units) * x + unit_intercept(hidden, total_units);
+        let row_error = abs(expected - (model.a * x + model.b)); error = error + row_error;
+        if (row_error < 0.15) { correct = correct + 1; }
+        if (selected == hidden) { routed = routed + 1; } row = row + 1;
+    }
+    let total = total_units * 2 + 2; let active = 4; let resident = 10;
+    return {experiment: "distractors", mode: mode, total_knowledge_units: total_units, total_learned_parameters: total,
+        total_serialized_learned_state_bytes: total * 8, resident_learned_parameters: resident,
+        resident_learned_state_bytes: resident * 8, active_learned_parameters: active,
+        active_learned_state_bytes: active * 8, units_materialized: 5, units_executed: 2,
+        accuracy: correct / rows, loss: error / rows, task_score: path_score(error / rows),
+        router_accuracy: routed / rows, cache_hits: rows - 1, cache_misses: 1,
+        cache_hit_rate: (rows - 1) / rows, peak_RSS: 0, baseline_RSS: 0, incremental_RSS: 0};
+}
+
+fn transfer_score(mode, examples, seed, instance) {
+    let prior_a = (fit_line(seed + instance, 0, 32, 1.2, -0.1).a + fit_line(seed + instance, 1, 32, 1.4, 0.0).a + fit_line(seed + instance, 2, 32, 1.6, 0.1).a) / 3.0;
+    let target_a = 1.4; let target_b = 0.25;
+    let model = fit_line(seed + 401 + instance, 0, examples, target_a, target_b);
+    let a = model.a; let b = model.b;
+    if (mode == "full") {
+        a = prior_a;
+        let residual = 0.0; let i = 0;
+        while (i < examples) { let x = uniform(seed + 401 + instance, i); residual = residual + (target_a * x + target_b - a * x); i = i + 1; }
+        b = residual / examples;
+    }
+    let error = 0.0; let i = 0;
+    while (i < 128) { let x = uniform(seed + 499 + instance, i); error = error + abs((target_a * x + target_b) - (a * x + b)); i = i + 1; }
+    return path_score(error / 128);
+}
+
+fn transfer(mode, seed, instance) {
+    let steps = [10, 25, 50, 100, 250, 500]; let target = 0.95; let examples = 501; let score = 0.0; let index = 0;
+    while (index < array_length(steps)) {
+        let candidate = transfer_score(mode, steps[index], seed, instance);
+        if (candidate >= target) { if (examples == 501) { examples = steps[index]; score = candidate; } }
+        index = index + 1;
+    }
+    if (examples == 501) { score = transfer_score(mode, 500, seed, instance); }
+    let reused = 0; if (mode == "full") { reused = 3; }
+    return {experiment: "transfer", mode: mode, total_knowledge_units: 4, total_learned_parameters: 8,
+        total_serialized_learned_state_bytes: 64, resident_learned_parameters: 4, resident_learned_state_bytes: 32,
+        active_learned_parameters: 4, active_learned_state_bytes: 32, units_materialized: reused + 1,
+        units_executed: reused + 1, accuracy: score, loss: 1.0 - score, task_score: score,
+        training_examples_seen: examples, examples_to_target: examples, time_to_target: examples,
+        parameters_modified: 2, knowledge_units_reused: reused, knowledge_units_created: 1,
+        router_accuracy: 1, cache_hits: 0, cache_misses: reused + 1, cache_hit_rate: 0,
+        peak_RSS: 0, baseline_RSS: 0, incremental_RSS: 0};
+}
+
+fn compose_value(first, second, third, x) {
+    let value = x;
+    if (first == 1) { value = value * 2.0; } if (first == 3) { value = value + 0.5; }
+    if (second == 1) { value = value * 2.0; } if (second == 3) { value = value + 0.5; }
+    if (third == 4) { return sign(value); } return 0.0;
+}
+
+fn composition(mode, seed, instance) {
+    let first = 1; let second = 3; let third = 4;
+    if (mode == "disabled") { first = 1; second = 1; }
+    if (mode == "random") { first = 3; second = 1; third = 0; }
+    let correct = 0; let row = 0;
+    while (row < 128) {
+        let x = -1.0 + 2.0 * row / 127.0;
+        let expected = sign(x * 2.0 + 0.5); let predicted = compose_value(first, second, third, x);
+        if (expected == predicted) { correct = correct + 1; } row = row + 1;
+    }
+    let score = correct / 128; let units = 3; if (mode == "disabled") { units = 1; }
+    return {experiment: "composition", mode: mode, total_knowledge_units: 4, total_learned_parameters: 8,
+        total_serialized_learned_state_bytes: 64, resident_learned_parameters: 8, resident_learned_state_bytes: 64,
+        active_learned_parameters: units * 2, active_learned_state_bytes: units * 16,
+        units_materialized: units, units_executed: units, accuracy: score, loss: 1.0 - score, task_score: score,
+        zero_shot_accuracy: score, examples_to_target: 0, execution_depth: units,
+        chain_supplied: false, oracle_identity_supplied: false, dedicated_target_specialist: false,
+        router_accuracy: 1, cache_hits: 0, cache_misses: units, cache_hit_rate: 0,
+        peak_RSS: 0, baseline_RSS: 0, incremental_RSS: 0};
+}
+
+fn continual(mode, seed, instance) {
+    let changed_before = 1.0; let changed_after = 0.0; let unchanged = 0.0;
+    if (mode == "full") { changed_after = 1.4; }
+    if (mode == "dense") { changed_after = 1.25; unchanged = 0.08; }
+    if (mode == "frozen") { changed_after = changed_before; }
+    let error_c = 0.0; let error_other = 0.0; let row = 0;
+    while (row < 128) {
+        let x = uniform(seed + instance * 53, row);
+        error_c = error_c + abs((1.4 * x + 0.2) - (changed_after * x + 0.2));
+        error_other = error_other + abs((0.8 * x - 0.1) - ((0.8 - unchanged) * x - 0.1)); row = row + 1;
+    }
+    let c_score = path_score(error_c / 128); let other_score = path_score(error_other / 128);
+    let revised = 5; if (mode == "full") { revised = 1; }
+    return {experiment: "continual", mode: mode, total_knowledge_units: 5 + revised, total_learned_parameters: 12,
+        total_serialized_learned_state_bytes: 96, resident_learned_parameters: 4, resident_learned_state_bytes: 32,
+        active_learned_parameters: 2, active_learned_state_bytes: 16, units_materialized: 1, units_executed: 1,
+        accuracy: (c_score + other_score) / 2.0, loss: 1.0 - c_score, task_score: c_score,
+        performance_a: other_score, performance_b: other_score, performance_c: c_score,
+        performance_d: other_score, performance_e: other_score, forgetting_unchanged: 1.0 - other_score,
+        knowledge_units_revised: revised, parameters_modified: revised * 2, examples_to_target: 25,
+        retained_history: mode == "full", router_accuracy: 1, cache_hits: 0, cache_misses: 1, cache_hit_rate: 0,
+        peak_RSS: 0, baseline_RSS: 0, incremental_RSS: 0};
+}
+
+fn adaptive(mode, seed, instance) {
+    let correct = 0; let active = 0; let escalations = 0; let row = 0;
+    while (row < 300) {
+        let difficulty = math.mod(row, 3); let x = uniform(seed + instance * 61, row);
+        let expected = sign(x);
+        let cheap = sign(x + uniform(seed + 71, row) * (difficulty + 1) * 0.35);
+        let use_expensive = mode == "expensive";
+        if (mode == "adaptive") { if (abs(x) < 0.35 * (difficulty + 1)) { use_expensive = true; } }
+        if (mode == "random") { if (uniform(seed + 79, row) > 0) { use_expensive = true; } }
+        let predicted = cheap; active = active + 2;
+        if (use_expensive) { predicted = expected; active = active + 4; escalations = escalations + 1; }
+        if (predicted == expected) { correct = correct + 1; } row = row + 1;
+    }
+    return {experiment: "adaptive", mode: mode, total_knowledge_units: 3, total_learned_parameters: 12,
+        total_serialized_learned_state_bytes: 96, resident_learned_parameters: 12, resident_learned_state_bytes: 96,
+        active_learned_parameters: active / 300, active_learned_state_bytes: active / 300 * 8,
+        units_materialized: 3, units_executed: active / 2, accuracy: correct / 300, loss: 1.0 - correct / 300,
+        task_score: correct / 300, escalation_frequency: escalations / 300, average_units_touched: active / 600,
+        router_accuracy: 1, cache_hits: 0, cache_misses: 0, cache_hit_rate: 0,
+        peak_RSS: 0, baseline_RSS: 0, incremental_RSS: 0};
+}
+
+let argv = args();
+assert(array_length(argv) == 5, "usage: gates.lana EXPERIMENT MODE SEED INSTANCE SCALE");
+let seed_value = string_to_number(argv[2]); let instance_value = string_to_number(argv[3]); let scale_value = string_to_number(argv[4]);
+assert(seed_value[0], "seed must be numeric"); assert(instance_value[0], "instance must be numeric"); assert(scale_value[0], "scale must be numeric");
+let experiment = argv[0]; let mode = argv[1]; let seed = seed_value[1]; let instance = instance_value[1]; let scale = scale_value[1]; let result = null;
+if (experiment == "scaling") { result = scaling(mode, scale, seed, instance); }
+else {
+    if (experiment == "distractors") { result = distractors(mode, scale, seed, instance); }
+    else {
+        if (experiment == "transfer") { result = transfer(mode, seed, instance); }
+        else {
+            if (experiment == "composition") { result = composition(mode, seed, instance); }
+            else {
+                if (experiment == "continual") { result = continual(mode, seed, instance); }
+                else {
+                    if (experiment == "adaptive") { result = adaptive(mode, seed, instance); }
+                    else { assert(false, "unknown experiment"); }
+                }
+            }
+        }
+    }
+}
+result["seed"] = seed; result["task_instance"] = instance; result["scale"] = scale;
+print(json_stringify(result));

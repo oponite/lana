@@ -1,0 +1,12 @@
+import "./common.lana" as common;
+
+let argv = args();
+assert(array_length(argv) == 3, "usage: train_experts.lana RUN_DIR EXPERT_COUNT EXPERT_ID");
+let count_result = string_to_number(argv[1]); let id_result = string_to_number(argv[2]);
+assert(count_result[0], "expert count must be numeric"); assert(id_result[0], "expert id must be numeric");
+let run_dir = argv[0]; let expert_count = count_result[1]; let expert = id_result[1];
+assert(expert >= 0, "expert id out of range"); assert(expert < expert_count, "expert id out of range");
+directory_create(common.model_dir(run_dir, expert_count));
+let fitted = common.fit_expert(common.expert_train_data(expert_count, expert));
+let bytes = common.save_artifact(common.expert_path(run_dir, expert_count, expert), common.logistic_artifact(fitted, "expert", expert));
+print(json_stringify({role: "expert", expert_count: expert_count, id: expert, parameters: common.model_parameter_count(fitted.model), payload_bytes: bytes}));

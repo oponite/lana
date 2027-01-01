@@ -1,0 +1,347 @@
+import "std/json" as json;
+import "std/math" as math;
+import "std/ml" as ml;
+
+fn total_rows() { return 100000; }
+fn feature_count() { return 16; }
+fn code_features() { return 11; }
+fn signal_features() { return 5; }
+fn train_per_regime() { return 16; }
+fn validation_per_regime() { return 16; }
+fn test_rows() { return 8192; }
+fn quality_chunk() { return 256; }
+fn data_seed() { return 2109014; }
+fn route_seed() { return 810214; }
+fn router_bits(expert_count) {
+    return code_features();
+}
+fn bank_bits() { return 3; }
+fn root_bits(expert_count) {
+    if (expert_count == 8) { return 0; }
+    if (expert_count == 32) { return 2; }
+    if (expert_count == 128) { return 4; }
+    if (expert_count == 512) { return 6; }
+    if (expert_count == 2048) { return 8; }
+    assert(false, "unsupported expert count"); return 0;
+}
+fn bank_count(expert_count) { return math.idiv(expert_count, power_of_two(bank_bits())); }
+
+fn power_of_two(bit) {
+    let powers = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+    return powers[bit];
+}
+
+fn path_join(left, right) { return string_concat(string_concat(left, "/"), right); }
+fn count_text(count) { return number_to_string(count); }
+fn model_dir(run_dir, count) { return path_join(path_join(run_dir, "models"), count_text(count)); }
+fn quality_dir(run_dir, count, mode) { return path_join(path_join(path_join(run_dir, "quality"), count_text(count)), mode); }
+fn benchmark_dir(run_dir, count) { return path_join(path_join(run_dir, "benchmarks"), count_text(count)); }
+fn dense_path(run_dir, count) { return path_join(model_dir(run_dir, count), "dense.json"); }
+fn index_path(run_dir, count) { return path_join(model_dir(run_dir, count), "index.json"); }
+fn router_root_path(run_dir, count) { return path_join(model_dir(run_dir, count), "router-root.json"); }
+fn router_root_bit_path(run_dir, count, bit) { return path_join(model_dir(run_dir, count), string_concat("router-root-bit-", string_concat(number_to_string(bit), ".json"))); }
+fn router_bank_path(run_dir, count, bank) { return path_join(model_dir(run_dir, count), string_concat("router-bank-", string_concat(number_to_string(bank), ".json"))); }
+fn expert_path(run_dir, count, expert) { return path_join(model_dir(run_dir, count), string_concat("expert-", string_concat(number_to_string(expert), ".json"))); }
+
+fn pseudo_uniform(index, feature) {
+    let i = index + 1;
+    let f = feature + 1;
+    let raw = data_seed() + i * i * 104729 + i * 8191 + f * 12345 + i * f * 2654435761;
+    raw = math.mod(raw, 2147483647.0);
+    return raw / 2147483647.0 * 2.0 - 1.0;
+}
+
+fn regime_bit(regime, bit) {
+    let digit = math.mod(math.idiv(regime, power_of_two(bit)), 2);
+    if (digit == 0) { return -1.0; }
+    return 1.0;
+}
+
+fn example_for(index, expert_count) {
+    let regime = math.mod(index, expert_count);
+    let features = array_new(0);
+    let bit = 0;
+    while (bit < code_features()) { array_push(features, regime_bit(regime, bit)); bit = bit + 1; }
+    let signals = array_new(0);
+    let sample = math.idiv(index, expert_count);
+    let signal_key = sample * 4099 + regime;
+    let feature = 0;
+    while (feature < signal_features()) {
+        let value = pseudo_uniform(signal_key, feature);
+        array_push(signals, value); array_push(features, value); feature = feature + 1;
+    }
+    let threshold = -0.45 + 0.9 * regime / (expert_count - 1);
+    let score = signals[0] - threshold;
+    let target = 0.0;
+    if (score >= 0) { target = 1.0; }
+    return {x: features, y: target, regime: regime};
+}
+
+fn example_8(index) { return example_for(index, 8); }
+fn example_32(index) { return example_for(index, 32); }
+fn example_128(index) { return example_for(index, 128); }
+fn example_512(index) { return example_for(index, 512); }
+fn example_2048(index) { return example_for(index, 2048); }
+
+fn source_dataset(expert_count) {
+    if (expert_count == 8) { return lazy(example_8, total_rows()); }
+    if (expert_count == 32) { return lazy(example_32, total_rows()); }
+    if (expert_count == 128) { return lazy(example_128, total_rows()); }
+    if (expert_count == 512) { return lazy(example_512, total_rows()); }
+    if (expert_count == 2048) { return lazy(example_2048, total_rows()); }
+    assert(false, "unsupported expert count"); return null;
+}
+
+fn train_rows(expert_count) { return train_per_regime() * expert_count; }
+fn validation_start(expert_count) { return train_rows(expert_count); }
+fn validation_rows(expert_count) { return validation_per_regime() * expert_count; }
+fn test_start(expert_count) { return train_rows(expert_count) + validation_rows(expert_count); }
+
+fn materialize_range(expert_count, start, count) {
+    let ds = source_dataset(expert_count);
+    let x_rows = array_new(0); let y_values = array_new(0); let regimes = array_new(0);
+    let index = 0;
+    while (index < count) {
+        let row = force(ds, start + index);
+        array_push(x_rows, row.x); array_push(y_values, row.y); array_push(regimes, row.regime);
+        index = index + 1;
+    }
+    return {x: tensor(x_rows), y: tensor(y_values), regimes: regimes};
+}
+
+fn materialize_train(expert_count) { return materialize_range(expert_count, 0, train_rows(expert_count)); }
+fn materialize_validation(expert_count) { return materialize_range(expert_count, validation_start(expert_count), validation_rows(expert_count)); }
+fn materialize_test(expert_count, offset, count) { return materialize_range(expert_count, test_start(expert_count) + offset, count); }
+
+fn tensor_row_array(value, row) {
+    let result = array_new(0); let column = 0;
+    while (column < shape(value)[1]) { array_push(result, value[row, column]); column = column + 1; }
+    return result;
+}
+
+fn signal_row(value, row) {
+    let result = array_new(0); let column = 0;
+    while (column < signal_features()) { array_push(result, value[row, code_features() + column]); column = column + 1; }
+    return result;
+}
+
+fn signal_data(data) {
+    let rows = array_new(0); let index = 0;
+    while (index < shape(data.x)[0]) { array_push(rows, signal_row(data.x, index)); index = index + 1; }
+    return {x: tensor(rows), y: data.y, regimes: data.regimes};
+}
+
+fn expert_train_data(expert_count, expert) {
+    let ds = source_dataset(expert_count); let x_rows = array_new(0); let y_values = array_new(0);
+    let local = 0;
+    while (local < train_per_regime()) {
+        let row = force(ds, local * expert_count + expert);
+        let values = array_new(0); let feature = 0;
+        while (feature < signal_features()) { array_push(values, row.x[code_features() + feature]); feature = feature + 1; }
+        array_push(x_rows, values); array_push(y_values, row.y); local = local + 1;
+    }
+    return {x: tensor(x_rows), y: tensor(y_values)};
+}
+
+fn router_bit_data(data, bit) {
+    let values = array_new(0); let index = 0;
+    while (index < array_length(data.regimes)) {
+        let value = 0.0; if (regime_bit(data.regimes[index], bit) > 0) { value = 1.0; }
+        array_push(values, value); index = index + 1;
+    }
+    return {x: data.x, y: tensor(values)};
+}
+
+fn bank_router_bit_data(data, bank, bit) {
+    let rows = array_new(0); let values = array_new(0); let index = 0;
+    while (index < array_length(data.regimes)) {
+        if (math.idiv(data.regimes[index], power_of_two(bank_bits())) == bank) {
+            array_push(rows, tensor_row_array(data.x, index));
+            let value = 0.0; if (regime_bit(data.regimes[index], bit) > 0) { value = 1.0; }
+            array_push(values, value);
+        }
+        index = index + 1;
+    }
+    return {x: tensor(rows), y: tensor(values)};
+}
+
+fn write_json(path, value) { write_text_atomic(path, json.stringify(value)); return null; }
+fn read_json(path) { let parsed = json.parse(read_text(path)); assert(parsed[0], string_concat("invalid JSON: ", path)); return parsed[1]; }
+
+fn tensor_vector(value) {
+    let result = array_new(0); let index = 0;
+    while (index < shape(value)[0]) { array_push(result, value[index]); index = index + 1; }
+    return result;
+}
+
+fn tensor_matrix(value) {
+    let result = array_new(0); let row = 0;
+    while (row < shape(value)[0]) { array_push(result, tensor_row_array(value, row)); row = row + 1; }
+    return result;
+}
+
+fn neural_artifact(fit_record, role, id) {
+    let model = fit_record.model;
+    return {schema: 1, role: role, id: id, kind: model.kind, task: model.task, version: model.version,
+        hidden: model.parameters.hidden, parameters: {w1: tensor_matrix(model.parameters.w1),
+            b1: tensor_vector(model.parameters.b1), w2: tensor_vector(model.parameters.w2), b2: model.parameters.b2},
+        residual_variance: model.parameter_uncertainty.residual_variance, training: model.training};
+}
+
+fn logistic_artifact(fit_record, role, id) {
+    let model = fit_record.model;
+    return {schema: 1, role: role, id: id, kind: model.kind, task: model.task, version: model.version,
+        parameters: {weights: tensor_vector(model.parameters.weights), intercept: model.parameters.intercept}, training: model.training};
+}
+
+fn fused_router_artifact(models, role, id) {
+    let rows = array_new(0); let intercepts = array_new(0); let index = 0;
+    while (index < array_length(models)) {
+        array_push(rows, tensor_vector(models[index].parameters.weights));
+        array_push(intercepts, models[index].parameters.intercept); index = index + 1;
+    }
+    return {schema: 1, role: role, id: id, kind: "fused_logistic_bits", version: "2.1.0",
+        parameters: {weights: rows, intercepts: intercepts}};
+}
+
+fn artifact_model(artifact) {
+    if (artifact.kind == "neural_dense") {
+        return {schema: 1, kind: artifact.kind, task: artifact.task,
+            parameters: {w1: tensor(artifact.parameters.w1), b1: tensor(artifact.parameters.b1),
+                w2: tensor(artifact.parameters.w2), b2: artifact.parameters.b2, hidden: artifact.hidden},
+            parameter_uncertainty: {residual_variance: artifact.residual_variance}, classes: [], training: artifact.training,
+            device: "cpu", compute_dtype: "f64", version: artifact.version};
+    }
+    return {schema: 1, kind: artifact.kind, task: artifact.task,
+        parameters: {weights: tensor(artifact.parameters.weights), intercept: artifact.parameters.intercept},
+        parameter_uncertainty: {method: "bernoulli_predictive_variance"}, classes: [0, 1], training: artifact.training,
+        device: "cpu", compute_dtype: "f64", version: artifact.version};
+}
+
+fn save_artifact(path, artifact) { write_json(path, artifact); return string_length(json.stringify(artifact)); }
+fn load_model(path) { return artifact_model(read_json(path)); }
+fn load_fused_router(path) {
+    let artifact = read_json(path);
+    assert(artifact.kind == "fused_logistic_bits", "invalid fused router artifact");
+    return {weights: tensor(artifact.parameters.weights), intercepts: tensor(artifact.parameters.intercepts)};
+}
+
+fn fit_dense(data, expert_count) {
+    let epochs = 20; if (expert_count >= 512) { epochs = 1; }
+    let fitted = ml.fit("logistic_binary", data, {device: "cpu", epochs: epochs, learning_rate: 0.2});
+    assert(fitted[0], "dense fit failed"); return fitted[1];
+}
+
+fn fit_expert(data) {
+    let fitted = ml.fit("logistic_binary", data, {device: "cpu", epochs: 250, learning_rate: 0.2});
+    assert(fitted[0], "expert fit failed"); return fitted[1];
+}
+
+fn fit_router_bit(data, expert_count) {
+    let epochs = 12; if (expert_count >= 128) { epochs = 1; }
+    let fitted = ml.fit("logistic_binary", data, {device: "cpu", epochs: epochs, learning_rate: 0.2});
+    assert(fitted[0], "router bit fit failed"); return fitted[1];
+}
+
+fn predict_values(model, x) { let predicted = ml.predict(model, x, {}); assert(predicted[0], "prediction failed"); return predicted[1].prediction; }
+
+fn model_parameter_count(model) {
+    if (model.kind == "neural_dense") {
+        return shape(model.parameters.w1)[0] * shape(model.parameters.w1)[1] + shape(model.parameters.b1)[0] + shape(model.parameters.w2)[0] + 1;
+    }
+    return shape(model.parameters.weights)[0] + 1;
+}
+
+fn load_router(run_dir, expert_count) {
+    let root = null;
+    if (root_bits(expert_count) > 0) { root = load_fused_router(router_root_path(run_dir, expert_count)); }
+    return {root: root, run_dir: run_dir, expert_count: expert_count};
+}
+
+fn fused_route(model, x, offset) {
+    let scores = matmul(x, transpose(model.weights)) + model.intercepts;
+    let routes = array_new(0); let row = 0;
+    while (row < shape(x)[0]) {
+        let route = 0; let bit = 0;
+        while (bit < shape(scores)[1]) {
+            if (scores[row, bit] >= 0.0) { route = route + power_of_two(bit + offset); }
+            bit = bit + 1;
+        }
+        array_push(routes, route); row = row + 1;
+    }
+    return routes;
+}
+
+fn router_bank_load(router, cache, bank, size) {
+    let found = cache_lookup(cache, bank);
+    if (found[0]) { map_set(cache, "hits", cache.hits + 1); cache_touch(cache, found[2]); return [found[1], true]; }
+    let model = load_fused_router(router_bank_path(router.run_dir, router.expert_count, bank));
+    map_set(cache, "misses", cache.misses + 1); map_set(cache, "loads", cache.loads + 1);
+    if (size > 0) {
+        let ids = [bank]; let models = [model]; let index = 0;
+        while (index < array_length(cache.ids)) {
+            if (index < size - 1) { array_push(ids, cache.ids[index]); array_push(models, cache.models[index]); }
+            index = index + 1;
+        }
+        map_set(cache, "ids", ids); map_set(cache, "models", models);
+    }
+    return [model, false];
+}
+
+fn router_one(router, cache, size, x) {
+    let bank = 0;
+    if (root_bits(router.expert_count) > 0) { bank = fused_route(router.root, x, bank_bits())[0] / power_of_two(bank_bits()); }
+    let local = fused_route(router_bank_load(router, cache, bank, size)[0], x, 0)[0];
+    let route = bank * power_of_two(bank_bits()) + local;
+    assert(route < router.expert_count, "router selected out-of-range expert"); return route;
+}
+
+fn router_routes(router, x) {
+    let cache = new_cache(); let routes = array_new(0); let row = 0;
+    while (row < shape(x)[0]) {
+        array_push(routes, router_one(router, cache, 4, tensor([tensor_row_array(x, row)])));
+        row = row + 1;
+    }
+    return routes;
+}
+
+fn random_route(index, expert_count) { return math.mod(math.idiv(index, 3) * 5 + 1, expert_count); }
+fn brier(probability, target) { let difference = probability - target; return difference * difference; }
+
+fn new_cache() { return {ids: array_new(0), models: array_new(0), hits: 0, misses: 0, loads: 0}; }
+
+fn cache_lookup(cache, expert) {
+    let index = 0;
+    while (index < array_length(cache.ids)) {
+        if (cache.ids[index] == expert) { return [true, cache.models[index], index]; }
+        index = index + 1;
+    }
+    return [false, null, -1];
+}
+
+fn cache_touch(cache, index) {
+    let ids = array_new(0); let models = array_new(0);
+    array_push(ids, cache.ids[index]); array_push(models, cache.models[index]);
+    let old = 0;
+    while (old < array_length(cache.ids)) {
+        if (old != index) { array_push(ids, cache.ids[old]); array_push(models, cache.models[old]); }
+        old = old + 1;
+    }
+    map_set(cache, "ids", ids); map_set(cache, "models", models); return null;
+}
+
+fn cache_load(run_dir, expert_count, cache, expert, size) {
+    let found = cache_lookup(cache, expert);
+    if (found[0]) { map_set(cache, "hits", cache.hits + 1); cache_touch(cache, found[2]); return [found[1], true]; }
+    let model = load_model(expert_path(run_dir, expert_count, expert));
+    map_set(cache, "misses", cache.misses + 1); map_set(cache, "loads", cache.loads + 1);
+    if (size > 0) {
+        let ids = [expert]; let models = [model]; let index = 0;
+        while (index < array_length(cache.ids)) {
+            if (index < size - 1) { array_push(ids, cache.ids[index]); array_push(models, cache.models[index]); }
+            index = index + 1;
+        }
+        map_set(cache, "ids", ids); map_set(cache, "models", models);
+    }
+    return [model, false];
+}

@@ -1,0 +1,38 @@
+import "./common.lana" as common;
+import "std/math" as math;
+
+let argv = args();
+assert(array_length(argv) == 2, "usage: generate.lana RUN_DIR EXPERT_COUNT");
+let run_dir = argv[0];
+let parsed = string_to_number(argv[1]);
+assert(parsed[0], "expert count must be numeric");
+let expert_count = parsed[1];
+let models_dir = common.model_dir(run_dir, expert_count);
+directory_create(run_dir); directory_create(common.path_join(run_dir, "models")); directory_create(models_dir);
+
+let ds = common.source_dataset(expert_count);
+let first = force(ds, 0);
+let validation = force(ds, common.validation_start(expert_count));
+let test = force(ds, common.test_start(expert_count));
+assert(array_length(first.x) == common.feature_count(), "feature count");
+assert(first.regime == 0, "first regime");
+assert(validation.regime == 0, "validation boundary");
+assert(test.regime == 0, "test boundary");
+assert(math.mod(common.test_rows(), expert_count) == 0, "test sample must cover every regime equally");
+
+let entries = array_new(0);
+let expert = 0;
+while (expert < expert_count) {
+    array_push(entries, {id: expert, path: common.expert_path(run_dir, expert_count, expert)});
+    expert = expert + 1;
+}
+common.write_json(common.index_path(run_dir, expert_count), {schema: 1, experts: entries});
+let manifest = {schema: 2, expert_count: expert_count, data_seed: common.data_seed(),
+    total_rows: common.total_rows(), train_rows: common.train_rows(expert_count),
+    validation_rows: common.validation_rows(expert_count), test_start: common.test_start(expert_count),
+    test_rows: common.test_rows(), train_per_regime: common.train_per_regime(),
+    validation_per_regime: common.validation_per_regime(), test_per_regime: common.test_rows() / expert_count,
+    features: common.feature_count(), code_features: common.code_features(), signal_features: common.signal_features(),
+    target: "deterministic regime-specific signal threshold with unique threshold", lazy_source: "common.source_dataset(expert_count)"};
+common.write_json(common.path_join(run_dir, string_concat("manifest-", string_concat(number_to_string(expert_count), ".json"))), manifest);
+print(json_stringify(manifest));

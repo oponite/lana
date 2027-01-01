@@ -1,0 +1,29 @@
+import "./common.lana" as common;
+
+let argv = args();
+assert(array_length(argv) == 3, "usage: train_router.lana RUN_DIR EXPERT_COUNT ROOT_BIT|BANK_ID");
+let count_result = string_to_number(argv[1]); assert(count_result[0], "expert count must be numeric");
+let run_dir = argv[0]; let expert_count = count_result[1]; let target = argv[2];
+directory_create(common.model_dir(run_dir, expert_count));
+let train = common.materialize_train(expert_count);
+let models = array_new(0);
+if (target == "root") {
+    assert(false, "root requires a bit id");
+} else {
+    let bank_result = string_to_number(target); assert(bank_result[0], "bank must be numeric"); let bank = bank_result[1];
+    if (bank < 0) {
+        let bit = -bank - 1; assert(bit < common.root_bits(expert_count), "root bit out of range");
+        let fitted = common.fit_router_bit(common.router_bit_data(train, common.bank_bits() + bit), expert_count);
+        let bytes = common.save_artifact(common.router_root_bit_path(run_dir, expert_count, bit), common.logistic_artifact(fitted, "router_root_bit", bit));
+        print(json_stringify({role: "router_root_bit", expert_count: expert_count, bit: bit, parameters: common.model_parameter_count(fitted.model), payload_bytes: bytes}));
+    } else {
+        assert(bank < common.bank_count(expert_count), "bank out of range");
+        let bit = 0;
+        while (bit < common.bank_bits()) {
+            let fitted = common.fit_router_bit(common.bank_router_bit_data(train, bank, bit), expert_count);
+            array_push(models, fitted.model); bit = bit + 1;
+        }
+        let bytes = common.save_artifact(common.router_bank_path(run_dir, expert_count, bank), common.fused_router_artifact(models, "router_bank", bank));
+        print(json_stringify({role: "router_bank", expert_count: expert_count, bank: bank, parameters: common.bank_bits() * 17, payload_bytes: bytes}));
+    }
+}

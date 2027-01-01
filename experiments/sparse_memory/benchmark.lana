@@ -1,0 +1,128 @@
+import "std/datetime" as datetime;
+import "std/math" as math;
+import "./common.lana" as common;
+
+let argv = args();
+assert(array_length(argv) == 6, "usage: benchmark.lana RUN_DIR EXPERT_COUNT MODE CACHE PHASE OUTPUT");
+let count_result = string_to_number(argv[1]); let cache_result = string_to_number(argv[3]);
+assert(count_result[0], "expert count must be numeric"); assert(cache_result[0], "cache must be numeric");
+let run_dir = argv[0]; let expert_count = count_result[1]; let mode = argv[2]; let cache_size = cache_result[1];
+let phase = argv[4]; let output = argv[5];
+
+fn probe(expert_count, regime) {
+    let ds = common.source_dataset(expert_count);
+    return force(ds, common.test_start(expert_count) + regime);
+}
+
+fn signal_input(row) {
+    let values = array_new(0); let feature = 0;
+    while (feature < common.signal_features()) { array_push(values, row.x[common.code_features() + feature]); feature = feature + 1; }
+    return tensor([values]);
+}
+
+fn full_input(row) { return tensor([row.x]); }
+
+fn phase_count(expert_count, phase, mode) {
+    if (phase == "cold") {
+        if (expert_count < 64) { return expert_count; }
+        return 64;
+    }
+    if (mode == "all") { return 32; }
+    return 96;
+}
+
+fn route_one(router, router_cache, row) {
+    return common.router_one(router, router_cache, 4, full_input(row));
+}
+
+fn sparse_one(run_dir, expert_count, mode, router, router_cache, cache, cache_size, row, index) {
+    let routed_at = datetime.now();
+    let expert = row.regime;
+    if (mode == "learned") { expert = route_one(router, router_cache, row); }
+    if (mode == "random") { expert = common.random_route(common.test_start(expert_count) + index, expert_count); }
+    let routed_seconds = datetime.now() - routed_at;
+    let loaded_at = datetime.now();
+    let loaded = common.cache_load(run_dir, expert_count, cache, expert, cache_size);
+    let load_seconds = datetime.now() - loaded_at;
+    let predicted = common.predict_values(loaded[0], signal_input(row));
+    return {router_seconds: routed_seconds, load_seconds: load_seconds, loaded: loaded[1], prediction: predicted[0]};
+}
+
+fn warm_route(index, expert_count) {
+    let hot = 4; if (expert_count < hot) { hot = expert_count; }
+    return math.mod(math.idiv(index, 2), hot);
+}
+
+let count = phase_count(expert_count, phase, mode);
+let router_seconds = 0.0; let load_seconds = 0.0; let correct = 0;
+let cache = common.new_cache();
+let router_cache = common.new_cache();
+let router = array_new(0);
+let index_bytes = 0;
+let needs_router = false;
+if (mode == "learned") { needs_router = true; }
+if (mode == "router") { needs_router = true; }
+if (needs_router) {
+    let index_artifact = common.read_json(common.index_path(run_dir, expert_count));
+    index_bytes = string_length(json_stringify(index_artifact));
+    router = common.load_router(run_dir, expert_count);
+}
+if (phase != "cold") {
+    let sparse_mode = false;
+    if (mode == "learned") { sparse_mode = true; }
+    if (mode == "random") { sparse_mode = true; }
+    if (mode == "perfect") { sparse_mode = true; }
+    if (sparse_mode) {
+        let prime = 0;
+        while (prime < 4) { let row = probe(expert_count, warm_route(prime, expert_count)); sparse_one(run_dir, expert_count, mode, router, router_cache, cache, cache_size, row, prime); prime = prime + 1; }
+        map_set(cache, "hits", 0); map_set(cache, "misses", 0); map_set(cache, "loads", 0);
+    }
+}
+let dense = null;
+if (mode == "dense") { dense = common.load_model(common.dense_path(run_dir, expert_count)); }
+let all_models = array_new(0);
+if (mode == "all") {
+    let expert = 0;
+    while (expert < expert_count) { array_push(all_models, common.load_model(common.expert_path(run_dir, expert_count, expert))); expert = expert + 1; }
+}
+let started = datetime.now();
+let index = 0;
+while (index < count) {
+    let regime = index;
+    if (phase != "cold") { regime = warm_route(index, expert_count); }
+    let row = probe(expert_count, regime);
+    if (mode == "dense") {
+        let predicted = common.predict_values(dense, full_input(row))[0]; let label = 0.0;
+        if (predicted >= 0.5) { label = 1.0; } if (label == row.y) { correct = correct + 1; }
+    }
+    if (mode == "router") {
+        let routed_at = datetime.now(); let routed = route_one(router, router_cache, row);
+        router_seconds = router_seconds + (datetime.now() - routed_at);
+    }
+    let sparse_mode = false;
+    if (mode == "learned") { sparse_mode = true; }
+    if (mode == "random") { sparse_mode = true; }
+    if (mode == "perfect") { sparse_mode = true; }
+    if (sparse_mode) {
+        let result = sparse_one(run_dir, expert_count, mode, router, router_cache, cache, cache_size, row, index);
+        router_seconds = router_seconds + result.router_seconds; load_seconds = load_seconds + result.load_seconds;
+        let label = 0.0; if (result.prediction >= 0.5) { label = 1.0; } if (label == row.y) { correct = correct + 1; }
+    }
+    if (mode == "all") {
+        let total = 0.0; let expert = 0;
+        while (expert < expert_count) { total = total + common.predict_values(all_models[expert], signal_input(row))[0]; expert = expert + 1; }
+        let label = 0.0; if (total / expert_count >= 0.5) { label = 1.0; } if (label == row.y) { correct = correct + 1; }
+    }
+    index = index + 1;
+}
+let seconds = datetime.now() - started;
+let router_latency = 0.0; if (count > 0) { router_latency = router_seconds / count * 1000000000.0; }
+let load_latency = 0.0; if (cache.loads > 0) { load_latency = load_seconds / cache.loads * 1000000000.0; }
+let latency = seconds / count * 1000000000.0;
+let hit_rate = 0.0; if (count > 0) { hit_rate = cache.hits / count; }
+common.write_json(output, {expert_count: expert_count, mode: mode, cache_size: cache_size, phase: phase,
+    timed_predictions: count, correct: correct, total_latency_ns: latency, throughput: count / seconds,
+    router_latency_ns: router_latency, expert_load_latency_ns: load_latency, index_bytes: index_bytes,
+    cache_hits: cache.hits, cache_misses: cache.misses, cache_loads: cache.loads, cache_hit_rate: hit_rate,
+    cache_miss_rate: cache.misses / count});
+print(json_stringify({expert_count: expert_count, mode: mode, phase: phase, timed_predictions: count, total_latency_ns: latency}));

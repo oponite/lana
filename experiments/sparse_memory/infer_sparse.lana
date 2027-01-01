@@ -1,0 +1,93 @@
+import "./common.lana" as common;
+
+let argv = args();
+assert(array_length(argv) == 7, "usage: infer_sparse.lana RUN_DIR EXPERT_COUNT MODE CACHE OFFSET COUNT OUTPUT");
+let count_result = string_to_number(argv[1]); let cache_result = string_to_number(argv[3]);
+let offset_result = string_to_number(argv[4]); let rows_result = string_to_number(argv[5]);
+assert(count_result[0], "expert count must be numeric"); assert(cache_result[0], "cache must be numeric");
+assert(offset_result[0], "offset must be numeric"); assert(rows_result[0], "rows must be numeric");
+let run_dir = argv[0]; let expert_count = count_result[1]; let mode = argv[2]; let cache_size = cache_result[1];
+let offset = offset_result[1]; let rows = rows_result[1]; let output = argv[6];
+
+fn empty_groups(count) {
+    let groups = array_new(0); let index = 0;
+    while (index < count) { array_push(groups, array_new(0)); index = index + 1; }
+    return groups;
+}
+
+fn empty_confusion(count) {
+    let values = array_new(0); let row = 0;
+    while (row < count) {
+        let line = array_new(0); let column = 0;
+        while (column < count) { array_push(line, 0); column = column + 1; }
+        array_push(values, line); row = row + 1;
+    }
+    return values;
+}
+
+let data = common.materialize_test(expert_count, offset, rows);
+let signals = common.signal_data(data);
+let router = array_new(0);
+let routes = array_new(0);
+if (mode == "learned") { router = common.load_router(run_dir, expert_count); routes = common.router_routes(router, data.x); }
+
+let groups = empty_groups(expert_count);
+let positions = empty_groups(expert_count);
+let confusion = [];
+if (expert_count == 8) { confusion = empty_confusion(expert_count); }
+let router_correct = 0; let router_total = 0; let index = 0;
+while (index < rows) {
+    let route = 0;
+    if (mode == "learned") { route = routes[index]; }
+    if (mode == "random") { route = common.random_route(common.test_start(expert_count) + offset + index, expert_count); }
+    if (mode == "perfect") { route = data.regimes[index]; }
+    if (mode != "all") {
+        if (route == data.regimes[index]) { router_correct = router_correct + 1; }
+        router_total = router_total + 1;
+        let group = groups[route]; let group_positions = positions[route];
+        array_push(group, common.tensor_row_array(signals.x, index)); array_push(group_positions, index);
+        if (expert_count == 8) { let line = confusion[data.regimes[index]]; line[route] = line[route] + 1; }
+    }
+    index = index + 1;
+}
+
+let correct = 0; let brier_sum = 0.0;
+if (mode == "all") {
+    let sums = array_new(0); index = 0;
+    while (index < rows) { array_push(sums, 0.0); index = index + 1; }
+    let expert = 0;
+    while (expert < expert_count) {
+        let predictions = common.predict_values(common.load_model(common.expert_path(run_dir, expert_count, expert)), signals.x);
+        index = 0;
+        while (index < rows) { sums[index] = sums[index] + predictions[index]; index = index + 1; }
+        expert = expert + 1;
+    }
+    index = 0;
+    while (index < rows) {
+        let probability = sums[index] / expert_count; let label = 0.0;
+        if (probability >= 0.5) { label = 1.0; }
+        if (label == data.y[index]) { correct = correct + 1; }
+        brier_sum = brier_sum + common.brier(probability, data.y[index]); index = index + 1;
+    }
+} else {
+    let cache = common.new_cache(); let expert = 0;
+    while (expert < expert_count) {
+        if (array_length(positions[expert]) > 0) {
+            let loaded = common.cache_load(run_dir, expert_count, cache, expert, cache_size);
+            let predictions = common.predict_values(loaded[0], tensor(groups[expert]));
+            let position = 0;
+            while (position < array_length(positions[expert])) {
+                let original = positions[expert][position]; let label = 0.0;
+                if (predictions[position] >= 0.5) { label = 1.0; }
+                if (label == data.y[original]) { correct = correct + 1; }
+                brier_sum = brier_sum + common.brier(predictions[position], data.y[original]); position = position + 1;
+            }
+        }
+        expert = expert + 1;
+    }
+}
+
+common.write_json(output, {mode: mode, cache_size: cache_size, offset: offset, rows: rows, correct: correct,
+    brier_sum: brier_sum, router_correct: router_correct, router_total: router_total,
+    confusion: confusion, evaluation: "batched_by_selected_expert"});
+print(json_stringify({mode: mode, offset: offset, rows: rows, correct: correct}));

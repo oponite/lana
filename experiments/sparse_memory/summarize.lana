@@ -1,0 +1,173 @@
+import "./common.lana" as common;
+import "std/string" as string;
+
+let argv = args();
+assert(array_length(argv) == 1, "usage: summarize.lana RUN_DIR");
+let run_dir = argv[0];
+
+fn completed_path(run_dir, count) { return common.path_join(run_dir, string_concat("completed-", number_to_string(count))); }
+fn quality_path(run_dir, count, mode, offset) { return common.path_join(common.quality_dir(run_dir, count, mode), string_concat("test-", string_concat(number_to_string(offset), ".json"))); }
+fn metric_path(run_dir, count, name, phase, extension) { return common.path_join(common.benchmark_dir(run_dir, count), string_concat(string_concat(string_concat(name, "-"), phase), extension)); }
+fn maximum(left, right) { if (left > right) { return left; } return right; }
+
+fn aggregate_quality(run_dir, count, mode) {
+    let correct = 0; let brier_sum = 0.0; let router_correct = 0; let router_total = 0; let rows = 0; let offset = 0;
+    while (offset < common.test_rows()) {
+        let record = common.read_json(quality_path(run_dir, count, mode, offset));
+        correct = correct + record.correct; brier_sum = brier_sum + record.brier_sum;
+        router_correct = router_correct + record.router_correct; router_total = router_total + record.router_total;
+        rows = rows + record.rows; offset = offset + common.quality_chunk();
+    }
+    let router_accuracy = 0.0; if (router_total > 0) { router_accuracy = router_correct / router_total; }
+    return {accuracy: correct / rows, brier_loss: brier_sum / rows, rows: rows, router_accuracy: router_accuracy};
+}
+
+fn file_bytes(path) { return string_length(read_text(path)); }
+
+fn router_parameters(run_dir, count) {
+    return (common.root_bits(count) + common.bank_count(count) * common.bank_bits()) * 17;
+}
+
+fn router_storage(run_dir, count) {
+    let total = 0;
+    if (common.root_bits(count) > 0) { total = total + file_bytes(common.router_root_path(run_dir, count)); }
+    let bank = 0;
+    while (bank < common.bank_count(count)) { total = total + file_bytes(common.router_bank_path(run_dir, count, bank)); bank = bank + 1; }
+    return total;
+}
+
+fn expert_storage(run_dir, count) {
+    let total = 0; let expert = 0;
+    while (expert < count) { total = total + file_bytes(common.expert_path(run_dir, count, expert)); expert = expert + 1; }
+    return total;
+}
+
+fn metric(run_dir, count, name, phase) {
+    let record = common.read_json(metric_path(run_dir, count, name, phase, ".json"));
+    let rss_text = string.trim(read_text(metric_path(run_dir, count, name, phase, ".rss")));
+    let rss = string_to_number(rss_text); assert(rss[0], "RSS must be numeric");
+    record["peak_rss_mib"] = rss[1];
+    return record;
+}
+
+fn configuration(run_dir, count, name, mode, cache, active, total, stored) {
+    let quality = aggregate_quality(run_dir, count, mode);
+    let cold = metric(run_dir, count, name, "cold"); let warm = metric(run_dir, count, name, "warm");
+    let throughput = metric(run_dir, count, name, "throughput"); let baseline = metric(run_dir, count, "baseline", "warm");
+    let peak = maximum(cold.peak_rss_mib, warm.peak_rss_mib);
+    let routing_fraction = 0.0; if (warm.total_latency_ns > 0) { routing_fraction = warm.router_latency_ns / warm.total_latency_ns; }
+    return {config: name, experts: count, cache_size: cache, accuracy: quality.accuracy, brier_loss: quality.brier_loss,
+        quality_rows: quality.rows, router_accuracy: quality.router_accuracy, total_parameters: total, active_parameters: active,
+        stored_bytes: stored, peak_rss_mib: peak, warm_rss_mib: warm.peak_rss_mib,
+        baseline_rss_mib: baseline.peak_rss_mib, model_incremental_rss_mib: peak - baseline.peak_rss_mib,
+        cold_latency_ns: cold.total_latency_ns, warm_latency_ns: warm.total_latency_ns,
+        predictions_per_second: throughput.throughput, router_latency_ns: warm.router_latency_ns,
+        expert_load_latency_ns: cold.expert_load_latency_ns, cache_hit_rate: warm.cache_hit_rate,
+        cache_miss_rate: warm.cache_miss_rate, routing_fraction: routing_fraction};
+}
+
+fn line(row) {
+    let value = string_concat("| ", row.config);
+    value = string_concat(value, string_concat(" | ", number_to_string(row.experts)));
+    value = string_concat(value, string_concat(" | ", number_to_string(row.accuracy)));
+    value = string_concat(value, string_concat(" | ", number_to_string(row.total_parameters)));
+    value = string_concat(value, string_concat(" | ", number_to_string(row.active_parameters)));
+    value = string_concat(value, string_concat(" | ", number_to_string(row.peak_rss_mib)));
+    value = string_concat(value, string_concat(" | ", number_to_string(row.warm_latency_ns)));
+    value = string_concat(value, string_concat(" | ", number_to_string(row.cold_latency_ns)));
+    value = string_concat(value, string_concat(" | ", number_to_string(row.cache_hit_rate)));
+    return string_concat(value, " |\n");
+}
+
+let counts = [8, 32, 128, 512, 2048];
+let scaling = array_new(0); let stage1 = array_new(0); let cache_variants = array_new(0); let count_index = 0;
+while (count_index < array_length(counts)) {
+    let count = counts[count_index];
+    if (path_exists(completed_path(run_dir, count))) {
+        let dense_model = common.load_model(common.dense_path(run_dir, count));
+        let expert_model = common.load_model(common.expert_path(run_dir, count, 0));
+        let dense_parameters = common.model_parameter_count(dense_model); let expert_parameters = common.model_parameter_count(expert_model);
+        let router_parameters_value = router_parameters(run_dir, count);
+        let active_router_parameters = (common.root_bits(count) + common.bank_bits()) * 17;
+        let dense_storage = file_bytes(common.dense_path(run_dir, count));
+        let sparse_storage = file_bytes(common.index_path(run_dir, count)) + router_storage(run_dir, count) + expert_storage(run_dir, count);
+        let dense = configuration(run_dir, count, "Dense", "dense", 0, dense_parameters, dense_parameters, dense_storage);
+        let sparse = configuration(run_dir, count, "Sparse-4", "learned", 4, active_router_parameters + expert_parameters,
+            router_parameters_value + expert_parameters * count, sparse_storage);
+        let sparse0 = configuration(run_dir, count, "Sparse-0", "learned", 0, active_router_parameters + expert_parameters,
+            router_parameters_value + expert_parameters * count, sparse_storage);
+        let sparse1 = configuration(run_dir, count, "Sparse-1", "learned", 1, active_router_parameters + expert_parameters,
+            router_parameters_value + expert_parameters * count, sparse_storage);
+        array_push(cache_variants, sparse0); array_push(cache_variants, sparse1); array_push(cache_variants, sparse);
+        sparse["capacity_ratio"] = sparse.total_parameters / dense.total_parameters;
+        sparse["activation_ratio"] = sparse.active_parameters / sparse.total_parameters;
+        sparse["memory_ratio"] = sparse.peak_rss_mib / dense.peak_rss_mib;
+        sparse["speed_ratio"] = dense.warm_latency_ns / sparse.warm_latency_ns;
+        array_push(scaling, {dense: dense, sparse: sparse});
+        if (count == 8) {
+            array_push(stage1, dense); array_push(stage1, sparse);
+            array_push(stage1, configuration(run_dir, count, "Random-4", "random", 4, expert_parameters,
+                router_parameters_value + expert_parameters * count, sparse_storage));
+            array_push(stage1, configuration(run_dir, count, "Perfect-4", "perfect", 4, expert_parameters,
+                router_parameters_value + expert_parameters * count, sparse_storage));
+            array_push(stage1, configuration(run_dir, count, "All-expert", "all", 0, expert_parameters * count,
+                router_parameters_value + expert_parameters * count, sparse_storage));
+        }
+    }
+    count_index = count_index + 1;
+}
+
+let conclusion = "REJECTED";
+if (array_length(scaling) > 0) {
+    let last = scaling[array_length(scaling) - 1].sparse;
+    let qualifies = false;
+    if (last.capacity_ratio >= 10) {
+        if (last.accuracy >= scaling[array_length(scaling) - 1].dense.accuracy - 0.01) {
+            if (last.memory_ratio < 2) {
+                if (last.speed_ratio > 0.5) { qualifies = true; }
+            }
+        }
+    }
+    if (qualifies) { conclusion = "SUPPORTED"; }
+    else { conclusion = "PROMISING"; }
+}
+let markdown = "# Sparse memory scaling experiment\n\n## Stage 1: exact 8,192-row comparison\n\n| config | experts | accuracy | total params | active params | peak RSS MiB | warm ns | cold ns | cache hit rate |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+let row = 0; while (row < array_length(stage1)) { markdown = string_concat(markdown, line(stage1[row])); row = row + 1; }
+markdown = string_concat(markdown, "\n## Scaling\n\n| experts | total params | active params | accuracy | peak RSS MiB | warm latency ns | cold latency ns | cache hit rate |\n|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+row = 0;
+while (row < array_length(scaling)) {
+    let sparse = scaling[row].sparse;
+    let value = string_concat("| ", number_to_string(sparse.experts));
+    value = string_concat(value, string_concat(" | ", number_to_string(sparse.total_parameters)));
+    value = string_concat(value, string_concat(" | ", number_to_string(sparse.active_parameters)));
+    value = string_concat(value, string_concat(" | ", number_to_string(sparse.accuracy)));
+    value = string_concat(value, string_concat(" | ", number_to_string(sparse.peak_rss_mib)));
+    value = string_concat(value, string_concat(" | ", number_to_string(sparse.warm_latency_ns)));
+    value = string_concat(value, string_concat(" | ", number_to_string(sparse.cold_latency_ns)));
+    markdown = string_concat(markdown, string_concat(value, string_concat(" | ", string_concat(number_to_string(sparse.cache_hit_rate), " |\n"))));
+    row = row + 1;
+}
+markdown = string_concat(markdown, "\n## Cache configurations\n\n| config | experts | cache | accuracy | peak RSS MiB | warm ns | cold ns | hit rate |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
+row = 0;
+while (row < array_length(cache_variants)) {
+    let value = cache_variants[row];
+    let text = string_concat("| ", value.config);
+    text = string_concat(text, string_concat(" | ", number_to_string(value.experts)));
+    text = string_concat(text, string_concat(" | ", number_to_string(value.cache_size)));
+    text = string_concat(text, string_concat(" | ", number_to_string(value.accuracy)));
+    text = string_concat(text, string_concat(" | ", number_to_string(value.peak_rss_mib)));
+    text = string_concat(text, string_concat(" | ", number_to_string(value.warm_latency_ns)));
+    text = string_concat(text, string_concat(" | ", number_to_string(value.cold_latency_ns)));
+    text = string_concat(text, string_concat(" | ", string_concat(number_to_string(value.cache_hit_rate), " |\n")));
+    markdown = string_concat(markdown, text);
+    row = row + 1;
+}
+if (array_length(stage1) >= 4) {
+    let learned = stage1[1]; let perfect = stage1[3];
+    if (perfect.accuracy < learned.accuracy) {
+        markdown = string_concat(markdown, "\nPerfect routing was lower than learned routing. Inspect the saved 8-regime confusion matrices and per-chunk records before interpreting router quality.\n");
+    }
+}
+markdown = string_concat(markdown, string_concat("\n## Conclusion\n\n", conclusion)); markdown = string_concat(markdown, "\n");
+common.write_json(common.path_join(run_dir, "summary.json"), {conclusion: conclusion, stage1: stage1, cache_variants: cache_variants, scaling: scaling});
+write_text_atomic(common.path_join(run_dir, "summary.md"), markdown); print(markdown);

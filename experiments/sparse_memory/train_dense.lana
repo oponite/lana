@@ -1,0 +1,10 @@
+import "./common.lana" as common;
+
+let argv = args();
+assert(array_length(argv) == 2, "usage: train_dense.lana RUN_DIR EXPERT_COUNT");
+let parsed = string_to_number(argv[1]); assert(parsed[0], "expert count must be numeric");
+let run_dir = argv[0]; let expert_count = parsed[1];
+directory_create(common.model_dir(run_dir, expert_count));
+let fitted = common.fit_dense(common.materialize_train(expert_count), expert_count);
+let bytes = common.save_artifact(common.dense_path(run_dir, expert_count), common.logistic_artifact(fitted, "dense", 0));
+print(json_stringify({role: "dense", expert_count: expert_count, parameters: common.model_parameter_count(fitted.model), payload_bytes: bytes}));

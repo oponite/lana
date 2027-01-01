@@ -25,6 +25,8 @@ archive
 TODO.md
 REQUIREMENTS.md
 ghost_*/
+!experiments/ghost_paradigm/
+!experiments/ghost_paradigm/**
 .cache/
 .env
 .claude/settings.local.json

@@ -1,0 +1,53 @@
+{
+  "benchmark_version": "ghost-paradigm-1",
+  "alpha": 0.05,
+  "seeds": [2109014, 2109015, 2109016],
+  "task_instances_per_seed": 5,
+  "confidence_method": "paired_student_t_over_seed_aggregates",
+  "t_critical_df_2": 4.303,
+  "quality_tolerance_percentage_points": 1.0,
+  "scaling": {
+    "capacity_growth_over_active_growth_min": 4.0,
+    "capacity_growth_over_resident_growth_min": 4.0
+  },
+  "distractors": {
+    "quality_loss_max_percentage_points": 1.0,
+    "latency_growth_max_ratio": 2.0,
+    "minimum_final_distractor_multiplier": 1024.0
+  },
+  "transfer": {
+    "examples_savings_min_fraction": 0.25,
+    "minimum_reached_pairs": 12,
+    "minimum_reached_pairs_per_seed": 4
+  },
+  "composition": {
+    "advantage_over_best_non_compositional_control_min_percentage_points": 10.0
+  },
+  "continual": {
+    "changed_domain_gain_min_percentage_points": 10.0,
+    "unchanged_domain_forgetting_max_percentage_points": 1.0
+  },
+  "adaptive": {
+    "quality_loss_max_percentage_points": 1.0,
+    "average_active_compute_max_fraction_of_always_expensive": 0.60
+  },
+  "gate5": {
+    "related_memory_savings_min_fraction": 0.25,
+    "unrelated_memory_savings_max_fraction": 0.05,
+    "relatedness_effect_min_percentage_points": 20.0
+  },
+  "matched_advantage": {
+    "quality_difference_max_percentage_points": 1.0,
+    "resident_state_difference_max_fraction": 0.10,
+    "p95_latency_difference_max_fraction": 0.10,
+    "vm_instruction_difference_max_fraction": 0.10,
+    "examples_to_target_savings_min_fraction": 0.25,
+    "novel_task_success_gain_min_percentage_points": 10.0,
+    "capacity_multiplier_for_capacity_claim": 2.0
+  },
+  "model_size_stress": {
+    "unit_count": 128,
+    "selected_units": 5,
+    "neural_hidden_widths": [4, 16, 64]
+  }
+}
