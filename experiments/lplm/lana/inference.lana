@@ -1,0 +1,51 @@
+import "./graph.lana" as graph;
+// Declared domain rule: GIVE(agent, recipient, theme) entails receipt of
+// theme by recipient in that event, not reading, ownership, or any later event.
+fn derive(g) {
+    let matches = graph.match(g, "GIVE", [[1, "giver"], [2, "receiver"], [3, "item"]]);
+    let conclusions = []; let i = 0;
+    while (i < array_length(matches)) {
+        let m = matches[i]; let s = graph.substitute(m.bindings, ["receiver", "item"]);
+        array_push(conclusions, {predicate: "RECEIVED", arguments: s.values, status: "entailed", rule: "give_receipt_v1", support: m.support, event: m.event});
+        i = i + 1;
+    }
+    return conclusions;
+}
+fn query(g, predicate) {
+    if (g.status != "ok") { return {status: "unsupported", conclusions: []}; }
+    if (predicate != "RECEIVED") { return {status: "unsupported", conclusions: []}; }
+    let result = derive(g); let status = "entailed";
+    if (array_length(result) == 0) { status = "missing"; }
+    let unresolved = []; let i = 0;
+    while (i < array_length(g.events)) {
+        let e = g.events[i];
+        if (g.nodes[e][1] == "GIVE") {
+            let role = 1;
+            while (role <= 3) {
+                let b = graph.binding(g, e, role);
+                if (b.status != "ok") {
+                    array_push(unresolved, {event: e, role: role, status: b.status});
+                    if (b.status == "ambiguous") { status = "ambiguous"; }
+                }
+                role = role + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if (array_length(unresolved) > 0) { if (status == "entailed") { status = "partial"; } }
+    return {status: status, conclusions: result, unresolved: unresolved};
+}
+fn context(g) {
+    if (g.status != "ok") { return {status: "unsupported"}; }
+    let e = g.events[array_length(g.events)-1]; let p = g.nodes[e][1];
+    if (p != "GIVE") { if (p != "SHOW") { if (p != "TAKE") { if (p != "SLEEP") { if (p != "RAIN") { return {status: "unsupported"}; } } } } }
+    let actor_role = 1; if (p == "GIVE") { actor_role = 2; } if (p == "SHOW") { actor_role = 2; }
+    let actor = graph.binding(g, e, actor_role); let theme = graph.binding(g, e, 3); let prop = graph.binding(g, e, 4);
+    let status = "ok";
+    if (actor.status != "ok") { if (p != "RAIN") { status = actor.status; } }
+    if (theme.status != "ok") { if (p != "RAIN") { if (p != "SLEEP") { status = theme.status; } } }
+    if (prop.status == "ambiguous") { status = "ambiguous"; }
+    let special = "plain"; if (prop.value == "red") { special = "red"; }
+    let key = string_concat(p, string_concat(":", special));
+    return {status: status, key: key, actor: actor.value, theme: theme.value, support: [actor.support, theme.support, prop.support], event: e};
+}

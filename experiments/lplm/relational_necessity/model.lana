@@ -1,0 +1,82 @@
+import "../lana/parser.lana" as parser;
+import "../lana/graph.lana" as graph;
+import "../lana/trainer.lana" as trainer;
+import "../lana/inference.lana" as inference;
+import "../lana/generator.lana" as generator;
+import "../../../integrations/lana/bridge.lana" as bridge;
+fn input_graph(row, oracle, lexicon) {
+    if (oracle) { graph.check_graph(row.graph); return row.graph; }
+    return parser.parse(row.text, lexicon);
+}
+fn corrupt(g, flips) {
+    let i = 0;
+    while (i < array_length(g.edges)) {
+        let edge = g.edges[i]; let j = 0;
+        while (j < array_length(g.events)) {
+            if (edge[0] == g.events[j]) { if (flips[j]) {
+                if (edge[1] == 1) { edge[1] = 2; } else { if (edge[1] == 2) { edge[1] = 1; } }
+            } }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return g;
+}
+fn predict(model, g) {
+    let ctx = inference.context(g);
+    if (ctx.status != "ok") { return {status: ctx.status}; }
+    let probabilities = trainer.probabilities(model, ctx.key); let best = 0; let i = 1;
+    while (i < 10) { if (probabilities[i] > probabilities[best]) { best = i; } i = i + 1; }
+    return {status: "predicted", label: best, probabilities: probabilities,
+        actor: ctx.actor, theme: ctx.theme, support: ctx.support,
+        derived: inference.derive(g), context: ctx,
+        sentence: generator.sentence(best, ctx.actor, ctx.theme)};
+}
+// A bounded typed GIVE join answers an explicitly requested event-path query.
+// It does not assert ownership, reading, or a future event.
+fn query(g, start, theme, depth) {
+    if (g.status != "ok") { return {status: "unsupported", answer: "", trace: []}; }
+    let matches = graph.match(g, "GIVE", [[1,"giver"],[2,"receiver"],[3,"item"]]);
+    let current = start; let trace = []; let hop = 0; let used = map_new();
+    while (hop < depth) {
+        let found = []; let i = 0;
+        while (i < array_length(matches)) {
+            let m = matches[i];
+            if (m.bindings.giver == current) { if (m.bindings.item == theme) {
+                if (!map_has(used, number_to_string(m.event))) { array_push(found, m); }
+            } }
+            i = i + 1;
+        }
+        if (array_length(found) == 0) { return {status: "missing", answer: "", trace: trace}; }
+        if (array_length(found) != 1) { return {status: "ambiguous", answer: "", trace: trace}; }
+        let m = found[0]; array_push(trace, m); map_set(used, number_to_string(m.event), true);
+        current = m.bindings.receiver; hop = hop + 1;
+    }
+    return {status: "answered", answer: current, trace: trace};
+}
+fn execute(request) {
+    if (request.op == "train") {
+        let model = trainer.fresh(); let i = 0;
+        while (i < array_length(request.rows)) {
+            let row = request.rows[i]; let g = input_graph(row, request.oracle, request.lexicon);
+            if (request.ablate) { g = corrupt(g, row.flips); }
+            trainer.update(model, g, row.label); i = i + 1;
+        }
+        return model;
+    }
+    if (request.op == "predict") { trainer.validate(request.model); }
+    let output = []; let i = 0;
+    while (i < array_length(request.rows)) {
+        let row = request.rows[i]; let g = input_graph(row, request.oracle, request.lexicon);
+        if (request.ablate) { g = corrupt(g, row.flips); }
+        if (request.op == "predict") { array_push(output, predict(request.model, g)); }
+        else { if (request.op == "parse") { array_push(output, g); }
+        else { assert(request.op == "query", "unknown operation");
+            assert(row.depth >= 1, "invalid depth"); assert(row.depth <= 8, "invalid depth");
+            array_push(output, query(g, row.start, row.theme, row.depth));
+        } }
+        i = i + 1;
+    }
+    return output;
+}
+let request = bridge.read_request(); bridge.write_response(execute(request));

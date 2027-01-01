@@ -1,0 +1,5491 @@
+{
+  "metrics": [
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "validation",
+      "n": 4096,
+      "exact_accuracy": 0.48583984375,
+      "binding_accuracy": 0.48583984375,
+      "nll": 12.098583621412795,
+      "pairs": 2048,
+      "pair_exact_accuracy": 0.24560546875,
+      "correct_participant_change": 0.24560546875,
+      "unchanged_prediction_rate": 0.48046875,
+      "swap_0_accuracy": 0.48779296875,
+      "swap_1_accuracy": 0.48388671875
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "role",
+      "n": 4096,
+      "exact_accuracy": 0.507568359375,
+      "binding_accuracy": 0.507568359375,
+      "nll": 11.587480208808184,
+      "pairs": 2048,
+      "pair_exact_accuracy": 0.2529296875,
+      "correct_participant_change": 0.2529296875,
+      "unchanged_prediction_rate": 0.50927734375,
+      "swap_0_accuracy": 0.50634765625,
+      "swap_1_accuracy": 0.5087890625
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "compositional",
+      "n": 3072,
+      "exact_accuracy": 0.5026041666666666,
+      "binding_accuracy": 0.5026041666666666,
+      "nll": 11.704249153260923,
+      "pairs": 1536,
+      "pair_exact_accuracy": 0.2513020833333333,
+      "correct_participant_change": 0.2513020833333333,
+      "unchanged_prediction_rate": 0.5026041666666666,
+      "swap_0_accuracy": 0.4947916666666667,
+      "swap_1_accuracy": 0.5104166666666666
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "surface_probe",
+      "n": 32,
+      "exact_accuracy": 0.0,
+      "binding_accuracy": 0.0,
+      "nll": 23.526626217852947,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_1",
+      "n": 256,
+      "exact_accuracy": 0.15234375,
+      "binding_accuracy": 0.15234375,
+      "nll": 19.943159594647586,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_2",
+      "n": 256,
+      "exact_accuracy": 0.14453125,
+      "binding_accuracy": 0.14453125,
+      "nll": 20.126927113786323,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_4",
+      "n": 256,
+      "exact_accuracy": 0.09765625,
+      "binding_accuracy": 0.09765625,
+      "nll": 21.229532228618737,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_8",
+      "n": 256,
+      "exact_accuracy": 0.05859375,
+      "binding_accuracy": 0.05859375,
+      "nll": 22.148369824312418,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "validation",
+      "n": 4096,
+      "exact_accuracy": 0.48583984375,
+      "binding_accuracy": 0.48583984375,
+      "nll": 12.098583621412795,
+      "pairs": 2048,
+      "pair_exact_accuracy": 0.24560546875,
+      "correct_participant_change": 0.24560546875,
+      "unchanged_prediction_rate": 0.48046875,
+      "swap_0_accuracy": 0.48779296875,
+      "swap_1_accuracy": 0.48388671875
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "role",
+      "n": 4096,
+      "exact_accuracy": 0.507568359375,
+      "binding_accuracy": 0.507568359375,
+      "nll": 11.587480208808184,
+      "pairs": 2048,
+      "pair_exact_accuracy": 0.2529296875,
+      "correct_participant_change": 0.2529296875,
+      "unchanged_prediction_rate": 0.50927734375,
+      "swap_0_accuracy": 0.50634765625,
+      "swap_1_accuracy": 0.5087890625
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "compositional",
+      "n": 3072,
+      "exact_accuracy": 0.5026041666666666,
+      "binding_accuracy": 0.5026041666666666,
+      "nll": 11.704249153260923,
+      "pairs": 1536,
+      "pair_exact_accuracy": 0.2513020833333333,
+      "correct_participant_change": 0.2513020833333333,
+      "unchanged_prediction_rate": 0.5026041666666666,
+      "swap_0_accuracy": 0.4947916666666667,
+      "swap_1_accuracy": 0.5104166666666666
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "surface_probe",
+      "n": 32,
+      "exact_accuracy": 0.5625,
+      "binding_accuracy": 0.5625,
+      "nll": 10.295364839863947,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_1",
+      "n": 256,
+      "exact_accuracy": 0.15234375,
+      "binding_accuracy": 0.15234375,
+      "nll": 19.943159594647586,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_2",
+      "n": 256,
+      "exact_accuracy": 0.14453125,
+      "binding_accuracy": 0.14453125,
+      "nll": 20.126927113786323,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_4",
+      "n": 256,
+      "exact_accuracy": 0.09765625,
+      "binding_accuracy": 0.09765625,
+      "nll": 21.229532228618737,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_8",
+      "n": 256,
+      "exact_accuracy": 0.05859375,
+      "binding_accuracy": 0.05859375,
+      "nll": 22.148369824312418,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    }
+  ],
+  "timings": [
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "scope": "continuation_batch_1",
+      "depth": 0,
+      "training_seconds": 1.215433707999182,
+      "baseline_harness_rss_bytes": 452231168,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.066791,
+      "p95_ms": 1.2234285999999999,
+      "std_ms": 0.08725276816534562,
+      "min_ms": 0.965625,
+      "repeats": 15,
+      "throughput_s": 937.3907353924058,
+      "cpu_ms": 9.448783999998156,
+      "sampled_process_tree_peak_rss_bytes": 1113636864,
+      "samples_ms": [
+        1.023,
+        1.021708,
+        1.066791,
+        1.054917,
+        1.347708,
+        1.092375,
+        0.965625,
+        1.0445,
+        1.11575,
+        1.032416,
+        1.170166,
+        1.150459,
+        1.056209,
+        1.151958,
+        1.111875
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "scope": "continuation_depth",
+      "depth": 1,
+      "exact_accuracy": 0.15234375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.2595,
+      "p95_ms": 1.6767419,
+      "std_ms": 0.22433488429977974,
+      "min_ms": 1.061167,
+      "repeats": 15,
+      "throughput_s": 793.9658594680429,
+      "cpu_ms": 9.724623999998627,
+      "sampled_process_tree_peak_rss_bytes": 1114374144,
+      "samples_ms": [
+        1.141125,
+        1.3275,
+        1.12275,
+        1.076209,
+        1.061167,
+        1.2595,
+        1.164792,
+        1.204875,
+        1.127375,
+        1.528416,
+        1.455417,
+        1.326,
+        1.577208,
+        1.8385,
+        1.607417
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "scope": "continuation_depth",
+      "depth": 2,
+      "exact_accuracy": 0.14453125,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.522375,
+      "p95_ms": 1.6749545,
+      "std_ms": 0.09793922283992705,
+      "min_ms": 1.403458,
+      "repeats": 15,
+      "throughput_s": 656.8683799983578,
+      "cpu_ms": 10.561759999999865,
+      "sampled_process_tree_peak_rss_bytes": 1114439680,
+      "samples_ms": [
+        1.415042,
+        1.462542,
+        1.461083,
+        1.578208,
+        1.638542,
+        1.628625,
+        1.496625,
+        1.759917,
+        1.482625,
+        1.522375,
+        1.563916,
+        1.61175,
+        1.403959,
+        1.571083,
+        1.403458
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "scope": "continuation_depth",
+      "depth": 4,
+      "exact_accuracy": 0.09765625,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.95375,
+      "p95_ms": 2.0956626,
+      "std_ms": 0.12899340213332192,
+      "min_ms": 1.7215,
+      "repeats": 15,
+      "throughput_s": 511.8362124120281,
+      "cpu_ms": 10.751488000000364,
+      "sampled_process_tree_peak_rss_bytes": 1114456064,
+      "samples_ms": [
+        1.802833,
+        1.828166,
+        1.73,
+        1.7215,
+        2.122292,
+        1.917792,
+        1.95375,
+        1.841458,
+        2.08075,
+        2.022333,
+        1.983791,
+        2.065791,
+        1.91225,
+        2.070333,
+        2.08425
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "scope": "continuation_depth",
+      "depth": 8,
+      "exact_accuracy": 0.05859375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 2.859458,
+      "p95_ms": 3.0187831,
+      "std_ms": 0.0885250457312254,
+      "min_ms": 2.727958,
+      "repeats": 15,
+      "throughput_s": 349.7166246190712,
+      "cpu_ms": 11.70192000000192,
+      "sampled_process_tree_peak_rss_bytes": 1114603520,
+      "samples_ms": [
+        3.013333,
+        2.841,
+        3.0315,
+        2.901542,
+        2.947291,
+        2.889917,
+        2.830375,
+        2.975459,
+        2.8625,
+        2.857208,
+        2.836625,
+        2.745958,
+        2.727958,
+        2.859458,
+        2.755708
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "scope": "continuation_batch_1",
+      "depth": 0,
+      "training_seconds": 1.215433707999182,
+      "baseline_harness_rss_bytes": 452231168,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.235375,
+      "p95_ms": 1.4018667,
+      "std_ms": 0.09625922072113403,
+      "min_ms": 1.056459,
+      "repeats": 15,
+      "throughput_s": 809.4708084589699,
+      "cpu_ms": 9.988928000002062,
+      "sampled_process_tree_peak_rss_bytes": 1292500992,
+      "samples_ms": [
+        1.214792,
+        1.17225,
+        1.194542,
+        1.197125,
+        1.438791,
+        1.300958,
+        1.328792,
+        1.2955,
+        1.386042,
+        1.295542,
+        1.235375,
+        1.056459,
+        1.183167,
+        1.268166,
+        1.1215
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "scope": "continuation_depth",
+      "depth": 1,
+      "exact_accuracy": 0.15234375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.314208,
+      "p95_ms": 1.5591000999999998,
+      "std_ms": 0.1574149249013786,
+      "min_ms": 1.135375,
+      "repeats": 15,
+      "throughput_s": 760.9145584260634,
+      "cpu_ms": 9.925247999998277,
+      "sampled_process_tree_peak_rss_bytes": 1292500992,
+      "samples_ms": [
+        1.219958,
+        1.19275,
+        1.191541,
+        1.40625,
+        1.447,
+        1.387583,
+        1.304458,
+        1.734042,
+        1.314208,
+        1.436709,
+        1.181125,
+        1.435125,
+        1.484125,
+        1.160292,
+        1.135375
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "scope": "continuation_depth",
+      "depth": 2,
+      "exact_accuracy": 0.14453125,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.430375,
+      "p95_ms": 1.7032536,
+      "std_ms": 0.1298386782048486,
+      "min_ms": 1.308958,
+      "repeats": 15,
+      "throughput_s": 699.1173643275365,
+      "cpu_ms": 10.044352000001311,
+      "sampled_process_tree_peak_rss_bytes": 1292500992,
+      "samples_ms": [
+        1.351583,
+        1.557791,
+        1.698666,
+        1.713958,
+        1.543959,
+        1.308958,
+        1.558542,
+        1.600584,
+        1.455292,
+        1.361,
+        1.34025,
+        1.385083,
+        1.355541,
+        1.359166,
+        1.430375
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "scope": "continuation_depth",
+      "depth": 4,
+      "exact_accuracy": 0.09765625,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.766292,
+      "p95_ms": 2.061425,
+      "std_ms": 0.14080808921718793,
+      "min_ms": 1.619791,
+      "repeats": 15,
+      "throughput_s": 566.1578040324023,
+      "cpu_ms": 10.281472000002623,
+      "sampled_process_tree_peak_rss_bytes": 1292500992,
+      "samples_ms": [
+        1.78475,
+        1.619791,
+        2.077875,
+        1.643708,
+        1.812917,
+        1.684709,
+        1.766292,
+        2.054375,
+        1.897667,
+        1.630125,
+        1.675458,
+        1.734375,
+        1.662417,
+        1.858167,
+        1.879875
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "scope": "continuation_depth",
+      "depth": 8,
+      "exact_accuracy": 0.05859375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 2.664792,
+      "p95_ms": 2.9188874,
+      "std_ms": 0.1390411984276443,
+      "min_ms": 2.521333,
+      "repeats": 15,
+      "throughput_s": 375.2638104587525,
+      "cpu_ms": 11.129855999996607,
+      "sampled_process_tree_peak_rss_bytes": 1292632064,
+      "samples_ms": [
+        2.521333,
+        2.635292,
+        2.773834,
+        2.664792,
+        2.655417,
+        2.521334,
+        2.672416,
+        2.5465,
+        2.533041,
+        2.801542,
+        2.886875,
+        2.993583,
+        2.814833,
+        2.559375,
+        2.671834
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "depth": 1,
+      "n": 256,
+      "query_accuracy": 0.49609375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.067916,
+      "p95_ms": 1.2141501,
+      "std_ms": 0.10164009561642269,
+      "min_ms": 0.8675,
+      "repeats": 15,
+      "throughput_s": 936.4032377078346,
+      "cpu_ms": 9.594175999998455,
+      "sampled_process_tree_peak_rss_bytes": 1116585984,
+      "samples_ms": [
+        0.8675,
+        1.042,
+        0.901958,
+        1.160459,
+        1.08625,
+        1.050083,
+        1.067916,
+        1.1355,
+        1.068083,
+        1.236667,
+        1.086834,
+        1.2045,
+        0.978875,
+        1.043333,
+        0.93225
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "depth": 2,
+      "n": 256,
+      "query_accuracy": 0.2265625,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.240292,
+      "p95_ms": 1.6125455999999998,
+      "std_ms": 0.18069044682840565,
+      "min_ms": 1.001833,
+      "repeats": 15,
+      "throughput_s": 806.2617512650247,
+      "cpu_ms": 9.923296000001969,
+      "sampled_process_tree_peak_rss_bytes": 1116684288,
+      "samples_ms": [
+        1.001833,
+        1.268792,
+        1.205708,
+        1.239208,
+        1.283625,
+        1.1135,
+        1.226625,
+        1.3325,
+        1.267334,
+        1.579083,
+        1.240292,
+        1.140792,
+        1.194834,
+        1.574917,
+        1.690625
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "depth": 4,
+      "n": 256,
+      "query_accuracy": 0.03125,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.567792,
+      "p95_ms": 1.7593660999999998,
+      "std_ms": 0.14025523751288418,
+      "min_ms": 1.357042,
+      "repeats": 15,
+      "throughput_s": 637.8397134313735,
+      "cpu_ms": 10.290496000003202,
+      "sampled_process_tree_peak_rss_bytes": 1109311488,
+      "samples_ms": [
+        1.510584,
+        1.561167,
+        1.520583,
+        1.684166,
+        1.567792,
+        1.417834,
+        1.386292,
+        1.590667,
+        1.934833,
+        1.66925,
+        1.676625,
+        1.357042,
+        1.449541,
+        1.608625,
+        1.624625
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "depth": 8,
+      "n": 256,
+      "query_accuracy": 0.0078125,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 2.508709,
+      "p95_ms": 2.7735286999999995,
+      "std_ms": 0.1369654618896636,
+      "min_ms": 2.373542,
+      "repeats": 15,
+      "throughput_s": 398.61139733623946,
+      "cpu_ms": 11.576127999997965,
+      "sampled_process_tree_peak_rss_bytes": 1109147648,
+      "samples_ms": [
+        2.596833,
+        2.6485,
+        2.425166,
+        2.469417,
+        2.373542,
+        2.421667,
+        2.933625,
+        2.5995,
+        2.458125,
+        2.4685,
+        2.482166,
+        2.704916,
+        2.508709,
+        2.525042,
+        2.614875
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "depth": 1,
+      "n": 256,
+      "query_accuracy": 0.49609375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.0155,
+      "p95_ms": 1.1769793999999998,
+      "std_ms": 0.1010919475221554,
+      "min_ms": 0.894583,
+      "repeats": 15,
+      "throughput_s": 984.736582964057,
+      "cpu_ms": 9.5555839999939,
+      "sampled_process_tree_peak_rss_bytes": 1284128768,
+      "samples_ms": [
+        0.958292,
+        1.0155,
+        1.098958,
+        0.912667,
+        1.024,
+        0.894583,
+        1.146917,
+        0.98575,
+        1.136709,
+        1.110417,
+        0.953625,
+        0.919333,
+        0.916291,
+        1.034333,
+        1.247125
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "depth": 2,
+      "n": 256,
+      "query_accuracy": 0.2265625,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.237375,
+      "p95_ms": 1.4314999,
+      "std_ms": 0.13190605060916144,
+      "min_ms": 1.038125,
+      "repeats": 15,
+      "throughput_s": 808.1624406505708,
+      "cpu_ms": 9.646335999999422,
+      "sampled_process_tree_peak_rss_bytes": 1284128768,
+      "samples_ms": [
+        1.3215,
+        1.070709,
+        1.248042,
+        1.340833,
+        1.239458,
+        1.038125,
+        1.209167,
+        1.303083,
+        1.237375,
+        1.044666,
+        1.131209,
+        1.145458,
+        1.495958,
+        1.403875,
+        1.085458
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "depth": 4,
+      "n": 256,
+      "query_accuracy": 0.03125,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 1.450417,
+      "p95_ms": 3.7087000999999935,
+      "std_ms": 1.693156349962734,
+      "min_ms": 1.312917,
+      "repeats": 15,
+      "throughput_s": 689.4568941207942,
+      "cpu_ms": 10.0366720000018,
+      "sampled_process_tree_peak_rss_bytes": 1276329984,
+      "samples_ms": [
+        1.7615,
+        1.429708,
+        1.390666,
+        1.398167,
+        1.718417,
+        1.463708,
+        1.619916,
+        1.4385,
+        1.312917,
+        1.383125,
+        8.252167,
+        1.450417,
+        1.49275,
+        1.564875,
+        1.342208
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "depth": 8,
+      "n": 256,
+      "query_accuracy": 0.0078125,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 2.422916,
+      "p95_ms": 2.6022583,
+      "std_ms": 0.11806134212623909,
+      "min_ms": 2.203917,
+      "repeats": 15,
+      "throughput_s": 412.72582293401837,
+      "cpu_ms": 11.13759999999786,
+      "sampled_process_tree_peak_rss_bytes": 1282768896,
+      "samples_ms": [
+        2.597833,
+        2.312916,
+        2.203917,
+        2.573166,
+        2.427875,
+        2.407458,
+        2.491583,
+        2.612584,
+        2.215333,
+        2.422916,
+        2.478875,
+        2.388541,
+        2.432417,
+        2.390625,
+        2.342334
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "role",
+      "text": "Victoria slept. Victoria slept. It rained. It rained. Chloe showed Eleanor a cake.",
+      "expected": [
+        2,
+        51,
+        17
+      ],
+      "prediction": [
+        2,
+        51,
+        17
+      ],
+      "expected_sentence": "Eleanor inspected the cake.",
+      "sentence": "Eleanor inspected the cake.",
+      "trace": {
+        "actor": "Eleanor",
+        "context": {
+          "actor": "Eleanor",
+          "event": 5,
+          "key": "SHOW:plain",
+          "status": "ok",
+          "support": [
+            [
+              7
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "cake"
+        },
+        "derived": [],
+        "label": 2,
+        "probabilities": [
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Eleanor inspected the cake.",
+        "status": "predicted",
+        "support": [
+          [
+            7
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "cake"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "Eleanor"
+          ],
+          [
+            0,
+            "cake"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            1
+          ],
+          [
+            2,
+            5,
+            3
+          ],
+          [
+            3,
+            5,
+            4
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          2,
+          3,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "role",
+      "text": "Victoria slept. Victoria slept. It rained. It rained. Eleanor showed Chloe a cake.",
+      "expected": [
+        2,
+        45,
+        17
+      ],
+      "prediction": [
+        2,
+        51,
+        17
+      ],
+      "expected_sentence": "Chloe inspected the cake.",
+      "sentence": "Eleanor inspected the cake.",
+      "trace": {
+        "actor": "Eleanor",
+        "context": {
+          "actor": "Eleanor",
+          "event": 5,
+          "key": "SHOW:plain",
+          "status": "ok",
+          "support": [
+            [
+              6
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "cake"
+        },
+        "derived": [],
+        "label": 2,
+        "probabilities": [
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Eleanor inspected the cake.",
+        "status": "predicted",
+        "support": [
+          [
+            6
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "cake"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Eleanor"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "cake"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            1
+          ],
+          [
+            2,
+            5,
+            3
+          ],
+          [
+            3,
+            5,
+            4
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          2,
+          3,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "compositional",
+      "text": "It rained. It rained. Isaac slept. Isaac slept. Noah gave Victoria a bowl.",
+      "expected": [
+        0,
+        47,
+        24
+      ],
+      "prediction": [
+        0,
+        8,
+        24
+      ],
+      "expected_sentence": "Victoria read the bowl.",
+      "sentence": "Noah read the bowl.",
+      "trace": {
+        "actor": "Noah",
+        "context": {
+          "actor": "Noah",
+          "event": 5,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              6
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "bowl"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Noah",
+              "bowl"
+            ],
+            "event": 5,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              7,
+              6,
+              8
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Noah read the bowl.",
+        "status": "predicted",
+        "support": [
+          [
+            6
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "bowl"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Isaac"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            0,
+            "bowl"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            5,
+            1
+          ],
+          [
+            1,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            3
+          ],
+          [
+            2,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            3
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          1,
+          2,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "compositional",
+      "text": "It rained. It rained. Aiden slept. Aiden slept. Jack gave Noah a bowl.",
+      "expected": [
+        0,
+        8,
+        24
+      ],
+      "prediction": [
+        0,
+        8,
+        24
+      ],
+      "expected_sentence": "Noah read the bowl.",
+      "sentence": "Noah read the bowl.",
+      "trace": {
+        "actor": "Noah",
+        "context": {
+          "actor": "Noah",
+          "event": 5,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              7
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "bowl"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Noah",
+              "bowl"
+            ],
+            "event": 5,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              6,
+              7,
+              8
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Noah read the bowl.",
+        "status": "predicted",
+        "support": [
+          [
+            7
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "bowl"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Jack"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "bowl"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            5,
+            1
+          ],
+          [
+            1,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            3
+          ],
+          [
+            2,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            3
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          1,
+          2,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "surface_probe",
+      "text": "Elijah was given a letter by Aiden.",
+      "expected": [
+        0,
+        20,
+        2
+      ],
+      "prediction": [
+        -1,
+        -1,
+        -1
+      ],
+      "expected_sentence": "Elijah read the letter.",
+      "sentence": null,
+      "trace": {
+        "status": "unsupported"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "letter"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "surface_probe",
+      "text": "Aiden gave a letter to Elijah.",
+      "expected": [
+        0,
+        20,
+        2
+      ],
+      "prediction": [
+        -1,
+        -1,
+        -1
+      ],
+      "expected_sentence": "Elijah read the letter.",
+      "sentence": null,
+      "trace": {
+        "status": "unsupported"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "letter"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_1",
+      "text": "Amelia showed Aiden a bread. Amelia gave Bob a bread. Amelia gave Ella a cup.",
+      "expected": [
+        0,
+        2,
+        18
+      ],
+      "prediction": [
+        0,
+        13,
+        3
+      ],
+      "expected_sentence": "Bob read the bread.",
+      "sentence": "Amelia read the cup.",
+      "trace": {
+        "actor": "Amelia",
+        "context": {
+          "actor": "Amelia",
+          "event": 6,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              8
+            ],
+            [
+              10
+            ],
+            []
+          ],
+          "theme": "cup"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Amelia",
+              "bread"
+            ],
+            "event": 4,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              5,
+              4,
+              6
+            ]
+          },
+          {
+            "arguments": [
+              "Amelia",
+              "cup"
+            ],
+            "event": 6,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              9,
+              8,
+              10
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Amelia read the cup.",
+        "status": "predicted",
+        "support": [
+          [
+            8
+          ],
+          [
+            10
+          ],
+          []
+        ],
+        "theme": "cup"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Amelia"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            0,
+            "bread"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Bob"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Ella"
+          ],
+          [
+            0,
+            "cup"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            1
+          ],
+          [
+            4,
+            2,
+            5
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            6
+          ],
+          [
+            6,
+            1,
+            1
+          ],
+          [
+            6,
+            2,
+            7
+          ],
+          [
+            6,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          6
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_1",
+      "text": "Sophia gave Chloe a cake. Sophia showed Jack a cake. Sophia gave Olivia a letter.",
+      "expected": [
+        0,
+        45,
+        17
+      ],
+      "prediction": [
+        0,
+        9,
+        2
+      ],
+      "expected_sentence": "Chloe read the cake.",
+      "sentence": "Sophia read the letter.",
+      "trace": {
+        "actor": "Sophia",
+        "context": {
+          "actor": "Sophia",
+          "event": 6,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              8
+            ],
+            [
+              10
+            ],
+            []
+          ],
+          "theme": "letter"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Sophia",
+              "cake"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              1,
+              0,
+              2
+            ]
+          },
+          {
+            "arguments": [
+              "Sophia",
+              "letter"
+            ],
+            "event": 6,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              9,
+              8,
+              10
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Sophia read the letter.",
+        "status": "predicted",
+        "support": [
+          [
+            8
+          ],
+          [
+            10
+          ],
+          []
+        ],
+        "theme": "letter"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Sophia"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "cake"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Jack"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Olivia"
+          ],
+          [
+            0,
+            "letter"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            1
+          ],
+          [
+            4,
+            2,
+            5
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            6
+          ],
+          [
+            6,
+            1,
+            1
+          ],
+          [
+            6,
+            2,
+            7
+          ],
+          [
+            6,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          6
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_8",
+      "text": "Elijah gave Benjamin a cup. Noah gave Aiden a cup. Sophia gave Amelia a cup. Chloe gave Olivia a cup. Amelia gave Elijah a cup. Victoria gave Noah a cup. Victoria showed Bob a cup. Victoria gave Elizabeth a bread. Aiden gave Sophia a cup. Benjamin gave Chloe a cup.",
+      "expected": [
+        0,
+        3,
+        3
+      ],
+      "prediction": [
+        0,
+        45,
+        3
+      ],
+      "expected_sentence": "Olivia read the cup.",
+      "sentence": "Chloe read the cup.",
+      "trace": {
+        "actor": "Chloe",
+        "context": {
+          "actor": "Chloe",
+          "event": 22,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              37
+            ],
+            [
+              38
+            ],
+            []
+          ],
+          "theme": "cup"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Benjamin",
+              "cup"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "arguments": [
+              "Aiden",
+              "cup"
+            ],
+            "event": 4,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              4,
+              5,
+              6
+            ]
+          },
+          {
+            "arguments": [
+              "Sophia",
+              "cup"
+            ],
+            "event": 7,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              9,
+              8,
+              10
+            ]
+          },
+          {
+            "arguments": [
+              "Chloe",
+              "cup"
+            ],
+            "event": 10,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              13,
+              12,
+              14
+            ]
+          },
+          {
+            "arguments": [
+              "Elijah",
+              "cup"
+            ],
+            "event": 13,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              16,
+              17,
+              18
+            ]
+          },
+          {
+            "arguments": [
+              "Noah",
+              "cup"
+            ],
+            "event": 14,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              20,
+              21,
+              22
+            ]
+          },
+          {
+            "arguments": [
+              "Victoria",
+              "bread"
+            ],
+            "event": 18,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              29,
+              28,
+              30
+            ]
+          },
+          {
+            "arguments": [
+              "Aiden",
+              "cup"
+            ],
+            "event": 21,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              33,
+              32,
+              34
+            ]
+          },
+          {
+            "arguments": [
+              "Chloe",
+              "cup"
+            ],
+            "event": 22,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              36,
+              37,
+              38
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Chloe read the cup.",
+        "status": "predicted",
+        "support": [
+          [
+            37
+          ],
+          [
+            38
+          ],
+          []
+        ],
+        "theme": "cup"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "Benjamin"
+          ],
+          [
+            0,
+            "cup"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Sophia"
+          ],
+          [
+            0,
+            "Amelia"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "Olivia"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Bob"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Elizabeth"
+          ],
+          [
+            0,
+            "bread"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            1,
+            "GIVE"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            5
+          ],
+          [
+            4,
+            2,
+            6
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            7
+          ],
+          [
+            7,
+            1,
+            8
+          ],
+          [
+            7,
+            2,
+            9
+          ],
+          [
+            7,
+            3,
+            3
+          ],
+          [
+            7,
+            5,
+            10
+          ],
+          [
+            10,
+            1,
+            11
+          ],
+          [
+            10,
+            2,
+            12
+          ],
+          [
+            10,
+            3,
+            3
+          ],
+          [
+            10,
+            5,
+            13
+          ],
+          [
+            13,
+            1,
+            9
+          ],
+          [
+            13,
+            2,
+            1
+          ],
+          [
+            13,
+            3,
+            3
+          ],
+          [
+            13,
+            5,
+            14
+          ],
+          [
+            14,
+            1,
+            15
+          ],
+          [
+            14,
+            2,
+            5
+          ],
+          [
+            14,
+            3,
+            3
+          ],
+          [
+            14,
+            5,
+            16
+          ],
+          [
+            16,
+            1,
+            15
+          ],
+          [
+            16,
+            2,
+            17
+          ],
+          [
+            16,
+            3,
+            3
+          ],
+          [
+            16,
+            5,
+            18
+          ],
+          [
+            18,
+            1,
+            15
+          ],
+          [
+            18,
+            2,
+            19
+          ],
+          [
+            18,
+            3,
+            20
+          ],
+          [
+            18,
+            5,
+            21
+          ],
+          [
+            21,
+            1,
+            6
+          ],
+          [
+            21,
+            2,
+            8
+          ],
+          [
+            21,
+            3,
+            3
+          ],
+          [
+            21,
+            5,
+            22
+          ],
+          [
+            22,
+            1,
+            2
+          ],
+          [
+            22,
+            2,
+            11
+          ],
+          [
+            22,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          7,
+          10,
+          13,
+          14,
+          16,
+          18,
+          21,
+          22
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "depth_8",
+      "text": "Noah gave Elizabeth a ring. Elizabeth gave Aiden a ring. Amelia gave Victoria a ring. Victoria gave Isaac a ring. Eleanor gave Elijah a bowl. Eleanor gave Bob a ring. Aiden gave Amelia a ring. Isaac gave Chloe a ring. Eleanor showed Sophia a ring. Bob gave Noah a ring.",
+      "expected": [
+        0,
+        45,
+        14
+      ],
+      "prediction": [
+        0,
+        2,
+        14
+      ],
+      "expected_sentence": "Chloe read the ring.",
+      "sentence": "Bob read the ring.",
+      "trace": {
+        "actor": "Bob",
+        "context": {
+          "actor": "Bob",
+          "event": 22,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              36
+            ],
+            [
+              38
+            ],
+            []
+          ],
+          "theme": "ring"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Noah",
+              "ring"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              1,
+              0,
+              2
+            ]
+          },
+          {
+            "arguments": [
+              "Elizabeth",
+              "ring"
+            ],
+            "event": 4,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              5,
+              4,
+              6
+            ]
+          },
+          {
+            "arguments": [
+              "Victoria",
+              "ring"
+            ],
+            "event": 6,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              8,
+              9,
+              10
+            ]
+          },
+          {
+            "arguments": [
+              "Isaac",
+              "ring"
+            ],
+            "event": 9,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              12,
+              13,
+              14
+            ]
+          },
+          {
+            "arguments": [
+              "Elijah",
+              "bowl"
+            ],
+            "event": 11,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              16,
+              17,
+              18
+            ]
+          },
+          {
+            "arguments": [
+              "Bob",
+              "ring"
+            ],
+            "event": 15,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              20,
+              21,
+              22
+            ]
+          },
+          {
+            "arguments": [
+              "Amelia",
+              "ring"
+            ],
+            "event": 17,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              24,
+              25,
+              26
+            ]
+          },
+          {
+            "arguments": [
+              "Chloe",
+              "ring"
+            ],
+            "event": 18,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              28,
+              29,
+              30
+            ]
+          },
+          {
+            "arguments": [
+              "Bob",
+              "ring"
+            ],
+            "event": 22,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              37,
+              36,
+              38
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Bob read the ring.",
+        "status": "predicted",
+        "support": [
+          [
+            36
+          ],
+          [
+            38
+          ],
+          []
+        ],
+        "theme": "ring"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "Elizabeth"
+          ],
+          [
+            0,
+            "ring"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Amelia"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Isaac"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Eleanor"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "bowl"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Bob"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Sophia"
+          ],
+          [
+            1,
+            "GIVE"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            2
+          ],
+          [
+            4,
+            2,
+            5
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            6
+          ],
+          [
+            6,
+            1,
+            7
+          ],
+          [
+            6,
+            2,
+            8
+          ],
+          [
+            6,
+            3,
+            3
+          ],
+          [
+            6,
+            5,
+            9
+          ],
+          [
+            9,
+            1,
+            8
+          ],
+          [
+            9,
+            2,
+            10
+          ],
+          [
+            9,
+            3,
+            3
+          ],
+          [
+            9,
+            5,
+            11
+          ],
+          [
+            11,
+            1,
+            12
+          ],
+          [
+            11,
+            2,
+            13
+          ],
+          [
+            11,
+            3,
+            14
+          ],
+          [
+            11,
+            5,
+            15
+          ],
+          [
+            15,
+            1,
+            12
+          ],
+          [
+            15,
+            2,
+            16
+          ],
+          [
+            15,
+            3,
+            3
+          ],
+          [
+            15,
+            5,
+            17
+          ],
+          [
+            17,
+            1,
+            5
+          ],
+          [
+            17,
+            2,
+            7
+          ],
+          [
+            17,
+            3,
+            3
+          ],
+          [
+            17,
+            5,
+            18
+          ],
+          [
+            18,
+            1,
+            10
+          ],
+          [
+            18,
+            2,
+            19
+          ],
+          [
+            18,
+            3,
+            3
+          ],
+          [
+            18,
+            5,
+            20
+          ],
+          [
+            20,
+            1,
+            12
+          ],
+          [
+            20,
+            2,
+            21
+          ],
+          [
+            20,
+            3,
+            3
+          ],
+          [
+            20,
+            5,
+            22
+          ],
+          [
+            22,
+            1,
+            16
+          ],
+          [
+            22,
+            2,
+            1
+          ],
+          [
+            22,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          6,
+          9,
+          11,
+          15,
+          17,
+          18,
+          20,
+          22
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "typed_query",
+      "depth": 1,
+      "text": "Amelia showed Aiden a bread. Amelia gave Bob a bread. Amelia gave Ella a cup.",
+      "query": {
+        "start": "Amelia",
+        "theme": "bread",
+        "depth": 1
+      },
+      "expected": "Bob",
+      "trace": {
+        "answer": "",
+        "status": "missing",
+        "trace": []
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated",
+      "split": "typed_query",
+      "depth": 8,
+      "text": "Elijah gave Benjamin a cup. Noah gave Aiden a cup. Sophia gave Amelia a cup. Chloe gave Olivia a cup. Amelia gave Elijah a cup. Victoria gave Noah a cup. Victoria showed Bob a cup. Victoria gave Elizabeth a bread. Aiden gave Sophia a cup. Benjamin gave Chloe a cup.",
+      "query": {
+        "start": "Victoria",
+        "theme": "cup",
+        "depth": 8
+      },
+      "expected": "Olivia",
+      "trace": {
+        "answer": "",
+        "status": "missing",
+        "trace": [
+          {
+            "bindings": {
+              "giver": "Victoria",
+              "item": "cup",
+              "receiver": "Noah"
+            },
+            "event": 14,
+            "support": [
+              20,
+              21,
+              22
+            ]
+          },
+          {
+            "bindings": {
+              "giver": "Noah",
+              "item": "cup",
+              "receiver": "Aiden"
+            },
+            "event": 4,
+            "support": [
+              4,
+              5,
+              6
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "role",
+      "text": "Victoria slept. Victoria slept. It rained. It rained. Chloe showed Eleanor a cake.",
+      "expected": [
+        2,
+        51,
+        17
+      ],
+      "prediction": [
+        2,
+        51,
+        17
+      ],
+      "expected_sentence": "Eleanor inspected the cake.",
+      "sentence": "Eleanor inspected the cake.",
+      "trace": {
+        "actor": "Eleanor",
+        "context": {
+          "actor": "Eleanor",
+          "event": 5,
+          "key": "SHOW:plain",
+          "status": "ok",
+          "support": [
+            [
+              7
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "cake"
+        },
+        "derived": [],
+        "label": 2,
+        "probabilities": [
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Eleanor inspected the cake.",
+        "status": "predicted",
+        "support": [
+          [
+            7
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "cake"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "Eleanor"
+          ],
+          [
+            0,
+            "cake"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            1
+          ],
+          [
+            2,
+            5,
+            3
+          ],
+          [
+            3,
+            5,
+            4
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          2,
+          3,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "role",
+      "text": "Victoria slept. Victoria slept. It rained. It rained. Eleanor showed Chloe a cake.",
+      "expected": [
+        2,
+        45,
+        17
+      ],
+      "prediction": [
+        2,
+        51,
+        17
+      ],
+      "expected_sentence": "Chloe inspected the cake.",
+      "sentence": "Eleanor inspected the cake.",
+      "trace": {
+        "actor": "Eleanor",
+        "context": {
+          "actor": "Eleanor",
+          "event": 5,
+          "key": "SHOW:plain",
+          "status": "ok",
+          "support": [
+            [
+              6
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "cake"
+        },
+        "derived": [],
+        "label": 2,
+        "probabilities": [
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Eleanor inspected the cake.",
+        "status": "predicted",
+        "support": [
+          [
+            6
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "cake"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Eleanor"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "cake"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            1
+          ],
+          [
+            2,
+            5,
+            3
+          ],
+          [
+            3,
+            5,
+            4
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          2,
+          3,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "compositional",
+      "text": "It rained. It rained. Isaac slept. Isaac slept. Noah gave Victoria a bowl.",
+      "expected": [
+        0,
+        47,
+        24
+      ],
+      "prediction": [
+        0,
+        8,
+        24
+      ],
+      "expected_sentence": "Victoria read the bowl.",
+      "sentence": "Noah read the bowl.",
+      "trace": {
+        "actor": "Noah",
+        "context": {
+          "actor": "Noah",
+          "event": 5,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              6
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "bowl"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Noah",
+              "bowl"
+            ],
+            "event": 5,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              7,
+              6,
+              8
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Noah read the bowl.",
+        "status": "predicted",
+        "support": [
+          [
+            6
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "bowl"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Isaac"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            0,
+            "bowl"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            5,
+            1
+          ],
+          [
+            1,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            3
+          ],
+          [
+            2,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            3
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          1,
+          2,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "compositional",
+      "text": "It rained. It rained. Aiden slept. Aiden slept. Jack gave Noah a bowl.",
+      "expected": [
+        0,
+        8,
+        24
+      ],
+      "prediction": [
+        0,
+        8,
+        24
+      ],
+      "expected_sentence": "Noah read the bowl.",
+      "sentence": "Noah read the bowl.",
+      "trace": {
+        "actor": "Noah",
+        "context": {
+          "actor": "Noah",
+          "event": 5,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              7
+            ],
+            [
+              8
+            ],
+            []
+          ],
+          "theme": "bowl"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Noah",
+              "bowl"
+            ],
+            "event": 5,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              6,
+              7,
+              8
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Noah read the bowl.",
+        "status": "predicted",
+        "support": [
+          [
+            7
+          ],
+          [
+            8
+          ],
+          []
+        ],
+        "theme": "bowl"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "RAIN"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            1,
+            "SLEEP"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Jack"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "bowl"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            5,
+            1
+          ],
+          [
+            1,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            3
+          ],
+          [
+            2,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            3
+          ],
+          [
+            4,
+            5,
+            5
+          ],
+          [
+            5,
+            1,
+            6
+          ],
+          [
+            5,
+            2,
+            7
+          ],
+          [
+            5,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          1,
+          2,
+          4,
+          5
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "surface_probe",
+      "text": "Elijah was given a letter by Aiden.",
+      "expected": [
+        0,
+        20,
+        2
+      ],
+      "prediction": [
+        0,
+        22,
+        2
+      ],
+      "expected_sentence": "Elijah read the letter.",
+      "sentence": "Aiden read the letter.",
+      "trace": {
+        "actor": "Aiden",
+        "context": {
+          "actor": "Aiden",
+          "event": 0,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              0
+            ],
+            [
+              2
+            ],
+            []
+          ],
+          "theme": "letter"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Aiden",
+              "letter"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              1,
+              0,
+              2
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Aiden read the letter.",
+        "status": "predicted",
+        "support": [
+          [
+            0
+          ],
+          [
+            2
+          ],
+          []
+        ],
+        "theme": "letter"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "letter"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "surface_probe",
+      "text": "Aiden gave a letter to Elijah.",
+      "expected": [
+        0,
+        20,
+        2
+      ],
+      "prediction": [
+        0,
+        22,
+        2
+      ],
+      "expected_sentence": "Elijah read the letter.",
+      "sentence": "Aiden read the letter.",
+      "trace": {
+        "actor": "Aiden",
+        "context": {
+          "actor": "Aiden",
+          "event": 0,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              0
+            ],
+            [
+              2
+            ],
+            []
+          ],
+          "theme": "letter"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Aiden",
+              "letter"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              1,
+              0,
+              2
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Aiden read the letter.",
+        "status": "predicted",
+        "support": [
+          [
+            0
+          ],
+          [
+            2
+          ],
+          []
+        ],
+        "theme": "letter"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "letter"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_1",
+      "text": "Amelia showed Aiden a bread. Amelia gave Bob a bread. Amelia gave Ella a cup.",
+      "expected": [
+        0,
+        2,
+        18
+      ],
+      "prediction": [
+        0,
+        13,
+        3
+      ],
+      "expected_sentence": "Bob read the bread.",
+      "sentence": "Amelia read the cup.",
+      "trace": {
+        "actor": "Amelia",
+        "context": {
+          "actor": "Amelia",
+          "event": 6,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              8
+            ],
+            [
+              10
+            ],
+            []
+          ],
+          "theme": "cup"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Amelia",
+              "bread"
+            ],
+            "event": 4,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              5,
+              4,
+              6
+            ]
+          },
+          {
+            "arguments": [
+              "Amelia",
+              "cup"
+            ],
+            "event": 6,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              9,
+              8,
+              10
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Amelia read the cup.",
+        "status": "predicted",
+        "support": [
+          [
+            8
+          ],
+          [
+            10
+          ],
+          []
+        ],
+        "theme": "cup"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Amelia"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            0,
+            "bread"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Bob"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Ella"
+          ],
+          [
+            0,
+            "cup"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            1
+          ],
+          [
+            4,
+            2,
+            5
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            6
+          ],
+          [
+            6,
+            1,
+            1
+          ],
+          [
+            6,
+            2,
+            7
+          ],
+          [
+            6,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          6
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_1",
+      "text": "Sophia gave Chloe a cake. Sophia showed Jack a cake. Sophia gave Olivia a letter.",
+      "expected": [
+        0,
+        45,
+        17
+      ],
+      "prediction": [
+        0,
+        9,
+        2
+      ],
+      "expected_sentence": "Chloe read the cake.",
+      "sentence": "Sophia read the letter.",
+      "trace": {
+        "actor": "Sophia",
+        "context": {
+          "actor": "Sophia",
+          "event": 6,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              8
+            ],
+            [
+              10
+            ],
+            []
+          ],
+          "theme": "letter"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Sophia",
+              "cake"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              1,
+              0,
+              2
+            ]
+          },
+          {
+            "arguments": [
+              "Sophia",
+              "letter"
+            ],
+            "event": 6,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              9,
+              8,
+              10
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Sophia read the letter.",
+        "status": "predicted",
+        "support": [
+          [
+            8
+          ],
+          [
+            10
+          ],
+          []
+        ],
+        "theme": "letter"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Sophia"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "cake"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Jack"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Olivia"
+          ],
+          [
+            0,
+            "letter"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            1
+          ],
+          [
+            4,
+            2,
+            5
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            6
+          ],
+          [
+            6,
+            1,
+            1
+          ],
+          [
+            6,
+            2,
+            7
+          ],
+          [
+            6,
+            3,
+            8
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          6
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_8",
+      "text": "Elijah gave Benjamin a cup. Noah gave Aiden a cup. Sophia gave Amelia a cup. Chloe gave Olivia a cup. Amelia gave Elijah a cup. Victoria gave Noah a cup. Victoria showed Bob a cup. Victoria gave Elizabeth a bread. Aiden gave Sophia a cup. Benjamin gave Chloe a cup.",
+      "expected": [
+        0,
+        3,
+        3
+      ],
+      "prediction": [
+        0,
+        45,
+        3
+      ],
+      "expected_sentence": "Olivia read the cup.",
+      "sentence": "Chloe read the cup.",
+      "trace": {
+        "actor": "Chloe",
+        "context": {
+          "actor": "Chloe",
+          "event": 22,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              37
+            ],
+            [
+              38
+            ],
+            []
+          ],
+          "theme": "cup"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Benjamin",
+              "cup"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "arguments": [
+              "Aiden",
+              "cup"
+            ],
+            "event": 4,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              4,
+              5,
+              6
+            ]
+          },
+          {
+            "arguments": [
+              "Sophia",
+              "cup"
+            ],
+            "event": 7,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              9,
+              8,
+              10
+            ]
+          },
+          {
+            "arguments": [
+              "Chloe",
+              "cup"
+            ],
+            "event": 10,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              13,
+              12,
+              14
+            ]
+          },
+          {
+            "arguments": [
+              "Elijah",
+              "cup"
+            ],
+            "event": 13,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              16,
+              17,
+              18
+            ]
+          },
+          {
+            "arguments": [
+              "Noah",
+              "cup"
+            ],
+            "event": 14,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              20,
+              21,
+              22
+            ]
+          },
+          {
+            "arguments": [
+              "Victoria",
+              "bread"
+            ],
+            "event": 18,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              29,
+              28,
+              30
+            ]
+          },
+          {
+            "arguments": [
+              "Aiden",
+              "cup"
+            ],
+            "event": 21,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              33,
+              32,
+              34
+            ]
+          },
+          {
+            "arguments": [
+              "Chloe",
+              "cup"
+            ],
+            "event": 22,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              36,
+              37,
+              38
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Chloe read the cup.",
+        "status": "predicted",
+        "support": [
+          [
+            37
+          ],
+          [
+            38
+          ],
+          []
+        ],
+        "theme": "cup"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "Benjamin"
+          ],
+          [
+            0,
+            "cup"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Sophia"
+          ],
+          [
+            0,
+            "Amelia"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            0,
+            "Olivia"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Bob"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Elizabeth"
+          ],
+          [
+            0,
+            "bread"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            1,
+            "GIVE"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            5
+          ],
+          [
+            4,
+            2,
+            6
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            7
+          ],
+          [
+            7,
+            1,
+            8
+          ],
+          [
+            7,
+            2,
+            9
+          ],
+          [
+            7,
+            3,
+            3
+          ],
+          [
+            7,
+            5,
+            10
+          ],
+          [
+            10,
+            1,
+            11
+          ],
+          [
+            10,
+            2,
+            12
+          ],
+          [
+            10,
+            3,
+            3
+          ],
+          [
+            10,
+            5,
+            13
+          ],
+          [
+            13,
+            1,
+            9
+          ],
+          [
+            13,
+            2,
+            1
+          ],
+          [
+            13,
+            3,
+            3
+          ],
+          [
+            13,
+            5,
+            14
+          ],
+          [
+            14,
+            1,
+            15
+          ],
+          [
+            14,
+            2,
+            5
+          ],
+          [
+            14,
+            3,
+            3
+          ],
+          [
+            14,
+            5,
+            16
+          ],
+          [
+            16,
+            1,
+            15
+          ],
+          [
+            16,
+            2,
+            17
+          ],
+          [
+            16,
+            3,
+            3
+          ],
+          [
+            16,
+            5,
+            18
+          ],
+          [
+            18,
+            1,
+            15
+          ],
+          [
+            18,
+            2,
+            19
+          ],
+          [
+            18,
+            3,
+            20
+          ],
+          [
+            18,
+            5,
+            21
+          ],
+          [
+            21,
+            1,
+            6
+          ],
+          [
+            21,
+            2,
+            8
+          ],
+          [
+            21,
+            3,
+            3
+          ],
+          [
+            21,
+            5,
+            22
+          ],
+          [
+            22,
+            1,
+            2
+          ],
+          [
+            22,
+            2,
+            11
+          ],
+          [
+            22,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          7,
+          10,
+          13,
+          14,
+          16,
+          18,
+          21,
+          22
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "depth_8",
+      "text": "Noah gave Elizabeth a ring. Elizabeth gave Aiden a ring. Amelia gave Victoria a ring. Victoria gave Isaac a ring. Eleanor gave Elijah a bowl. Eleanor gave Bob a ring. Aiden gave Amelia a ring. Isaac gave Chloe a ring. Eleanor showed Sophia a ring. Bob gave Noah a ring.",
+      "expected": [
+        0,
+        45,
+        14
+      ],
+      "prediction": [
+        0,
+        2,
+        14
+      ],
+      "expected_sentence": "Chloe read the ring.",
+      "sentence": "Bob read the ring.",
+      "trace": {
+        "actor": "Bob",
+        "context": {
+          "actor": "Bob",
+          "event": 22,
+          "key": "GIVE:plain",
+          "status": "ok",
+          "support": [
+            [
+              36
+            ],
+            [
+              38
+            ],
+            []
+          ],
+          "theme": "ring"
+        },
+        "derived": [
+          {
+            "arguments": [
+              "Noah",
+              "ring"
+            ],
+            "event": 0,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              1,
+              0,
+              2
+            ]
+          },
+          {
+            "arguments": [
+              "Elizabeth",
+              "ring"
+            ],
+            "event": 4,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              5,
+              4,
+              6
+            ]
+          },
+          {
+            "arguments": [
+              "Victoria",
+              "ring"
+            ],
+            "event": 6,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              8,
+              9,
+              10
+            ]
+          },
+          {
+            "arguments": [
+              "Isaac",
+              "ring"
+            ],
+            "event": 9,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              12,
+              13,
+              14
+            ]
+          },
+          {
+            "arguments": [
+              "Elijah",
+              "bowl"
+            ],
+            "event": 11,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              16,
+              17,
+              18
+            ]
+          },
+          {
+            "arguments": [
+              "Bob",
+              "ring"
+            ],
+            "event": 15,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              20,
+              21,
+              22
+            ]
+          },
+          {
+            "arguments": [
+              "Amelia",
+              "ring"
+            ],
+            "event": 17,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              24,
+              25,
+              26
+            ]
+          },
+          {
+            "arguments": [
+              "Chloe",
+              "ring"
+            ],
+            "event": 18,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              28,
+              29,
+              30
+            ]
+          },
+          {
+            "arguments": [
+              "Bob",
+              "ring"
+            ],
+            "event": 22,
+            "predicate": "RECEIVED",
+            "rule": "give_receipt_v1",
+            "status": "entailed",
+            "support": [
+              37,
+              36,
+              38
+            ]
+          }
+        ],
+        "label": 0,
+        "probabilities": [
+          0.9956268221574344,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527,
+          0.00048590864917395527
+        ],
+        "sentence": "Bob read the ring.",
+        "status": "predicted",
+        "support": [
+          [
+            36
+          ],
+          [
+            38
+          ],
+          []
+        ],
+        "theme": "ring"
+      },
+      "input_graph": {
+        "nodes": [
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Noah"
+          ],
+          [
+            0,
+            "Elizabeth"
+          ],
+          [
+            0,
+            "ring"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Aiden"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Amelia"
+          ],
+          [
+            0,
+            "Victoria"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Isaac"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Eleanor"
+          ],
+          [
+            0,
+            "Elijah"
+          ],
+          [
+            0,
+            "bowl"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Bob"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            1,
+            "GIVE"
+          ],
+          [
+            0,
+            "Chloe"
+          ],
+          [
+            1,
+            "SHOW"
+          ],
+          [
+            0,
+            "Sophia"
+          ],
+          [
+            1,
+            "GIVE"
+          ]
+        ],
+        "edges": [
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            2,
+            2
+          ],
+          [
+            0,
+            3,
+            3
+          ],
+          [
+            0,
+            5,
+            4
+          ],
+          [
+            4,
+            1,
+            2
+          ],
+          [
+            4,
+            2,
+            5
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            5,
+            6
+          ],
+          [
+            6,
+            1,
+            7
+          ],
+          [
+            6,
+            2,
+            8
+          ],
+          [
+            6,
+            3,
+            3
+          ],
+          [
+            6,
+            5,
+            9
+          ],
+          [
+            9,
+            1,
+            8
+          ],
+          [
+            9,
+            2,
+            10
+          ],
+          [
+            9,
+            3,
+            3
+          ],
+          [
+            9,
+            5,
+            11
+          ],
+          [
+            11,
+            1,
+            12
+          ],
+          [
+            11,
+            2,
+            13
+          ],
+          [
+            11,
+            3,
+            14
+          ],
+          [
+            11,
+            5,
+            15
+          ],
+          [
+            15,
+            1,
+            12
+          ],
+          [
+            15,
+            2,
+            16
+          ],
+          [
+            15,
+            3,
+            3
+          ],
+          [
+            15,
+            5,
+            17
+          ],
+          [
+            17,
+            1,
+            5
+          ],
+          [
+            17,
+            2,
+            7
+          ],
+          [
+            17,
+            3,
+            3
+          ],
+          [
+            17,
+            5,
+            18
+          ],
+          [
+            18,
+            1,
+            10
+          ],
+          [
+            18,
+            2,
+            19
+          ],
+          [
+            18,
+            3,
+            3
+          ],
+          [
+            18,
+            5,
+            20
+          ],
+          [
+            20,
+            1,
+            12
+          ],
+          [
+            20,
+            2,
+            21
+          ],
+          [
+            20,
+            3,
+            3
+          ],
+          [
+            20,
+            5,
+            22
+          ],
+          [
+            22,
+            1,
+            16
+          ],
+          [
+            22,
+            2,
+            1
+          ],
+          [
+            22,
+            3,
+            3
+          ]
+        ],
+        "events": [
+          0,
+          4,
+          6,
+          9,
+          11,
+          15,
+          17,
+          18,
+          20,
+          22
+        ],
+        "status": "ok"
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "typed_query",
+      "depth": 1,
+      "text": "Amelia showed Aiden a bread. Amelia gave Bob a bread. Amelia gave Ella a cup.",
+      "query": {
+        "start": "Amelia",
+        "theme": "bread",
+        "depth": 1
+      },
+      "expected": "Bob",
+      "trace": {
+        "answer": "",
+        "status": "missing",
+        "trace": []
+      }
+    },
+    {
+      "seed": 503,
+      "model": "lplm_ablated_oracle",
+      "split": "typed_query",
+      "depth": 8,
+      "text": "Elijah gave Benjamin a cup. Noah gave Aiden a cup. Sophia gave Amelia a cup. Chloe gave Olivia a cup. Amelia gave Elijah a cup. Victoria gave Noah a cup. Victoria showed Bob a cup. Victoria gave Elizabeth a bread. Aiden gave Sophia a cup. Benjamin gave Chloe a cup.",
+      "query": {
+        "start": "Victoria",
+        "theme": "cup",
+        "depth": 8
+      },
+      "expected": "Olivia",
+      "trace": {
+        "answer": "",
+        "status": "missing",
+        "trace": [
+          {
+            "bindings": {
+              "giver": "Victoria",
+              "item": "cup",
+              "receiver": "Noah"
+            },
+            "event": 14,
+            "support": [
+              20,
+              21,
+              22
+            ]
+          },
+          {
+            "bindings": {
+              "giver": "Noah",
+              "item": "cup",
+              "receiver": "Aiden"
+            },
+            "event": 4,
+            "support": [
+              4,
+              5,
+              6
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "os_self_peak_rss_bytes": 489603072
+}

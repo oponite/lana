@@ -1,0 +1,56 @@
+import "./graph.lana" as graph;
+fn tokens(text) {
+    let out = []; let start = 0; let i = 0;
+    while (i < string_length(text)) {
+        let c = string_byte_at(text, i); let separator = false;
+        if (c == 32) { separator = true; } if (c == 46) { separator = true; }
+        if (separator) {
+            if (i > start) { array_push(out, string_slice(text, start, i)); }
+            if (c == 46) { array_push(out, "."); }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if (i > start) { array_push(out, string_slice(text, start, i)); }
+    return out;
+}
+fn contains(values, text) {
+    let i = 0; while (i < array_length(values)) { if (values[i] == text) { return true; } i = i + 1; } return false;
+}
+fn clause(g, words, names, objects, properties) {
+    let n = array_length(words);
+    if (n == 2) {
+        if (words[0] == "It") { if (words[1] == "rained") { graph.add_event(g, "RAIN", "", "", "", ""); return true; } }
+        if (contains(names, words[0])) { if (words[1] == "slept") { graph.add_event(g, "SLEEP", words[0], "", "", ""); return true; } }
+        return false;
+    }
+    if (n < 4) { return false; }
+    if (!contains(names, words[0])) { return false; }
+    let p = ""; let recipient = ""; let article = 2;
+    if (words[1] == "gave") { p = "GIVE"; }
+    if (words[1] == "showed") { p = "SHOW"; }
+    if (p != "") {
+        if (!contains(names, words[2])) { return false; }
+        recipient = words[2]; article = 3;
+    } else { if (words[1] == "took") { p = "TAKE"; } else { return false; } }
+    if (n < article + 2) { return false; }
+    if (words[article] != "a") { return false; }
+    let prop = ""; let theme = words[article + 1];
+    if (n == article + 3) { prop = theme; theme = words[article + 2]; if (!contains(properties, prop)) { return false; } }
+    else { if (n != article + 2) { return false; } }
+    if (!contains(objects, theme)) { return false; }
+    graph.add_event(g, p, words[0], recipient, theme, prop); return true;
+}
+fn parse(text, lexicon) {
+    let g = graph.empty(); let words = tokens(text); let pending = []; let i = 0;
+    while (i < array_length(words)) {
+        if (words[i] == ".") {
+            if (!clause(g, pending, lexicon.names, lexicon.objects, lexicon.properties)) { map_set(g, "status", "unsupported"); return g; }
+            pending = [];
+        } else { array_push(pending, words[i]); }
+        i = i + 1;
+    }
+    if (array_length(pending) > 0) { map_set(g, "status", "unsupported"); }
+    if (array_length(g.events) == 0) { map_set(g, "status", "unsupported"); }
+    return g;
+}

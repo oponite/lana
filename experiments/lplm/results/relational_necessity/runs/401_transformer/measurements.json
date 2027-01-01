@@ -1,0 +1,481 @@
+{
+  "metrics": [
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "validation",
+      "n": 4096,
+      "exact_accuracy": 1.0,
+      "binding_accuracy": 1.0,
+      "nll": 0.044990898725861476,
+      "pairs": 2048,
+      "pair_exact_accuracy": 1.0,
+      "correct_participant_change": 1.0,
+      "unchanged_prediction_rate": 0.0,
+      "swap_0_accuracy": 1.0,
+      "swap_1_accuracy": 1.0
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "role",
+      "n": 4096,
+      "exact_accuracy": 1.0,
+      "binding_accuracy": 1.0,
+      "nll": 0.04393255799159176,
+      "pairs": 2048,
+      "pair_exact_accuracy": 1.0,
+      "correct_participant_change": 1.0,
+      "unchanged_prediction_rate": 0.0,
+      "swap_0_accuracy": 1.0,
+      "swap_1_accuracy": 1.0
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "compositional",
+      "n": 3072,
+      "exact_accuracy": 0.9954427083333334,
+      "binding_accuracy": 0.9954427083333334,
+      "nll": 0.045764355591390214,
+      "pairs": 1536,
+      "pair_exact_accuracy": 0.9908854166666666,
+      "correct_participant_change": 0.9908854166666666,
+      "unchanged_prediction_rate": 0.0,
+      "swap_0_accuracy": 0.9908854166666666,
+      "swap_1_accuracy": 1.0
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "surface_probe",
+      "n": 32,
+      "exact_accuracy": 0.0,
+      "binding_accuracy": 0.0,
+      "nll": 23.526626217852947,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_1",
+      "n": 256,
+      "exact_accuracy": 0.3984375,
+      "binding_accuracy": 0.3984375,
+      "nll": 6.005744943627824,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_2",
+      "n": 256,
+      "exact_accuracy": 0.2265625,
+      "binding_accuracy": 0.2265625,
+      "nll": 7.135569495854023,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_4",
+      "n": 256,
+      "exact_accuracy": 0.140625,
+      "binding_accuracy": 0.140625,
+      "nll": 6.688874965837776,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_8",
+      "n": 256,
+      "exact_accuracy": 0.1015625,
+      "binding_accuracy": 0.1015625,
+      "nll": 6.50318036881082,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    }
+  ],
+  "timings": [
+    {
+      "seed": 401,
+      "model": "transformer",
+      "scope": "continuation_batch_1",
+      "depth": 0,
+      "training_seconds": 11.818837375001749,
+      "baseline_harness_rss_bytes": 455180288,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.440916,
+      "p95_ms": 0.5062293999999999,
+      "std_ms": 0.04455186601434333,
+      "min_ms": 0.361084,
+      "repeats": 15,
+      "throughput_s": 2268.005697230312,
+      "cpu_ms": 9.388032000003932,
+      "sampled_process_tree_peak_rss_bytes": 732217344,
+      "samples_ms": [
+        0.361084,
+        0.454083,
+        0.440916,
+        0.405,
+        0.450083,
+        0.368708,
+        0.422959,
+        0.45575,
+        0.504292,
+        0.446959,
+        0.382959,
+        0.51075,
+        0.3835,
+        0.419167,
+        0.475542
+      ]
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "scope": "continuation_depth",
+      "depth": 1,
+      "exact_accuracy": 0.3984375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.358166,
+      "p95_ms": 0.4102588,
+      "std_ms": 0.03070481952571398,
+      "min_ms": 0.307833,
+      "repeats": 15,
+      "throughput_s": 2792.0014741767786,
+      "cpu_ms": 8.897535999999207,
+      "sampled_process_tree_peak_rss_bytes": 732938240,
+      "samples_ms": [
+        0.380792,
+        0.3485,
+        0.408709,
+        0.383625,
+        0.413875,
+        0.374625,
+        0.353667,
+        0.327875,
+        0.362167,
+        0.358166,
+        0.386041,
+        0.328958,
+        0.343,
+        0.317583,
+        0.307833
+      ]
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "scope": "continuation_depth",
+      "depth": 2,
+      "exact_accuracy": 0.2265625,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.310666,
+      "p95_ms": 0.40296689999999985,
+      "std_ms": 0.06991603339002833,
+      "min_ms": 0.222625,
+      "repeats": 15,
+      "throughput_s": 3218.891027663149,
+      "cpu_ms": 8.762367999999299,
+      "sampled_process_tree_peak_rss_bytes": 732954624,
+      "samples_ms": [
+        0.315959,
+        0.349542,
+        0.322,
+        0.342666,
+        0.299542,
+        0.304542,
+        0.321416,
+        0.527625,
+        0.310666,
+        0.295667,
+        0.222625,
+        0.228041,
+        0.305375,
+        0.349125,
+        0.225708
+      ]
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "scope": "continuation_depth",
+      "depth": 4,
+      "exact_accuracy": 0.140625,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.226209,
+      "p95_ms": 0.3248833,
+      "std_ms": 0.04651774791004206,
+      "min_ms": 0.181166,
+      "repeats": 15,
+      "throughput_s": 4420.690600285577,
+      "cpu_ms": 8.613887999999292,
+      "sampled_process_tree_peak_rss_bytes": 732954624,
+      "samples_ms": [
+        0.198959,
+        0.252667,
+        0.305084,
+        0.223041,
+        0.292667,
+        0.220083,
+        0.226209,
+        0.181166,
+        0.265208,
+        0.20375,
+        0.334334,
+        0.222375,
+        0.238333,
+        0.195291,
+        0.320833
+      ]
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "scope": "continuation_depth",
+      "depth": 8,
+      "exact_accuracy": 0.1015625,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.283458,
+      "p95_ms": 0.34113759999999993,
+      "std_ms": 0.04463400864632259,
+      "min_ms": 0.209375,
+      "repeats": 15,
+      "throughput_s": 3527.8595065230124,
+      "cpu_ms": 8.432640000002323,
+      "sampled_process_tree_peak_rss_bytes": 732954624,
+      "samples_ms": [
+        0.303042,
+        0.21625,
+        0.220375,
+        0.239375,
+        0.2735,
+        0.376167,
+        0.283458,
+        0.290334,
+        0.2405,
+        0.326125,
+        0.296583,
+        0.29925,
+        0.310667,
+        0.254375,
+        0.209375
+      ]
+    }
+  ],
+  "queries": [],
+  "examples": [
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "role",
+      "text": "Benjamin slept. Benjamin slept. It rained. It rained. Sofia showed Amelia a brush.",
+      "expected": [
+        2,
+        13,
+        22
+      ],
+      "prediction": [
+        2,
+        13,
+        22
+      ],
+      "expected_sentence": "Amelia inspected the brush.",
+      "sentence": "Amelia inspected the brush."
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "role",
+      "text": "Benjamin slept. Benjamin slept. It rained. It rained. Amelia showed Sofia a brush.",
+      "expected": [
+        2,
+        31,
+        22
+      ],
+      "prediction": [
+        2,
+        31,
+        22
+      ],
+      "expected_sentence": "Sofia inspected the brush.",
+      "sentence": "Sofia inspected the brush."
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "compositional",
+      "text": "It rained. It rained. Eleanor slept. Eleanor slept. Gabriel gave Riley a hat.",
+      "expected": [
+        0,
+        57,
+        9
+      ],
+      "prediction": [
+        0,
+        57,
+        9
+      ],
+      "expected_sentence": "Riley read the hat.",
+      "sentence": "Riley read the hat."
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "compositional",
+      "text": "It rained. It rained. Sofia slept. Sofia slept. Benjamin showed Eleanor a red hat.",
+      "expected": [
+        2,
+        51,
+        9
+      ],
+      "prediction": [
+        2,
+        51,
+        9
+      ],
+      "expected_sentence": "Eleanor inspected the hat.",
+      "sentence": "Eleanor inspected the hat."
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "surface_probe",
+      "text": "Amelia was given a apple by Isaac.",
+      "expected": [
+        0,
+        13,
+        15
+      ],
+      "prediction": [
+        -1,
+        -1,
+        -1
+      ],
+      "expected_sentence": "Amelia read the apple.",
+      "sentence": null
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "surface_probe",
+      "text": "Isaac gave a apple to Amelia.",
+      "expected": [
+        0,
+        13,
+        15
+      ],
+      "prediction": [
+        -1,
+        -1,
+        -1
+      ],
+      "expected_sentence": "Amelia read the apple.",
+      "sentence": null
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_1",
+      "text": "Mason gave Elijah a brush. Mason gave Michael a cup. Mason showed Amelia a brush.",
+      "expected": [
+        0,
+        20,
+        22
+      ],
+      "prediction": [
+        0,
+        13,
+        22
+      ],
+      "expected_sentence": "Elijah read the brush.",
+      "sentence": "Amelia read the brush."
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_1",
+      "text": "Emily gave Benjamin a hat. Emily gave Mason a box. Emily showed Eleanor a box.",
+      "expected": [
+        0,
+        12,
+        6
+      ],
+      "prediction": [
+        0,
+        51,
+        6
+      ],
+      "expected_sentence": "Mason read the box.",
+      "sentence": "Eleanor read the box."
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_8",
+      "text": "Sofia gave Elijah a ball. Zoey gave Benjamin a cup. Eleanor gave Sofia a ball. Gabriel gave Mason a ball. Mason gave Aria a ball. Zoey showed Oliver a ball. Grace gave Eleanor a ball. Elijah gave Emily a ball. Aria gave Grace a ball. Zoey gave Gabriel a ball.",
+      "expected": [
+        0,
+        21,
+        4
+      ],
+      "prediction": [
+        0,
+        31,
+        4
+      ],
+      "expected_sentence": "Emily read the ball.",
+      "sentence": "Sofia read the ball."
+    },
+    {
+      "seed": 401,
+      "model": "transformer",
+      "split": "depth_8",
+      "text": "Zoey gave Riley a hat. Benjamin gave Michael a hat. Grace gave Aria a apple. Sofia gave Isaac a hat. Riley gave Eleanor a hat. Elijah gave Zoey a hat. Grace showed Emily a hat. Michael gave Sofia a hat. Eleanor gave Benjamin a hat. Grace gave Elijah a hat.",
+      "expected": [
+        0,
+        64,
+        9
+      ],
+      "prediction": [
+        0,
+        18,
+        15
+      ],
+      "expected_sentence": "Isaac read the hat.",
+      "sentence": "Oliver read the apple."
+    }
+  ],
+  "os_self_peak_rss_bytes": 732954624
+}

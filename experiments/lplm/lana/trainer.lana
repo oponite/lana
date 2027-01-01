@@ -1,0 +1,33 @@
+import "./inference.lana" as inference;
+fn fresh() { return {counts: map_new(), observations: 0, alpha: 0.5, classes: 10, version: "lplm_frequency_v1"}; }
+fn update(model, graph, label) {
+    assert(label >= 0, "negative label"); assert(label < 10, "invalid label");
+    let ctx = inference.context(graph); assert(ctx.status == "ok", "invalid training graph");
+    if (!map_has(model.counts, ctx.key)) { map_set(model.counts, ctx.key, [0,0,0,0,0,0,0,0,0,0]); }
+    let counts = map_get(model.counts, ctx.key); counts[label] = counts[label] + 1;
+    map_set(model, "observations", model.observations + 1); return model;
+}
+fn probabilities(model, key) {
+    let counts = [0,0,0,0,0,0,0,0,0,0];
+    if (map_has(model.counts, key)) { counts = map_get(model.counts, key); }
+    let total = 10 * model.alpha; let i = 0;
+    while (i < 10) { total = total + counts[i]; i = i + 1; }
+    let probabilities = []; i = 0;
+    while (i < 10) { array_push(probabilities, (counts[i] + model.alpha) / total); i = i + 1; }
+    return probabilities;
+}
+fn validate(model) {
+    assert(model.version == "lplm_frequency_v1", "unsupported model version");
+    assert(model.classes == 10, "invalid class count");
+    assert(model.alpha > 0, "nonpositive smoothing"); assert(model.alpha < 1000000, "invalid smoothing");
+    let keys = map_keys(model.counts); let i = 0; let observations = 0;
+    while (i < array_length(keys)) {
+        let counts = map_get(model.counts, keys[i]); assert(array_length(counts) == 10, "invalid count row"); let j = 0;
+        while (j < 10) {
+            assert(counts[j] >= 0, "negative count"); assert(counts[j] < 1000000000, "count exceeds experimental bound");
+            assert(counts[j] == floor(counts[j]), "non-integer count"); observations = observations + counts[j]; j = j + 1;
+        }
+        i = i + 1;
+    }
+    assert(model.observations == observations, "observation count mismatch"); return true;
+}

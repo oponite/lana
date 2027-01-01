@@ -1,0 +1,114 @@
+{
+  "id_test": {
+    "lplm_parsed": {
+      "accuracy": 0.749,
+      "predicate_accuracy": 0.749,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5659021631676666,
+      "examples": 1000
+    },
+    "lplm_oracle": {
+      "accuracy": 0.749,
+      "predicate_accuracy": 0.749,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5659021631676666,
+      "examples": 1000
+    },
+    "transformer": {
+      "accuracy": 0.732,
+      "predicate_accuracy": 0.733,
+      "binding_accuracy": 0.999,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 0.999,
+      "nll": 0.6350488131285768,
+      "examples": 1000
+    },
+    "frequency": {
+      "accuracy": 0.749,
+      "predicate_accuracy": 0.749,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5659021631676666,
+      "examples": 1000
+    },
+    "lplm_hybrid_mps": {
+      "accuracy": 0.749,
+      "predicate_accuracy": 0.749,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5659021631676666,
+      "examples": 1000
+    },
+    "transformer_mps": {
+      "accuracy": 0.732,
+      "predicate_accuracy": 0.733,
+      "binding_accuracy": 0.999,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 0.999,
+      "nll": 0.6350488645126793,
+      "examples": 1000
+    }
+  },
+  "compositional_test": {
+    "lplm_parsed": {
+      "accuracy": 0.742,
+      "predicate_accuracy": 0.742,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5724884422059855,
+      "examples": 1000
+    },
+    "lplm_oracle": {
+      "accuracy": 0.742,
+      "predicate_accuracy": 0.742,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5724884422059855,
+      "examples": 1000
+    },
+    "transformer": {
+      "accuracy": 0.674,
+      "predicate_accuracy": 0.696,
+      "binding_accuracy": 0.937,
+      "agent_accuracy": 0.974,
+      "theme_accuracy": 0.94,
+      "nll": 1.061817777153326,
+      "examples": 1000
+    },
+    "frequency": {
+      "accuracy": 0.742,
+      "predicate_accuracy": 0.742,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5724884422059855,
+      "examples": 1000
+    },
+    "lplm_hybrid_mps": {
+      "accuracy": 0.742,
+      "predicate_accuracy": 0.742,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5724884422059855,
+      "examples": 1000
+    },
+    "transformer_mps": {
+      "accuracy": 0.674,
+      "predicate_accuracy": 0.696,
+      "binding_accuracy": 0.937,
+      "agent_accuracy": 0.974,
+      "theme_accuracy": 0.94,
+      "nll": 1.0618177613083057,
+      "examples": 1000
+    }
+  }
+}

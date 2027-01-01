@@ -1,0 +1,309 @@
+import "./core.lana" as core;
+fn spend(budget) {
+    assert(budget.remaining > 0, "reasoning budget exhausted; query incomplete");
+    map_set(budget, "remaining", budget.remaining - 1); return true;
+}
+fn boolean(value) { assert(type_of(value) == "bool", "expected Boolean"); return value; }
+fn assert_proposition(k, proposition_id, polarity, source, evidence_label, uncertain) {
+    core.check_id(proposition_id, k.propositions); boolean(polarity); boolean(uncertain); core.text(source); core.text(evidence_label);
+    let p = k.propositions[proposition_id]; assert(!k.contexts[p.context].closed, "context is closed");
+    let id = array_length(k.assertions);
+    array_push(k.assertions, {id: id, proposition: proposition_id, polarity: polarity, source: source,
+        evidence: evidence_label, uncertain: uncertain, active: true, override_snapshot: false});
+    core.add_index(k.assertion_scopes, core.scope_key(p.context, p.predicate), id);
+    map_set(k, "revision", k.revision + 1); invalidate(k, p.predicate, p.context); return id;
+}
+fn variables(k, pattern, names) {
+    core.check_id(pattern.predicate, k.predicates); boolean(pattern.polarity);
+    let roles = map_new(); let i = 0;
+    while (i < array_length(pattern.arguments)) {
+        let pair = pattern.arguments[i]; core.text(pair[0]); assert(!map_has(roles, pair[0]), "duplicate rule role"); map_set(roles, pair[0], true);
+        if (pair[1].kind == "variable") { core.text(pair[1].name); map_set(names, pair[1].name, true); }
+        else { core.argument(k, pair[1]); } i = i + 1;
+    }
+    return names;
+}
+fn reaches(k, from, target, depth) {
+    assert(depth <= 64, "rule dependency depth exceeds 64"); if (from == target) { return true; }
+    let i = 0;
+    while (i < array_length(k.rules)) {
+        let r = k.rules[i];
+        if (r.head.predicate == from) {
+            let j = 0;
+            while (j < array_length(r.body)) {
+                if (reaches(k, r.body[j].predicate, target, depth+1)) { return true; } j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+fn rule(k, name, version, body, head) {
+    core.text(name); core.text(version); assert(array_length(body) > 0, "rule needs premises");
+    let names = map_new(); let i = 0;
+    while (i < array_length(body)) {
+        variables(k, body[i], names);
+        assert(!reaches(k, body[i].predicate, head.predicate, 0), "cyclic rule dependency"); i = i + 1;
+    }
+    let outputs = variables(k, head, map_new()); let keys = map_keys(outputs); i = 0;
+    while (i < array_length(keys)) { assert(map_has(names, keys[i]), "unbound conclusion variable"); i = i + 1; }
+    let id = array_length(k.rules);
+    array_push(k.rules, {id: id, name: name, version: version, body: core.copy(body), head: core.copy(head)});
+    core.add_index(k.rule_heads, number_to_string(head.predicate), id);
+    map_set(k, "revision", k.revision + 1); invalidate(k, head.predicate, 0); return id;
+}
+fn invalidate(k, predicate, context) {
+    let i = 0;
+    while (i < array_length(k.cache)) {
+        let entry = k.cache[i];
+        if (entry.context == context) { if (reaches(k, entry.predicate, predicate, 0)) { map_set(entry, "valid", false); } }
+        i = i + 1;
+    }
+    return true;
+}
+fn cache_rows(k, predicate, context, rows) {
+    let entry = {predicate: predicate, context: context, valid: true, rows: core.copy(rows)}; let i = 0;
+    while (i < array_length(k.cache)) {
+        if (k.cache[i].predicate == predicate) { if (k.cache[i].context == context) { k.cache[i] = entry; return true; } } i = i + 1;
+    }
+    if (array_length(k.cache) < 32) { array_push(k.cache, entry); }
+    else {
+        i = 1; while (i < 32) { k.cache[i-1] = k.cache[i]; i = i + 1; } k.cache[31] = entry;
+    }
+    return true;
+}
+fn row(rows, proposition) {
+    let i = 0;
+    while (i < array_length(rows)) { if (rows[i].proposition == proposition) { return rows[i]; } i = i + 1; }
+    let result = {proposition: proposition, positive: [], negative: [], candidates: [], status: "unknown", polarity: null, mode: "B"};
+    array_push(rows, result); return result;
+}
+fn justify(rows, proposition, polarity, support) {
+    let r = row(rows, proposition);
+    if (polarity) { array_push(r.positive, core.copy(support)); } else { array_push(r.negative, core.copy(support)); } return true;
+}
+fn classify(r, hypothetical) {
+    let positive = array_length(r.positive) > 0; let negative = array_length(r.negative) > 0;
+    let status = "unknown"; let mode = "B"; map_set(r, "polarity", null);
+    if (array_length(r.candidates) > 0) { status = "uncertain"; }
+    if (positive) { status = "accepted"; map_set(r, "polarity", true); }
+    if (negative) { status = "accepted"; map_set(r, "polarity", false); }
+    if (positive) { if (negative) { status = "disputed"; map_set(r, "polarity", null); } }
+    if (status == "accepted") { if (!hypothetical) { mode = "A"; } }
+    map_set(r, "status", status); map_set(r, "mode", mode);
+    map_set(r, "hypothetical", hypothetical); return r;
+}
+fn unify(k, pattern, proposition, bindings) {
+    let out = core.copy(bindings); let i = 0;
+    while (i < array_length(pattern)) {
+        let role = pattern[i][0]; let term = pattern[i][1]; let found = false; let j = 0;
+        while (j < array_length(proposition.arguments)) {
+            let pair = proposition.arguments[j];
+            if (pair[0] == role) {
+                found = true;
+                if (term.kind == "variable") {
+                    if (map_has(out, term.name)) {
+                        if (json_stringify(core.argument(k, map_get(out, term.name))) != json_stringify(core.argument(k, pair[1]))) { return {ok: false}; }
+                    } else { map_set(out, term.name, pair[1]); }
+                } else {
+                    if (json_stringify(core.argument(k, term)) != json_stringify(core.argument(k, pair[1]))) { return {ok: false}; }
+                }
+            }
+            j = j + 1;
+        }
+        if (!found) { return {ok: false}; } i = i + 1;
+    }
+    return {ok: true, bindings: out};
+}
+fn instantiate(arguments, bindings) {
+    let out = []; let i = 0;
+    while (i < array_length(arguments)) {
+        let term = arguments[i][1]; if (term.kind == "variable") { term = map_get(bindings, term.name); }
+        array_push(out, [arguments[i][0], term]); i = i + 1;
+    }
+    return out;
+}
+fn evaluate(k, predicate, context, budget, depth) {
+    assert(depth <= 64, "reasoning depth exceeds 64"); spend(budget);
+    let cached = 0;
+    while (cached < array_length(k.cache)) {
+        let entry = k.cache[cached];
+        if (entry.valid) { if (entry.context == context) { if (entry.predicate == predicate) { return core.copy(entry.rows); } } }
+        cached = cached + 1;
+    }
+    map_set(k, "evaluations", k.evaluations + 1);
+    let rows = []; let i = 0; let scope = k.contexts[context];
+    while (i < array_length(scope.snapshot)) {
+        spend(budget); let inherited = scope.snapshot[i]; let p = k.propositions[inherited.proposition];
+        if (inherited.active) { if (p.predicate == predicate) { justify(rows, p.id, inherited.polarity, inherited.support); } } i = i + 1;
+    }
+    i = 0;
+    let assertion_ids = core.indexed(k.assertion_scopes, core.scope_key(context, predicate));
+    while (i < array_length(assertion_ids)) {
+        spend(budget); let a = k.assertions[assertion_ids[i]]; let p = k.propositions[a.proposition];
+        if (a.active) { if (p.context == context) { if (p.predicate == predicate) {
+            let support = {kind: "assertion", assertion: a.id, context: context};
+            if (scope.hypothetical) { map_set(support, "kind", "assumption"); }
+            if (a.uncertain) { array_push(row(rows, p.id).candidates, support); }
+            else { justify(rows, p.id, a.polarity, support); }
+        } } }
+        i = i + 1;
+    }
+    derive_into(k, predicate, context, budget, depth, rows);
+    i = 0; while (i < array_length(rows)) { classify(rows[i], k.contexts[context].hypothetical); i = i + 1; }
+    cache_rows(k, predicate, context, rows); return rows;
+}
+fn query_inference(k, predicate, context, limit) {
+    core.check_id(predicate, k.predicates); core.check_id(context, k.contexts);
+    assert(!k.contexts[context].closed, "context is closed");
+    assert(limit == floor(limit), "budget must be integral"); assert(limit > 0, "budget must be positive");
+    return evaluate(k, predicate, context, {remaining: limit}, 0);
+}
+fn open_hypothetical(k, parent, limit) {
+    core.check_id(parent, k.contexts); assert(!k.contexts[parent].closed, "parent context is closed");
+    assert(k.contexts[parent].depth < 8, "hypothetical nesting exceeds 8");
+    assert(limit > 0, "snapshot budget must be positive"); assert(limit == floor(limit), "budget must be integral");
+    let budget = {remaining: limit}; let accepted = []; let i = 0;
+    while (i < array_length(k.predicates)) {
+        let rows = evaluate(k, i, parent, budget, 0); let j = 0;
+        while (j < array_length(rows)) {
+            if (rows[j].status == "accepted") { array_push(accepted, core.copy(rows[j])); } j = j + 1;
+        }
+        i = i + 1;
+    }
+    let id = array_length(k.contexts); let rule_count = array_length(k.rules);
+    if (k.contexts[parent].hypothetical) { rule_count = k.contexts[parent].rule_count; }
+    array_push(k.contexts, {id: id, parent: parent, depth: k.contexts[parent].depth+1,
+        hypothetical: true, snapshot: [], closed: false, rule_count: rule_count});
+    i = 0;
+    while (i < array_length(accepted)) {
+        let r = accepted[i]; let p = k.propositions[r.proposition]; let proofs = r.positive;
+        if (!r.polarity) { proofs = r.negative; }
+        let independent = []; let j = 0;
+        while (j < array_length(proofs)) { if (proofs[j].kind != "rule") { array_push(independent, core.copy(proofs[j])); } j = j + 1; }
+        if (array_length(independent) > 0) {
+            let relocated = core.proposition(k, p.predicate, core.copy(p.arguments), p.event, p.time, id);
+            array_push(k.contexts[id].snapshot, {proposition: relocated, polarity: r.polarity, active: true,
+                support: {kind: "snapshot", parent: parent, revision: k.revision, proposition: p.id, justifications: independent}});
+        }
+        i = i + 1;
+    }
+    return id;
+}
+fn close_hypothetical(k, context) {
+    core.check_id(context, k.contexts); assert(context != 0, "cannot close factual context");
+    assert(!k.contexts[context].closed, "context already closed"); map_set(k.contexts[context], "closed", true); return context;
+}
+fn withdraw(k, assertion_id, source, evidence_label) {
+    core.check_id(assertion_id, k.assertions); core.text(source); core.text(evidence_label);
+    let a = k.assertions[assertion_id]; let p = k.propositions[a.proposition];
+    assert(!k.contexts[p.context].closed, "context is closed"); assert(a.active, "assertion already inactive");
+    map_set(a, "active", false); map_set(k, "revision", k.revision + 1);
+    array_push(k.resolutions, {kind: "withdrawal", assertion: assertion_id, source: source, evidence: evidence_label, revision: k.revision});
+    refresh_snapshot(k, p); invalidate(k, p.predicate, p.context); return assertion_id;
+}
+fn resolve_dispute(k, proposition_id, keep, source, evidence_label) {
+    core.check_id(proposition_id, k.propositions); core.text(source); core.text(evidence_label);
+    let p = k.propositions[proposition_id]; assert(!k.contexts[p.context].closed, "context is closed");
+    assert(array_length(keep) > 0, "resolution needs retained support"); let retained = map_new(); let i = 0;
+    core.check_id(keep[0], k.assertions); let polarity = k.assertions[keep[0]].polarity;
+    while (i < array_length(keep)) {
+        core.check_id(keep[i], k.assertions); let a = k.assertions[keep[i]];
+        assert(a.proposition == proposition_id, "resolution support concerns another proposition");
+        assert(a.active, "resolution support is inactive"); assert(!a.uncertain, "candidate assertion cannot resolve a dispute");
+        assert(a.polarity == polarity, "resolution retains incompatible support");
+        map_set(retained, number_to_string(a.id), true); i = i + 1;
+    }
+    i = 0;
+    while (i < array_length(k.assertions)) {
+        let a = k.assertions[i];
+        if (a.proposition == proposition_id) { if (!map_has(retained, number_to_string(a.id))) { map_set(a, "active", false); } }
+        i = i + 1;
+    }
+    map_set(k, "revision", k.revision + 1);
+    array_push(k.resolutions, {kind: "resolution", proposition: proposition_id, retained: core.copy(keep),
+        source: source, evidence: evidence_label, revision: k.revision});
+    refresh_snapshot(k, p); invalidate(k, p.predicate, p.context); return proposition_id;
+}
+fn inspect_evidence(k, proposition_id, limit) {
+    core.check_id(proposition_id, k.propositions); let p = k.propositions[proposition_id];
+    let rows = query_inference(k, p.predicate, p.context, limit); let current = row(rows, proposition_id); let claims = []; let i = 0;
+    while (i < array_length(k.assertions)) { if (k.assertions[i].proposition == proposition_id) { array_push(claims, core.copy(k.assertions[i])); } i = i + 1; }
+    return {conclusion: current, assertions: claims, resolutions: core.copy(k.resolutions)};
+}
+fn assume(k, proposition_id, polarity, source, evidence_label) {
+    core.check_id(proposition_id, k.propositions); let p = k.propositions[proposition_id];
+    assert(k.contexts[p.context].hypothetical, "assumptions require a hypothetical context");
+    let id = assert_proposition(k, proposition_id, polarity, source, evidence_label, false);
+    map_set(k.assertions[id], "override_snapshot", true); refresh_snapshot(k, p); return id;
+}
+fn refresh_snapshot(k, p) {
+    let overriding = false; let i = 0;
+    while (i < array_length(k.assertions)) {
+        let a = k.assertions[i];
+        if (a.proposition == p.id) { if (a.active) { if (a.override_snapshot) { overriding = true; } } } i = i + 1;
+    }
+    i = 0;
+    while (i < array_length(k.contexts[p.context].snapshot)) {
+        let inherited = k.contexts[p.context].snapshot[i];
+        if (inherited.proposition == p.id) { map_set(inherited, "active", !overriding); } i = i + 1;
+    }
+    return true;
+}
+fn query_relationship(k, predicate, arguments, context, limit) {
+    core.canonical_arguments(k, arguments); let rows = query_inference(k, predicate, context, limit); let found = []; let i = 0;
+    while (i < array_length(rows)) {
+        let p = k.propositions[rows[i].proposition];
+        if (core.matches(k, p, predicate, arguments, context)) { array_push(found, {structure: core.copy(p), conclusion: rows[i]}); } i = i + 1;
+    }
+    let status = "matched"; if (array_length(found) == 0) { status = "unknown"; }
+    return {status: status, matches: found};
+}
+
+fn derive_into(k, predicate, context, budget, depth, rows) {
+    let scope = k.contexts[context];
+    let i = 0; let rule_ids = core.indexed(k.rule_heads, number_to_string(predicate));
+    while (i < array_length(rule_ids)) {
+        let r = k.rules[rule_ids[i]];
+        let enabled = true; if (scope.hypothetical) { if (r.id >= scope.rule_count) { enabled = false; } }
+        if (r.head.predicate != predicate) { enabled = false; }
+        if (enabled) {
+            let states = [{bindings: map_new(), premises: [], event: null, time: ""}]; let j = 0;
+            while (j < array_length(r.body)) {
+                let premise = r.body[j]; let candidates = evaluate(k, premise.predicate, context, budget, depth+1);
+                let next = []; let s = 0;
+                while (s < array_length(states)) {
+                    let c = 0;
+                    while (c < array_length(candidates)) {
+                        spend(budget); let candidate = candidates[c]; let p = k.propositions[candidate.proposition]; let state = states[s];
+                        let compatible = true;
+                        if (j > 0) { if (p.event != state.event) { compatible = false; } if (p.time != state.time) { compatible = false; } }
+                        if (candidate.status != "accepted") { compatible = false; }
+                        if (candidate.polarity != premise.polarity) { compatible = false; }
+                        if (compatible) {
+                            let unified = unify(k, premise.arguments, p, state.bindings);
+                            if (unified.ok) {
+                                let dependencies = core.copy(state.premises); let proofs = candidate.positive;
+                                if (!premise.polarity) { proofs = candidate.negative; }
+                                array_push(dependencies, {proposition: p.id, polarity: premise.polarity, justifications: proofs});
+                                array_push(next, {bindings: unified.bindings, premises: dependencies, event: p.event, time: p.time});
+                            }
+                        }
+                        c = c + 1;
+                    }
+                    s = s + 1;
+                }
+                states = next; j = j + 1;
+            }
+            let s = 0;
+            while (s < array_length(states)) {
+                spend(budget); let completed = states[s];
+                let p = core.proposition(k, predicate, instantiate(r.head.arguments, completed.bindings), completed.event, completed.time, context);
+                let support = {kind: "rule", rule: r.id, version: r.version, premises: completed["premises"]};
+                justify(rows, p, r.head.polarity, support); s = s + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return true;
+}

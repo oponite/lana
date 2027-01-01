@@ -1,0 +1,22 @@
+{
+  "metrics_rows": 320,
+  "independent_seeds": 5,
+  "training_jobs": 25,
+  "dataset_partition_hashes_verified": 45,
+  "previous_experiment_files_verified": 48,
+  "previous_experiment_changed_files": [],
+  "new_tests_passed": 11,
+  "legacy_tests_passed": 20,
+  "full_legacy_predictor_parity": true,
+  "oracle_parity_supported": true,
+  "retrained_vs_inference_only_ablation_parity": true,
+  "seed_101_checkpoint_replay": {
+    "lexical": 0.4166666666666667,
+    "positional": 1.0,
+    "transformer": 0.9313151041666666,
+    "lplm_full": 1.0,
+    "lplm_ablated": 0.4947916666666667
+  },
+  "charts_visually_reviewed": 5,
+  "source_hashes_verified": true
+}

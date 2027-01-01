@@ -1,0 +1,132 @@
+{
+  "budget_seconds": 2.9007773750054184,
+  "transformer_training": {
+    "selected_epoch": 7,
+    "selected_exposures": 70000,
+    "best_validation_accuracy": 0.752,
+    "seconds": 3.0776564160041744,
+    "training_seconds": 2.9028842490006355,
+    "preparation_seconds": 0.03426729100465309,
+    "optimization_seconds": 2.8675867069905507,
+    "validation_seconds": 0.17477220900036627,
+    "cpu_seconds": 6.990257,
+    "history": [
+      {
+        "epoch": 1,
+        "observations": 10000,
+        "unique_observations": 10000,
+        "seconds": 0.3593477079994045,
+        "training_seconds": 0.34238650000770576,
+        "validation_accuracy": 0.096
+      },
+      {
+        "epoch": 2,
+        "observations": 20000,
+        "unique_observations": 10000,
+        "seconds": 0.6757768750030664,
+        "training_seconds": 0.6411476240100455,
+        "validation_accuracy": 0.305
+      },
+      {
+        "epoch": 3,
+        "observations": 30000,
+        "unique_observations": 10000,
+        "seconds": 0.9912979580039973,
+        "training_seconds": 0.9389539580079145,
+        "validation_accuracy": 0.583
+      },
+      {
+        "epoch": 4,
+        "observations": 40000,
+        "unique_observations": 10000,
+        "seconds": 1.3071947080024984,
+        "training_seconds": 1.2372465410080622,
+        "validation_accuracy": 0.697
+      },
+      {
+        "epoch": 5,
+        "observations": 50000,
+        "unique_observations": 10000,
+        "seconds": 1.6305637910045334,
+        "training_seconds": 1.542849166005908,
+        "validation_accuracy": 0.718
+      },
+      {
+        "epoch": 6,
+        "observations": 60000,
+        "unique_observations": 10000,
+        "seconds": 1.95329541600222,
+        "training_seconds": 1.8482612489970052,
+        "validation_accuracy": 0.719
+      },
+      {
+        "epoch": 7,
+        "observations": 70000,
+        "unique_observations": 10000,
+        "seconds": 2.278728041004797,
+        "training_seconds": 2.1565279150017886,
+        "validation_accuracy": 0.752
+      },
+      {
+        "epoch": 8,
+        "observations": 80000,
+        "unique_observations": 10000,
+        "seconds": 2.5955189160013106,
+        "training_seconds": 2.4554469989961945,
+        "validation_accuracy": 0.739
+      },
+      {
+        "epoch": 9,
+        "observations": 90000,
+        "unique_observations": 10000,
+        "seconds": 2.911935791002179,
+        "training_seconds": 2.754462581993721,
+        "validation_accuracy": 0.723
+      },
+      {
+        "epoch": 10,
+        "observations": 94864,
+        "unique_observations": 10000,
+        "seconds": 3.0775053329998627,
+        "training_seconds": 2.9027331239994965,
+        "validation_accuracy": 0.739
+      }
+    ],
+    "training_exposures": 94864,
+    "epochs_completed": 10,
+    "requested_epochs": 1000,
+    "optimizer": "AdamW",
+    "learning_rate": 0.003,
+    "batch": 128,
+    "device": "cpu",
+    "budget_seconds": 2.9007773750054184,
+    "budget_exhausted": true
+  },
+  "transformer_validation": {
+    "accuracy": 0.752,
+    "predicate_accuracy": 0.774,
+    "binding_accuracy": 0.968,
+    "agent_accuracy": 0.981,
+    "theme_accuracy": 0.987,
+    "nll": 0.698665097612367,
+    "examples": 1000
+  },
+  "transformer_id_test": {
+    "accuracy": 0.733,
+    "predicate_accuracy": 0.747,
+    "binding_accuracy": 0.976,
+    "agent_accuracy": 0.985,
+    "theme_accuracy": 0.991,
+    "nll": 0.7030550254269915,
+    "examples": 1000
+  },
+  "transformer_compositional_test": {
+    "accuracy": 0.673,
+    "predicate_accuracy": 0.734,
+    "binding_accuracy": 0.922,
+    "agent_accuracy": 0.947,
+    "theme_accuracy": 0.973,
+    "nll": 1.1004658843393864,
+    "examples": 1000
+  }
+}

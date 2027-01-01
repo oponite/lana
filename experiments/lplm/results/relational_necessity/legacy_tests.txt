@@ -1,0 +1,27 @@
+test_ambiguous_missing (test_experiment.ExperimentTests.test_ambiguous_missing) ... ok
+test_arity_and_unsupported (test_experiment.ExperimentTests.test_arity_and_unsupported) ... ok
+test_compositional_bindings (test_experiment.ExperimentTests.test_compositional_bindings) ... ok
+test_device_events_complete (test_experiment.ExperimentTests.test_device_events_complete) ... ok
+test_empty_role_graph_hybrid (test_experiment.ExperimentTests.test_empty_role_graph_hybrid) ... ok
+test_extraction_graph_serialization_shared_identity (test_experiment.ExperimentTests.test_extraction_graph_serialization_shared_identity) ... ok
+test_gpu_reference_equivalence (test_experiment.ExperimentTests.test_gpu_reference_equivalence) ... ok
+test_gpu_unsupported_cpu_fallback (test_experiment.ExperimentTests.test_gpu_unsupported_cpu_fallback) ... ok
+test_hybrid_end_to_end_equivalence (test_experiment.ExperimentTests.test_hybrid_end_to_end_equivalence) ... ok
+test_hybrid_provenance_tamper_rejected (test_experiment.ExperimentTests.test_hybrid_provenance_tamper_rejected) ... ok
+test_invalid_model_rejected (test_experiment.ExperimentTests.test_invalid_model_rejected) ... ok
+test_lana_tensor_traversal_parity (test_experiment.ExperimentTests.test_lana_tensor_traversal_parity) ... ok
+test_learns_counts_and_unseen_copying (test_experiment.ExperimentTests.test_learns_counts_and_unseen_copying) ... ok
+test_malformed_graph_rejected (test_experiment.ExperimentTests.test_malformed_graph_rejected) ... ok
+test_normalization_replay_uncertainty_generation (test_experiment.ExperimentTests.test_normalization_replay_uncertainty_generation) ... ok
+test_scaling_lengths (test_experiment.ExperimentTests.test_scaling_lengths) ... ok
+test_sound_rule_binding_traversal (test_experiment.ExperimentTests.test_sound_rule_binding_traversal) ... ok
+test_split_no_template_or_pair_leakage (test_experiment.ExperimentTests.test_split_no_template_or_pair_leakage) ... ok
+test_transformer_one_block_and_gpu (test_experiment.ExperimentTests.test_transformer_one_block_and_gpu) ... ok
+test_transformer_validation_selection_replay (test_experiment.ExperimentTests.test_transformer_validation_selection_replay) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 1.822s
+
+OK
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=5 encoding='utf-8'>

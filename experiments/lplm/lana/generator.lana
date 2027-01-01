@@ -1,0 +1,7 @@
+fn sentence(label, actor, theme) {
+    let verbs = ["read", "kept", "inspected", "admired", "used", "returned", "rested", "waited", "cleared", "rained"];
+    let subject = actor; if (subject == "") { subject = "It"; }
+    let text = string_concat(subject, string_concat(" ", verbs[label]));
+    if (theme != "") { text = string_concat(text, string_concat(" the ", theme)); }
+    return string_concat(text, ".");
+}

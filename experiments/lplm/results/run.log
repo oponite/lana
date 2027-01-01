@@ -1,0 +1,9 @@
+1. Generating data and running correctness tests.
+2. Training on CPU; available inference devices: ['cpu', 'mps'].
+2026-10-19 20:35:02.916 system_profiler[85461:1550988] hw.cpufamily: 0x17d5b93a
+   100 examples: LPLM validation 0.781; Transformer 0.081
+   1000 examples: LPLM validation 0.781; Transformer 0.240
+   10000 examples: LPLM validation 0.781; Transformer 0.759
+3. Measuring end-to-end inference and kernels.
+4. Measuring independent scaling sweeps.
+5. Saved results/REPORT.md and figures.

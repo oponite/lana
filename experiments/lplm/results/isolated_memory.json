@@ -1,0 +1,46 @@
+[
+  {
+    "system": "lplm",
+    "device": "cpu",
+    "batch": 128,
+    "baseline_harness_rss_bytes": 205373440,
+    "sampled_process_tree_peak_rss_bytes": 249577472,
+    "sampled_peak_above_harness_bytes": 44204032,
+    "os_self_peak_rss_bytes": 206454784,
+    "sampled_gpu_allocated_peak_bytes": null,
+    "sampled_gpu_driver_peak_bytes": null
+  },
+  {
+    "system": "lplm",
+    "device": "mps",
+    "batch": 128,
+    "baseline_harness_rss_bytes": 204898304,
+    "sampled_process_tree_peak_rss_bytes": 409436160,
+    "sampled_peak_above_harness_bytes": 204537856,
+    "os_self_peak_rss_bytes": 339902464,
+    "sampled_gpu_allocated_peak_bytes": 35072,
+    "sampled_gpu_driver_peak_bytes": 8880128
+  },
+  {
+    "system": "transformer",
+    "device": "cpu",
+    "batch": 128,
+    "baseline_harness_rss_bytes": 204849152,
+    "sampled_process_tree_peak_rss_bytes": 229277696,
+    "sampled_peak_above_harness_bytes": 24428544,
+    "os_self_peak_rss_bytes": 229277696,
+    "sampled_gpu_allocated_peak_bytes": null,
+    "sampled_gpu_driver_peak_bytes": null
+  },
+  {
+    "system": "transformer",
+    "device": "mps",
+    "batch": 128,
+    "baseline_harness_rss_bytes": 206176256,
+    "sampled_process_tree_peak_rss_bytes": 394592256,
+    "sampled_peak_above_harness_bytes": 188416000,
+    "os_self_peak_rss_bytes": 394592256,
+    "sampled_gpu_allocated_peak_bytes": 7019776,
+    "sampled_gpu_driver_peak_bytes": 46907392
+  }
+]

@@ -1,0 +1,112 @@
+[
+  {
+    "tokens": 16,
+    "examples": 128,
+    "lplm_parsed": {
+      "accuracy": 0.7734375,
+      "predicate_accuracy": 0.7734375,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5423430345532902,
+      "examples": 128
+    },
+    "transformer": {
+      "accuracy": 0.7578125,
+      "predicate_accuracy": 0.7578125,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5959682354449104,
+      "examples": 128
+    }
+  },
+  {
+    "tokens": 32,
+    "examples": 128,
+    "lplm_parsed": {
+      "accuracy": 0.6875,
+      "predicate_accuracy": 0.6875,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.6347876263073634,
+      "examples": 128
+    },
+    "transformer": {
+      "accuracy": 0.0,
+      "predicate_accuracy": 0.28125,
+      "binding_accuracy": 0.0078125,
+      "agent_accuracy": 0.09375,
+      "theme_accuracy": 0.03125,
+      "nll": 19.29530455075868,
+      "examples": 128
+    }
+  },
+  {
+    "tokens": 64,
+    "examples": 128,
+    "lplm_parsed": {
+      "accuracy": 0.75,
+      "predicate_accuracy": 0.75,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5653565058313728,
+      "examples": 128
+    },
+    "transformer": {
+      "accuracy": 0.0,
+      "predicate_accuracy": 0.0390625,
+      "binding_accuracy": 0.0,
+      "agent_accuracy": 0.0078125,
+      "theme_accuracy": 0.015625,
+      "nll": 22.12763764771954,
+      "examples": 128
+    }
+  },
+  {
+    "tokens": 128,
+    "examples": 128,
+    "lplm_parsed": {
+      "accuracy": 0.78125,
+      "predicate_accuracy": 0.78125,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5305999848658797,
+      "examples": 128
+    },
+    "transformer": {
+      "accuracy": 0.0,
+      "predicate_accuracy": 0.0546875,
+      "binding_accuracy": 0.0,
+      "agent_accuracy": 0.015625,
+      "theme_accuracy": 0.0390625,
+      "nll": 21.98432294766887,
+      "examples": 128
+    }
+  },
+  {
+    "tokens": 256,
+    "examples": 128,
+    "lplm_parsed": {
+      "accuracy": 0.765625,
+      "predicate_accuracy": 0.765625,
+      "binding_accuracy": 1.0,
+      "agent_accuracy": 1.0,
+      "theme_accuracy": 1.0,
+      "nll": 0.5580507915323323,
+      "examples": 128
+    },
+    "transformer": {
+      "accuracy": 0.0,
+      "predicate_accuracy": 0.0390625,
+      "binding_accuracy": 0.0,
+      "agent_accuracy": 0.0078125,
+      "theme_accuracy": 0.0078125,
+      "nll": 22.39872272449279,
+      "examples": 128
+    }
+  }
+]

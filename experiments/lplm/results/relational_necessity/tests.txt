@@ -1,0 +1,24 @@
+test_ablation_preserves_nonsemantic_structure (test_relational.RelationalTests.test_ablation_preserves_nonsemantic_structure) ... ok
+test_balancing_and_compositional_holdout (test_relational.RelationalTests.test_balancing_and_compositional_holdout) ... ok
+test_matched_swaps (test_relational.RelationalTests.test_matched_swaps) ... ok
+test_query_rejects_wrong_predicate_theme_ambiguity_and_cycles (test_relational.RelationalTests.test_query_rejects_wrong_predicate_theme_ambiguity_and_cycles) ... ok
+test_raw_baselines_do_not_read_graph_or_targets (test_relational.RelationalTests.test_raw_baselines_do_not_read_graph_or_targets) ... ok
+test_reproducibility (test_relational.RelationalTests.test_reproducibility) ... ok
+test_seed_paired_interval (test_relational.RelationalTests.test_seed_paired_interval) ... ok
+test_transformer_training_replay (test_relational.RelationalTests.test_transformer_training_replay) ... ok
+test_typed_queries_depth_and_distractors (test_relational.RelationalTests.test_typed_queries_depth_and_distractors) ... ok
+test_unsupported_surface_forms_count_as_failures (test_relational.RelationalTests.test_unsupported_surface_forms_count_as_failures) ... ok
+test_variable_binding_and_oracle_parity (test_relational.RelationalTests.test_variable_binding_and_oracle_parity) ... /opt/homebrew/Cellar/python@3.13/3.13.15/Frameworks/Python.framework/Versions/3.13/lib/python3.13/unittest/case.py:606: ResourceWarning: unclosed file <_io.TextIOWrapper name=6 encoding='utf-8'>
+  if method() is not None:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/opt/homebrew/Cellar/python@3.13/3.13.15/Frameworks/Python.framework/Versions/3.13/lib/python3.13/unittest/case.py:606: ResourceWarning: unclosed file <_io.TextIOWrapper name=7 encoding='utf-8'>
+  if method() is not None:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 2.708s
+
+OK
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=5 encoding='utf-8'>

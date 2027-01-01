@@ -1,0 +1,121 @@
+import "./core.lana" as core;
+import "./reason.lana" as reason;
+import "./language.lana" as language;
+fn fresh() {
+    return {version: "lplm_categorical_v2", rows: map_new(), observations: 0, examples: [], revision: -1};
+}
+fn descriptor(k, proposition_id) {
+    core.check_id(proposition_id, k.propositions); let p = k.propositions[proposition_id];
+    return [p.predicate, core.canonical_arguments(k, p.arguments), p.event, p.time, p.context];
+}
+fn history_key(k, history, condition) {
+    assert(type_of(condition) == "string", "condition must be a string"); let values = []; let i = 0;
+    while (i < array_length(history)) {
+        let report = reason.inspect_evidence(k, history[i], 100000);
+        array_push(values, [descriptor(k, history[i]), report["conclusion"].status, report["conclusion"].polarity]); i = i + 1;
+    }
+    return json_stringify([values, condition]);
+}
+fn current_support(k, proposition_id, budget) {
+    core.check_id(proposition_id, k.propositions); let p = k.propositions[proposition_id];
+    assert(!k.contexts[p.context].closed, "context is closed");
+    return reason.row(reason.evaluate(k, p.predicate, p.context, budget, 0), proposition_id);
+}
+fn accepted(k, proposition_id) {
+    let report = current_support(k, proposition_id, {remaining: 100000});
+    assert(report.status == "accepted", "training requires accepted observations");
+    assert(!k.contexts[k.propositions[proposition_id].context].hypothetical, "hypothetical training is not an observation");
+    return core.copy(report);
+}
+fn continuation(k, proposition_id) {
+    let p = k.propositions[proposition_id];
+    // Prediction leaves future occurrence identity and temporal scope unbound.
+    return {predicate: p.predicate, arguments: core.copy(p.arguments), event: null, time: null, context: p.context};
+}
+fn training_example(k, id, history, target, condition) {
+    assert(type_of(history) == "array", "history must be an array");
+    assert(type_of(condition) == "string", "condition must be a string"); let supports = []; let i = 0;
+    while (i < array_length(history)) { array_push(supports, accepted(k, history[i])); i = i + 1; }
+    array_push(supports, accepted(k, target));
+    return {id: id, history: core.copy(history), target: target, condition: condition, supports: supports,
+        active: true, revision: k.revision, supersedes: null, correction: null};
+}
+fn update_model(k, model, history, target, condition) {
+    let example = training_example(k, array_length(model["examples"]), history, target, condition);
+    array_push(model["examples"], example); map_set(model, "revision", -1); return array_length(model["examples"]);
+}
+fn correct_example(k, model, id, replacement, source, evidence_label) {
+    core.check_id(id, model["examples"]); core.text(source); core.text(evidence_label);
+    let prior = model["examples"][id]; assert(prior.active, "training example already inactive");
+    let next_id = null;
+    if (type_of(replacement) != "null") {
+        assert(type_of(replacement) == "map", "replacement must be an object or null");
+        let next = training_example(k, array_length(model["examples"]), replacement["history"], replacement["target"], replacement["condition"]);
+        map_set(next, "supersedes", id); next_id = next.id; array_push(model["examples"], next);
+    }
+    map_set(prior, "active", false);
+    map_set(prior, "correction", {source: source, evidence: evidence_label, replacement: next_id, revision: k.revision});
+    map_set(model, "revision", -1); return {example: id, replacement: next_id};
+}
+fn eligible(k, example, budget) {
+    if (!example.active) { return false; } let i = 0;
+    while (i < array_length(example.supports)) {
+        let prior = example.supports[i]; let p = k.propositions[prior.proposition];
+        if (k.contexts[p.context].hypothetical) { return false; }
+        let current = current_support(k, p.id, budget);
+        if (current.status != "accepted") { return false; }
+        if (current.polarity != prior.polarity) { return false; } i = i + 1;
+    }
+    return true;
+}
+fn count_example(k, model, example) {
+    let supports = example["supports"]; let target_support = supports[array_length(supports)-1];
+    let polarity = target_support["polarity"]; let key = history_key(k, example["history"], example["condition"]);
+    let structure = continuation(k, example["target"]); let signature = json_stringify([structure, polarity]);
+    if (!map_has(model["rows"], key)) { map_set(model["rows"], key, map_new()); }
+    let counts = map_get(model["rows"], key);
+    if (!map_has(counts, signature)) { map_set(counts, signature, {count: 0, proposition: structure, polarity: polarity}); }
+    let cell = map_get(counts, signature); map_set(cell, "count", cell["count"] + 1);
+    map_set(model, "observations", model["observations"] + 1); return true;
+}
+fn validate_model(k, model) {
+    assert(model["version"] == "lplm_categorical_v2", "unsupported model version"); let total = 0;
+    let keys = map_keys(model["rows"]); let i = 0;
+    while (i < array_length(keys)) {
+        let cells = map_get(model["rows"], keys[i]); let targets = map_keys(cells); let j = 0;
+        assert(array_length(targets) > 0, "empty conditional row");
+        while (j < array_length(targets)) {
+            let cell = map_get(cells, targets[j]); assert(cell["count"] > 0, "nonpositive model count");
+            assert(cell["count"] == floor(cell["count"]), "fractional model count"); assert(cell["count"] <= 1000000000, "model count exceeds bound");
+            core.check_id(cell["proposition"].predicate, k.predicates); core.canonical_arguments(k, cell["proposition"].arguments);
+            reason.boolean(cell["polarity"]); total = total + cell["count"]; j = j + 1;
+        }
+        i = i + 1;
+    }
+    assert(total == model["observations"], "model observation count mismatch"); return true;
+}
+fn rebuild(k, model, budget) {
+    if (model["revision"] == k.revision) { return false; }
+    // shortcut: recount all examples after revisions; index dependencies if measured rebuild cost warrants it.
+    let candidate = fresh(); let i = 0;
+    while (i < array_length(model["examples"])) {
+        reason.spend(budget); let example = model["examples"][i];
+        if (eligible(k, example, budget)) { count_example(k, candidate, example); } i = i + 1;
+    }
+    validate_model(k, candidate);
+    map_set(model, "rows", candidate["rows"]); map_set(model, "observations", candidate["observations"]);
+    map_set(model, "revision", k.revision); return true;
+}
+fn predict_next(k, model, history, condition) {
+    rebuild(k, model, {remaining: 100000}); validate_model(k, model); let key = history_key(k, history, condition);
+    if (!map_has(model["rows"], key)) { return {status: "unknown", reason: "unseen history or condition", candidates: []}; }
+    let cells = map_get(model["rows"], key); let keys = map_keys(cells); let total = 0; let i = 0;
+    while (i < array_length(keys)) { total = total + map_get(cells, keys[i]).count; i = i + 1; }
+    let candidates = []; i = 0;
+    while (i < array_length(keys)) {
+        let cell = map_get(cells, keys[i]);
+        array_push(candidates, {status: "predicted", probability: cell["count"] / total, structure: core.copy(cell["proposition"]),
+            polarity: cell["polarity"], sentence: string_concat("Predicted: ", language.realize(k, cell["proposition"], cell["polarity"]))}); i = i + 1;
+    }
+    return {status: "predicted", candidates: candidates, observations: total};
+}

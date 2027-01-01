@@ -1,0 +1,113 @@
+import "./core.lana" as core;
+import "./reason.lana" as reason;
+import "../lana/parser.lana" as tokenizer;
+// Names resolve only through the caller's explicit discourse bindings.
+fn participant(k, referents, name) {
+    assert(map_has(referents, name), "unresolved participant"); let id = map_get(referents, name);
+    core.check_id(id, k.entities); return {kind: "entity", id: id};
+}
+fn analyze(text) {
+    let words = tokenizer.tokens(text); let n = array_length(words);
+    if (n == 0) { return {status: "unsupported"}; }
+    if (words[n-1] != ".") { return {status: "unsupported"}; }
+    if (n == 6) {
+        if (words[1] == "gave") { if (words[3] == "a") {
+            return {status: "ok", predicate: "GIVE", agent: words[0], recipient: words[2], noun: words[4], fresh: true, polarity: true, uncertain: false};
+        } }
+    }
+    if (n == 8) {
+        if (words[1] == "did") { if (words[2] == "not") { if (words[3] == "give") { if (words[5] == "that") {
+            return {status: "ok", predicate: "GIVE", agent: words[0], recipient: words[4], noun: words[6], fresh: false, polarity: false, uncertain: false};
+        } } } }
+        if (words[1] == "may") { if (words[2] == "have") { if (words[3] == "given") { if (words[5] == "a") {
+            return {status: "ok", predicate: "GIVE", agent: words[0], recipient: words[4], noun: words[6], fresh: true, polarity: true, uncertain: true};
+        } } } }
+    }
+    if (n == 5) { if (words[1] == "read") { if (words[2] == "that") {
+        return {status: "ok", predicate: "READ", agent: words[0], noun: words[3], fresh: false, polarity: true, uncertain: false};
+    } } }
+    return {status: "unsupported"};
+}
+fn parse(k, text, referents, context, time, source, evidence_label, event_id, theme_id) {
+    let analysis = analyze(text); if (analysis.status != "ok") { return analysis; }
+    let word = 0;
+    while (word < string_length(analysis.noun)) {
+        let byte = string_byte_at(analysis.noun, word);
+        if (byte < 97) { return {status: "unsupported"}; } if (byte > 122) { return {status: "unsupported"}; } word = word + 1;
+    }
+    core.check_id(context, k.contexts); assert(!k.contexts[context].closed, "context is closed");
+    core.text(source); core.text(evidence_label); assert(type_of(time) == "string", "time must be string");
+    let arguments = [["agent", participant(k, referents, analysis.agent)]];
+    if (analysis.predicate == "GIVE") { arguments = core.bind(k, arguments, "recipient", participant(k, referents, analysis.recipient)); }
+    if (analysis.fresh) { assert(event_id == null, "indefinite occurrence needs a fresh event"); assert(theme_id == null, "indefinite noun needs a fresh entity"); }
+    else {
+        core.check_id(theme_id, k.entities); assert(k.entities[theme_id].label == analysis.noun, "resolved object label mismatch");
+        if (!analysis.polarity) { core.check_id(event_id, k.events); }
+    }
+    if (event_id != null) { core.check_id(event_id, k.events); }
+    let predicate = core.predicate(k, analysis.predicate);
+    if (event_id != null) { assert(k.events[event_id].predicate == predicate, "event predicate mismatch"); }
+    let theme = {kind: "entity", id: theme_id};
+    if (analysis.fresh) { map_set(theme, "id", core.entity(k, analysis.noun)); }
+    arguments = core.bind(k, arguments, "theme", theme);
+    if (analysis.predicate == "GIVE") {
+        arguments = core.bind(k, arguments, "completed", {kind: "value", value: true});
+        arguments = core.bind(k, arguments, "successful", {kind: "value", value: true});
+    }
+    let occurrence = {id: event_id}; if (event_id == null) { map_set(occurrence, "id", core.event(k, predicate)); }
+    let p = core.proposition(k, predicate, arguments, occurrence.id, time, context);
+    let a = reason.assert_proposition(k, p, analysis.polarity, source, evidence_label, analysis.uncertain);
+    return {status: "parsed", proposition: p, assertion: a, event: occurrence.id, theme: theme.id};
+}
+fn role(k, p, name) {
+    let i = 0;
+    while (i < array_length(p.arguments)) {
+        let pair = p.arguments[i];
+        if (pair[0] == name) {
+            if (pair[1].kind == "entity") { return k.entities[pair[1].id].label; }
+            return json_stringify(pair[1].value);
+        }
+        i = i + 1;
+    }
+    return "?";
+}
+fn realize(k, p, polarity) {
+    let name = k.predicates[p.predicate].name; let sentence = "";
+    let natural = false;
+    if (array_length(p.arguments) == 2) {
+        if (role(k, p, "agent") != "?") { if (role(k, p, "theme") != "?") { natural = true; } }
+    }
+    if (name == "GIVE") {
+        natural = false;
+        if (array_length(p.arguments) == 5) {
+            if (role(k, p, "agent") != "?") { if (role(k, p, "recipient") != "?") { if (role(k, p, "theme") != "?") {
+                if (role(k, p, "completed") == "true") { if (role(k, p, "successful") == "true") { natural = true; } }
+            } } }
+        }
+    }
+    if (!natural) { name = ""; }
+    if (name == "GIVE") {
+        let verb = " gave "; if (!polarity) { verb = " did not give "; }
+        sentence = string_concat(role(k, p, "agent"), string_concat(verb, string_concat(role(k, p, "recipient"), string_concat(" that ", role(k, p, "theme")))));
+    }
+    if (name == "RECEIVE") {
+        let verb = " received that "; if (!polarity) { verb = " did not receive that "; }
+        sentence = string_concat(role(k, p, "agent"), string_concat(verb, role(k, p, "theme")));
+    }
+    if (name == "READ") {
+        let verb = " read that "; if (!polarity) { verb = " did not read that "; }
+        sentence = string_concat(role(k, p, "agent"), string_concat(verb, role(k, p, "theme")));
+    }
+    if (sentence == "") { sentence = string_concat(k.predicates[p.predicate].name, string_concat(" ", json_stringify(core.canonical_arguments(k, p.arguments)))); if (!polarity) { sentence = string_concat("Not: ", sentence); } }
+    return string_concat(sentence, ".");
+}
+fn generate(k, proposition_id, limit) {
+    let report = reason.inspect_evidence(k, proposition_id, limit); let row = report.conclusion; let p = k.propositions[proposition_id];
+    let polarity = true; if (row.status == "accepted") { polarity = row.polarity; }
+    let sentence = realize(k, p, polarity);
+    if (row.status == "unknown") { sentence = string_concat("Unknown whether: ", sentence); }
+    if (row.status == "uncertain") { sentence = string_concat("Uncertain whether: ", sentence); }
+    if (row.status == "disputed") { sentence = string_concat("Disputed whether: ", sentence); }
+    if (k.contexts[p.context].hypothetical) { sentence = string_concat("Hypothetically: ", sentence); }
+    return {status: row.status, sentence: sentence, proposition: proposition_id, context: p.context, evidence: report};
+}

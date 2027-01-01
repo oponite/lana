@@ -1,0 +1,142 @@
+// Semantic graph edges are not Lana computational-provenance edges.
+// Node types: 0 entity, 1 event, 2 property. Role IDs: 0 predicate,
+// 1 agent, 2 recipient, 3 theme, 4 property, 5 precedes.
+fn empty() { return {nodes: [], edges: [], events: [], status: "ok"}; }
+fn intern(g, kind, label) {
+    let i = 0;
+    while (i < array_length(g.nodes)) {
+        if (g.nodes[i][0] == kind) { if (g.nodes[i][1] == label) { return i; } }
+        i = i + 1;
+    }
+    array_push(g.nodes, [kind, label]); return i;
+}
+fn add_event(g, p, agent, recipient, theme, property) {
+    let event = array_length(g.nodes);
+    array_push(g.nodes, [1, p]);
+    if (array_length(g.events) > 0) { array_push(g.edges, [g.events[array_length(g.events)-1], 5, event]); }
+    array_push(g.events, event);
+    let values = [agent, recipient, theme, property]; let i = 0;
+    while (i < 4) {
+        if (values[i] != "") {
+            let kind = 0; if (i == 3) { kind = 2; }
+            let node = intern(g, kind, values[i]); array_push(g.edges, [event, i+1, node]);
+        }
+        i = i + 1;
+    }
+    return event;
+}
+fn lookup(g, event, role) {
+    let found = []; let i = 0;
+    while (i < array_length(g.edges)) {
+        let edge = g.edges[i];
+        if (edge[0] == event) { if (edge[1] == role) { let support = i; if (map_has(g, "edge_ids")) { support = g.edge_ids[i]; } array_push(found, [edge[2], support]); } }
+        i = i + 1;
+    }
+    return found;
+}
+fn binding(g, event, role) {
+    let matches = lookup(g, event, role);
+    if (array_length(matches) == 0) { return {status: "missing", value: "", support: []}; }
+    if (array_length(matches) > 1) { return {status: "ambiguous", value: "", support: []}; }
+    return {status: "ok", value: g.nodes[matches[0][0]][1], support: [matches[0][1]]};
+}
+fn traverse(g, starts, role, depth) {
+    let frontier = starts; let hop = 0;
+    while (hop < depth) {
+        let next = []; let seen = map_new(); let i = 0;
+        while (i < array_length(g.edges)) {
+            let edge = g.edges[i]; let j = 0;
+            while (j < array_length(frontier)) {
+                if (edge[0] == frontier[j]) { if (edge[1] == role) { let key = number_to_string(edge[2]); if (!map_has(seen, key)) { array_push(next, edge[2]); map_set(seen, key, true); } } }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        frontier = next; hop = hop + 1;
+    }
+    return frontier;
+}
+fn match(g, predicate, patterns) {
+    let results = []; let e = 0;
+    while (e < array_length(g.events)) {
+        let event = g.events[e];
+        if (g.nodes[event][1] == predicate) {
+            let bindings = map_new(); let support = []; let valid = true; let i = 0;
+            while (i < array_length(patterns)) {
+                let b = binding(g, event, patterns[i][0]); let variable = patterns[i][1];
+                if (b.status != "ok") { valid = false; } else {
+                    if (map_has(bindings, variable)) { if (map_get(bindings, variable) != b.value) { valid = false; } }
+                    else { map_set(bindings, variable, b.value); }
+                    array_push(support, b.support[0]);
+                }
+                i = i + 1;
+            }
+            if (valid) { array_push(results, {bindings: bindings, support: support, event: event}); }
+        }
+        e = e + 1;
+    }
+    return results;
+}
+fn substitute(bindings, variables) {
+    let values = []; let i = 0;
+    while (i < array_length(variables)) {
+        if (!map_has(bindings, variables[i])) { return {status: "missing", values: []}; }
+        array_push(values, map_get(bindings, variables[i])); i = i + 1;
+    }
+    return {status: "ok", values: values};
+}
+fn check_graph(g) {
+    assert(array_length(g.events) > 0, "graph needs an event");
+    let i = 0;
+    while (i < array_length(g.nodes)) {
+        let node = g.nodes[i]; assert(array_length(node) == 2, "invalid node");
+        assert(node[0] == floor(node[0]), "fractional node type"); assert(node[0] >= 0, "invalid node type"); assert(node[0] <= 2, "invalid node type");
+        assert(type_of(node[1]) == "string", "node label must be string"); i = i + 1;
+    }
+    i = 0;
+    while (i < array_length(g.events)) {
+        let e = g.events[i]; assert(e == floor(e), "fractional event ID");
+        assert(e >= 0, "negative event ID"); assert(e < array_length(g.nodes), "invalid event ID");
+        assert(g.nodes[e][0] == 1, "event node type mismatch"); i = i + 1;
+    }
+    i = 0;
+    while (i < array_length(g.edges)) {
+        let edge = g.edges[i]; assert(array_length(edge) == 3, "invalid edge");
+        let j = 0;
+        while (j < 3) { assert(edge[j] == floor(edge[j]), "fractional edge ID"); assert(edge[j] >= 0, "negative edge ID"); j = j + 1; }
+        assert(edge[0] < array_length(g.nodes), "invalid source"); assert(edge[2] < array_length(g.nodes), "invalid target");
+        assert(g.nodes[edge[0]][0] == 1, "edge source must be event");
+        assert(edge[1] >= 1, "unknown semantic role"); assert(edge[1] <= 5, "unknown semantic role");
+        let kind = 0; if (edge[1] == 4) { kind = 2; } if (edge[1] == 5) { kind = 1; }
+        assert(g.nodes[edge[2]][0] == kind, "edge target type mismatch"); i = i + 1;
+    }
+    return true;
+}
+
+fn check_selection(g, full) {
+    check_graph(full);
+    assert(array_length(g.events) == 1, "selection needs one active event");
+    assert(g.events[0] == full.events[array_length(full.events)-1], "wrong active event");
+    assert(array_length(g.nodes) == array_length(full.nodes), "selection node mismatch");
+    let i = 0;
+    while (i < array_length(g.nodes)) {
+        assert(g.nodes[i][0] == full.nodes[i][0], "selected node type mismatch");
+        assert(g.nodes[i][1] == full.nodes[i][1], "selected node label mismatch"); i = i + 1;
+    }
+    assert(array_length(g.edge_ids) == array_length(g.edges), "selected evidence length mismatch");
+    let seen = map_new(); i = 0;
+    while (i < array_length(g.edges)) {
+        let id = g.edge_ids[i]; assert(id >= 0, "negative evidence ID");
+        assert(id == floor(id), "fractional evidence ID"); assert(id < array_length(full.edges), "invalid evidence ID");
+        let key = number_to_string(id); assert(!map_has(seen, key), "duplicate selected evidence"); map_set(seen, key, true);
+        let j = 0; while (j < 3) { assert(g.edges[i][j] == full.edges[id][j], "changed selected evidence"); j = j + 1; }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < array_length(full.edges)) {
+        let edge = full.edges[i];
+        if (edge[0] == g.events[0]) { if (edge[1] < 5) { assert(map_has(seen, number_to_string(i)), "selection omitted required edge"); } }
+        i = i + 1;
+    }
+    return true;
+}

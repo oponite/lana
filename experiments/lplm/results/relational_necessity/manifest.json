@@ -1,0 +1,164 @@
+{
+  "seeds": [
+    101,
+    211,
+    307,
+    401,
+    503
+  ],
+  "partitions": {
+    "101": {
+      "sizes": {
+        "train": 4096,
+        "validation": 4096,
+        "role": 4096,
+        "compositional": 3072,
+        "depth_1": 256,
+        "depth_2": 256,
+        "depth_4": 256,
+        "depth_8": 256,
+        "surface_probe": 32
+      },
+      "hashes": {
+        "train": "7f3ce18600b238a4b755f815b56a18dbcffa20bc0b8d42f8ef70c2593e8405d9",
+        "validation": "4101bfbff7750e4a55f3961196672fbc08e3d55e3e062adce9f246bd1f912c40",
+        "role": "ddf3975020640ee60a6d58d4d424adb24ca8bb8379b2b5a138fa4022df9666a3",
+        "compositional": "354335d0078f7aeebba6062f5e1b642ffb54d291020745da9982c46bb726fc05",
+        "depth_1": "391af9217666f28e530f4311f6a8f5a1c5d821677e40208a581b4bc78261f64e",
+        "depth_2": "c33f9e62fde0d56b4e1acdbe6ddb4d90ee632a9dec9f9d22002ac2495d8ef7c0",
+        "depth_4": "c2e12c04154e5de7d3b88b5a9a23fd48749a966c015039a460d294a3216ff813",
+        "depth_8": "b743df76f6079197b4a6dccc0bb4052fc140a9f64f1a75b464d0ff0e19684d7a",
+        "surface_probe": "8dfb44f13ef812fd9ecab9d96aa957adae5af2ba800fc059c398a012de567811"
+      },
+      "template_counts": {
+        "train": 4,
+        "validation": 4,
+        "role": 4,
+        "compositional": 4
+      }
+    },
+    "211": {
+      "sizes": {
+        "train": 4096,
+        "validation": 4096,
+        "role": 4096,
+        "compositional": 3072,
+        "depth_1": 256,
+        "depth_2": 256,
+        "depth_4": 256,
+        "depth_8": 256,
+        "surface_probe": 32
+      },
+      "hashes": {
+        "train": "9049f5345f2ba0b3a25608c4a980f7f91c6cab7e194a64533ba57bc9a8bed422",
+        "validation": "a0a3772ef8b46865f61366ebab112e50f1e4f40f77577c3e29ff4fe9e1a58ab0",
+        "role": "f93a9828303ea6fd04b70fadbbee5d055fa4a5fb83ccdbbfb149dcf118e9326e",
+        "compositional": "47209b24c1f348406ae247fe5483ffc9409480f60b9ea73082c09994b76d7ea0",
+        "depth_1": "7406afad2d67291b97aaa15c6a82f61ed6f2aa9d14ee8fd9525da9ed4b86b07e",
+        "depth_2": "ca8ed4710f8df211f43107ee8a54e901c51b8d4cd180e34efb5c6d3c8b660acc",
+        "depth_4": "6907634f2662f7da7497733477075725b44013620dc1ee75705a1358b9754722",
+        "depth_8": "39b13a8ea036e7864234b191a7ae39d8fa4c9b17e7f65b8b8415dd134c3684b4",
+        "surface_probe": "0a92390cbaf8afa8f48b59ca61b102a1c57dd1734343012fa40f57534b97a046"
+      },
+      "template_counts": {
+        "train": 4,
+        "validation": 4,
+        "role": 4,
+        "compositional": 4
+      }
+    },
+    "307": {
+      "sizes": {
+        "train": 4096,
+        "validation": 4096,
+        "role": 4096,
+        "compositional": 3072,
+        "depth_1": 256,
+        "depth_2": 256,
+        "depth_4": 256,
+        "depth_8": 256,
+        "surface_probe": 32
+      },
+      "hashes": {
+        "train": "a0b45de7d2e0b0db6ec28c37b6210464b8874eb4be615b1c7bba5acc1abc5203",
+        "validation": "981b95eba9f4f9ed167387b5051b98eee5abd576a4ad4733a6fa1f390221f43a",
+        "role": "e3ec177b2025761e1cb648bf9881495120b7532976c9d3dfa7eb3534590039a1",
+        "compositional": "43d1c0b606648a13214ffd0876c647a1f44455f4ab8cd690d96e8add8c05b85e",
+        "depth_1": "847f09db02331aa6c3981034b00adf8863f997d986e396b286af256580ca2697",
+        "depth_2": "9ab5f64e22472a8b597c9760d34f1a05aa9884bfa490604470f201341c7e2b20",
+        "depth_4": "a28542b385be99a8240d08bd46eea5e84e647870cd7041b7319ecf116eb59472",
+        "depth_8": "992fd7d57853228015e3f28f7e5f72dd3ce329aa9f786094f9298729cfe19c46",
+        "surface_probe": "04289efc96a398ae909ea205e71a8281e838ff31c591124f7b8cc26cfa19269b"
+      },
+      "template_counts": {
+        "train": 4,
+        "validation": 4,
+        "role": 4,
+        "compositional": 4
+      }
+    },
+    "401": {
+      "sizes": {
+        "train": 4096,
+        "validation": 4096,
+        "role": 4096,
+        "compositional": 3072,
+        "depth_1": 256,
+        "depth_2": 256,
+        "depth_4": 256,
+        "depth_8": 256,
+        "surface_probe": 32
+      },
+      "hashes": {
+        "train": "256b611aed67b65ca0dd933d23b762a91f0870d8f0eb30f08a85b3b74d53663d",
+        "validation": "018d7f19f75166faa44f63a31b0016bc0e20e98a14382994a1a7c1a7382d429a",
+        "role": "658c95af939a9bee11be6adbd3c18684d6814fb936f5ceb8bae39a7d13908979",
+        "compositional": "92d9e864da5057cadd0a7c362028085155526624bf29571e9a9ad902b4b9e10a",
+        "depth_1": "2228fabc043689f46428a1af5e4439d448f92a0186701d87d9bbaa30e89cbfa4",
+        "depth_2": "dbdb17843c5d02963c7b8b3103d207528ece248f078bdbe429574bf3efc9e0ff",
+        "depth_4": "3ef6e683375d91faef1ab455d5b11b9a6efb812a0d6e2432c3ec106768e848ae",
+        "depth_8": "6cf5fba313d3015d304f848c6b7c9dbaa3e24add36fef74fe2eb7ec855721c86",
+        "surface_probe": "25d6e25a7502d239b558fffad7a7ab8b553ab28c068e5d80da9ff2fe6040cbbe"
+      },
+      "template_counts": {
+        "train": 4,
+        "validation": 4,
+        "role": 4,
+        "compositional": 4
+      }
+    },
+    "503": {
+      "sizes": {
+        "train": 4096,
+        "validation": 4096,
+        "role": 4096,
+        "compositional": 3072,
+        "depth_1": 256,
+        "depth_2": 256,
+        "depth_4": 256,
+        "depth_8": 256,
+        "surface_probe": 32
+      },
+      "hashes": {
+        "train": "67cca5d7a1a2921f50eeec5b25e4e5b7ed5de447b558c947cc6ba5bdf60aa37f",
+        "validation": "3c557ea355fe17a50e2dc7646df79d537f771f822c586604c573d98172cd764b",
+        "role": "aaa42e7dfe277ec86e2ab801c3cd32c90358556da34d740ba459b3b448b0ea4a",
+        "compositional": "2be7b90a7c91600f1a6c1b3c03f33365de977e0310dea1aeb5b28c3dfc461000",
+        "depth_1": "b8dad6645bb1dacc559455c1bf8aa29e5d997f94b3156bac3d340e4046ad87f8",
+        "depth_2": "a08af9e1c739fe8dcf0d7ed4ef0d3234329a0ef96fa4076be074177a146513bb",
+        "depth_4": "9fdd2dd9afb1a163b91e3784e521225e4b0470e365922eed8c8d4587fd55b8fa",
+        "depth_8": "9287ff8a70d6034f2adf21423cbca680b6f0fab9cd9345854a38e6be38920cbb",
+        "surface_probe": "1f3acd641bebe042558bb2d7f68113e97d8a0aecedb168cb6d4f85b81a493f4e"
+      },
+      "template_counts": {
+        "train": 4,
+        "validation": 4,
+        "role": 4,
+        "compositional": 4
+      }
+    }
+  },
+  "epochs": 20,
+  "repeats": 15,
+  "threads": 4
+}

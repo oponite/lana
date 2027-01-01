@@ -1,0 +1,481 @@
+{
+  "metrics": [
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "validation",
+      "n": 4096,
+      "exact_accuracy": 1.0,
+      "binding_accuracy": 1.0,
+      "nll": 0.002195319971768472,
+      "pairs": 2048,
+      "pair_exact_accuracy": 1.0,
+      "correct_participant_change": 1.0,
+      "unchanged_prediction_rate": 0.0,
+      "swap_0_accuracy": 1.0,
+      "swap_1_accuracy": 1.0
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "role",
+      "n": 4096,
+      "exact_accuracy": 1.0,
+      "binding_accuracy": 1.0,
+      "nll": 0.002195319971768472,
+      "pairs": 2048,
+      "pair_exact_accuracy": 1.0,
+      "correct_participant_change": 1.0,
+      "unchanged_prediction_rate": 0.0,
+      "swap_0_accuracy": 1.0,
+      "swap_1_accuracy": 1.0
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "compositional",
+      "n": 3072,
+      "exact_accuracy": 1.0,
+      "binding_accuracy": 1.0,
+      "nll": 0.002195319971768472,
+      "pairs": 1536,
+      "pair_exact_accuracy": 1.0,
+      "correct_participant_change": 1.0,
+      "unchanged_prediction_rate": 0.0,
+      "swap_0_accuracy": 1.0,
+      "swap_1_accuracy": 1.0
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "surface_probe",
+      "n": 32,
+      "exact_accuracy": 0.0,
+      "binding_accuracy": 0.0,
+      "nll": 23.526626217852947,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_1",
+      "n": 256,
+      "exact_accuracy": 0.29296875,
+      "binding_accuracy": 0.29296875,
+      "nll": 16.634703103239318,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_2",
+      "n": 256,
+      "exact_accuracy": 0.30859375,
+      "binding_accuracy": 0.30859375,
+      "nll": 16.267133870459922,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_4",
+      "n": 256,
+      "exact_accuracy": 0.1875,
+      "binding_accuracy": 0.1875,
+      "nll": 19.11579542450022,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_8",
+      "n": 256,
+      "exact_accuracy": 0.08984375,
+      "binding_accuracy": 0.08984375,
+      "nll": 21.41310312937143,
+      "pairs": 0,
+      "pair_exact_accuracy": null,
+      "correct_participant_change": null,
+      "unchanged_prediction_rate": null,
+      "swap_0_accuracy": null,
+      "swap_1_accuracy": null
+    }
+  ],
+  "timings": [
+    {
+      "seed": 503,
+      "model": "positional",
+      "scope": "continuation_batch_1",
+      "depth": 0,
+      "training_seconds": 0.010134584001207259,
+      "baseline_harness_rss_bytes": 452362240,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.02675,
+      "p95_ms": 0.042345699999999986,
+      "std_ms": 0.013070279414848873,
+      "min_ms": 0.005875,
+      "repeats": 15,
+      "throughput_s": 37383.17757009346,
+      "cpu_ms": 8.433343999999954,
+      "sampled_process_tree_peak_rss_bytes": 474578944,
+      "samples_ms": [
+        0.011166,
+        0.017125,
+        0.025417,
+        0.010791,
+        0.007,
+        0.01325,
+        0.005875,
+        0.033166,
+        0.03475,
+        0.036167,
+        0.032417,
+        0.029334,
+        0.02675,
+        0.038083,
+        0.052292
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "scope": "continuation_depth",
+      "depth": 1,
+      "exact_accuracy": 0.29296875,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.027541,
+      "p95_ms": 0.04846239999999999,
+      "std_ms": 0.014260785737118415,
+      "min_ms": 0.004709,
+      "repeats": 15,
+      "throughput_s": 36309.50219672488,
+      "cpu_ms": 8.278175999999915,
+      "sampled_process_tree_peak_rss_bytes": 475332608,
+      "samples_ms": [
+        0.020416,
+        0.055083,
+        0.036792,
+        0.032125,
+        0.031666,
+        0.027541,
+        0.045625,
+        0.021209,
+        0.034417,
+        0.014708,
+        0.027667,
+        0.007291,
+        0.008125,
+        0.004709,
+        0.00975
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "scope": "continuation_depth",
+      "depth": 2,
+      "exact_accuracy": 0.30859375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.009709,
+      "p95_ms": 0.03266249999999999,
+      "std_ms": 0.010098316757427117,
+      "min_ms": 0.004834,
+      "repeats": 15,
+      "throughput_s": 102997.21907508495,
+      "cpu_ms": 8.182911999999876,
+      "sampled_process_tree_peak_rss_bytes": 475987968,
+      "samples_ms": [
+        0.006125,
+        0.007,
+        0.004917,
+        0.005708,
+        0.011917,
+        0.012625,
+        0.018208,
+        0.009708,
+        0.005042,
+        0.004834,
+        0.037125,
+        0.010625,
+        0.03075,
+        0.009709,
+        0.028792
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "scope": "continuation_depth",
+      "depth": 4,
+      "exact_accuracy": 0.1875,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.011,
+      "p95_ms": 0.03741259999999998,
+      "std_ms": 0.01173504718619496,
+      "min_ms": 0.004958,
+      "repeats": 15,
+      "throughput_s": 90909.09090909091,
+      "cpu_ms": 8.001407999999932,
+      "sampled_process_tree_peak_rss_bytes": 475987968,
+      "samples_ms": [
+        0.006084,
+        0.006292,
+        0.014958,
+        0.048292,
+        0.014333,
+        0.025375,
+        0.006875,
+        0.007333,
+        0.004958,
+        0.011,
+        0.03275,
+        0.015167,
+        0.007125,
+        0.007041,
+        0.011208
+      ]
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "scope": "continuation_depth",
+      "depth": 8,
+      "exact_accuracy": 0.08984375,
+      "sampled_gpu_allocation_peak_bytes": null,
+      "sampled_gpu_driver_peak_bytes": null,
+      "median_ms": 0.009625,
+      "p95_ms": 0.0355292,
+      "std_ms": 0.009867908151624076,
+      "min_ms": 0.005584,
+      "repeats": 15,
+      "throughput_s": 103896.1038961039,
+      "cpu_ms": 8.122495999999924,
+      "sampled_process_tree_peak_rss_bytes": 475987968,
+      "samples_ms": [
+        0.007833,
+        0.017625,
+        0.006125,
+        0.037541,
+        0.009333,
+        0.024417,
+        0.009625,
+        0.009084,
+        0.005584,
+        0.006083,
+        0.014041,
+        0.019667,
+        0.034667,
+        0.014792,
+        0.007708
+      ]
+    }
+  ],
+  "queries": [],
+  "examples": [
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "role",
+      "text": "Victoria slept. Victoria slept. It rained. It rained. Chloe showed Eleanor a cake.",
+      "expected": [
+        2,
+        51,
+        17
+      ],
+      "prediction": [
+        2,
+        51,
+        17
+      ],
+      "expected_sentence": "Eleanor inspected the cake.",
+      "sentence": "Eleanor inspected the cake."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "role",
+      "text": "Victoria slept. Victoria slept. It rained. It rained. Eleanor showed Chloe a cake.",
+      "expected": [
+        2,
+        45,
+        17
+      ],
+      "prediction": [
+        2,
+        45,
+        17
+      ],
+      "expected_sentence": "Chloe inspected the cake.",
+      "sentence": "Chloe inspected the cake."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "compositional",
+      "text": "It rained. It rained. Isaac slept. Isaac slept. Noah gave Victoria a bowl.",
+      "expected": [
+        0,
+        47,
+        24
+      ],
+      "prediction": [
+        0,
+        47,
+        24
+      ],
+      "expected_sentence": "Victoria read the bowl.",
+      "sentence": "Victoria read the bowl."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "compositional",
+      "text": "It rained. It rained. Aiden slept. Aiden slept. Jack gave Noah a bowl.",
+      "expected": [
+        0,
+        8,
+        24
+      ],
+      "prediction": [
+        0,
+        8,
+        24
+      ],
+      "expected_sentence": "Noah read the bowl.",
+      "sentence": "Noah read the bowl."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "surface_probe",
+      "text": "Elijah was given a letter by Aiden.",
+      "expected": [
+        0,
+        20,
+        2
+      ],
+      "prediction": [
+        0,
+        0,
+        0
+      ],
+      "expected_sentence": "Elijah read the letter.",
+      "sentence": "It read."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "surface_probe",
+      "text": "Aiden gave a letter to Elijah.",
+      "expected": [
+        0,
+        20,
+        2
+      ],
+      "prediction": [
+        0,
+        0,
+        0
+      ],
+      "expected_sentence": "Elijah read the letter.",
+      "sentence": "It read."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_1",
+      "text": "Amelia showed Aiden a bread. Amelia gave Bob a bread. Amelia gave Ella a cup.",
+      "expected": [
+        0,
+        2,
+        18
+      ],
+      "prediction": [
+        0,
+        23,
+        3
+      ],
+      "expected_sentence": "Bob read the bread.",
+      "sentence": "Ella read the cup."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_1",
+      "text": "Sophia gave Chloe a cake. Sophia showed Jack a cake. Sophia gave Olivia a letter.",
+      "expected": [
+        0,
+        45,
+        17
+      ],
+      "prediction": [
+        0,
+        3,
+        2
+      ],
+      "expected_sentence": "Chloe read the cake.",
+      "sentence": "Olivia read the letter."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_8",
+      "text": "Elijah gave Benjamin a cup. Noah gave Aiden a cup. Sophia gave Amelia a cup. Chloe gave Olivia a cup. Amelia gave Elijah a cup. Victoria gave Noah a cup. Victoria showed Bob a cup. Victoria gave Elizabeth a bread. Aiden gave Sophia a cup. Benjamin gave Chloe a cup.",
+      "expected": [
+        0,
+        3,
+        3
+      ],
+      "prediction": [
+        0,
+        45,
+        3
+      ],
+      "expected_sentence": "Olivia read the cup.",
+      "sentence": "Chloe read the cup."
+    },
+    {
+      "seed": 503,
+      "model": "positional",
+      "split": "depth_8",
+      "text": "Noah gave Elizabeth a ring. Elizabeth gave Aiden a ring. Amelia gave Victoria a ring. Victoria gave Isaac a ring. Eleanor gave Elijah a bowl. Eleanor gave Bob a ring. Aiden gave Amelia a ring. Isaac gave Chloe a ring. Eleanor showed Sophia a ring. Bob gave Noah a ring.",
+      "expected": [
+        0,
+        45,
+        14
+      ],
+      "prediction": [
+        0,
+        8,
+        14
+      ],
+      "expected_sentence": "Chloe read the ring.",
+      "sentence": "Noah read the ring."
+    }
+  ],
+  "os_self_peak_rss_bytes": 475987968
+}

@@ -1,0 +1,501 @@
+[
+  {
+    "input": "Wyatt showed Ella a large flute. Matthew showed Bob a blue book. Hazel gave Luke a small ring. Victoria gave Sophia a bag.",
+    "target": "Sophia read the bag.",
+    "prediction": {
+      "actor": "Sophia",
+      "derived": [
+        {
+          "arguments": [
+            "Luke",
+            "ring"
+          ],
+          "event": 10,
+          "predicate": "RECEIVED",
+          "rule": "give_receipt_v1",
+          "status": "entailed",
+          "support": [
+            10,
+            11,
+            12
+          ]
+        },
+        {
+          "arguments": [
+            "Sophia",
+            "bag"
+          ],
+          "event": 15,
+          "predicate": "RECEIVED",
+          "rule": "give_receipt_v1",
+          "status": "entailed",
+          "support": [
+            15,
+            16,
+            17
+          ]
+        }
+      ],
+      "label": 0,
+      "probabilities": [
+        0.7414948453608248,
+        0.25644329896907214,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866
+      ],
+      "sentence": "Sophia read the bag.",
+      "status": "predicted",
+      "support": [
+        [
+          16
+        ],
+        [
+          17
+        ],
+        []
+      ],
+      "theme": "bag"
+    }
+  },
+  {
+    "input": "It rained. Bob gave Jackson a red brush. It rained. Elijah took a large box.",
+    "target": "Elijah used the box.",
+    "prediction": {
+      "actor": "Elijah",
+      "derived": [
+        {
+          "arguments": [
+            "Jackson",
+            "brush"
+          ],
+          "event": 1,
+          "predicate": "RECEIVED",
+          "rule": "give_receipt_v1",
+          "status": "entailed",
+          "support": [
+            1,
+            2,
+            3
+          ]
+        }
+      ],
+      "label": 4,
+      "probabilities": [
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.741331096196868,
+        0.2564317673378076,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481
+      ],
+      "sentence": "Elijah used the box.",
+      "status": "predicted",
+      "support": [
+        [
+          7
+        ],
+        [
+          8
+        ],
+        [
+          9
+        ]
+      ],
+      "theme": "box"
+    }
+  },
+  {
+    "input": "Sofia took a blue letter. Layla slept. Lucas slept. Joseph took a bright letter.",
+    "target": "Joseph used the letter.",
+    "prediction": {
+      "actor": "Joseph",
+      "derived": [],
+      "label": 4,
+      "probabilities": [
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.741331096196868,
+        0.2564317673378076,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481
+      ],
+      "sentence": "Joseph used the letter.",
+      "status": "predicted",
+      "support": [
+        [
+          8
+        ],
+        [
+          9
+        ],
+        [
+          10
+        ]
+      ],
+      "theme": "letter"
+    }
+  },
+  {
+    "input": "Evelyn showed Sofia a new ring. Wyatt took a map.",
+    "target": "Wyatt used the map.",
+    "prediction": {
+      "actor": "Wyatt",
+      "derived": [],
+      "label": 4,
+      "probabilities": [
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.741331096196868,
+        0.2564317673378076,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481
+      ],
+      "sentence": "Wyatt used the map.",
+      "status": "predicted",
+      "support": [
+        [
+          5
+        ],
+        [
+          6
+        ],
+        []
+      ],
+      "theme": "map"
+    }
+  },
+  {
+    "input": "John showed Eleanor a green drum. James slept.",
+    "target": "James rested.",
+    "prediction": {
+      "actor": "James",
+      "derived": [],
+      "label": 6,
+      "probabilities": [
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.7582449941107184,
+        0.2393992932862191,
+        0.0002944640753828033,
+        0.0002944640753828033
+      ],
+      "sentence": "James rested.",
+      "status": "predicted",
+      "support": [
+        [
+          5
+        ],
+        [],
+        []
+      ],
+      "theme": ""
+    }
+  },
+  {
+    "input": "It rained. Eleanor took a large letter. Riley took a large box. Samuel slept.",
+    "target": "Samuel rested.",
+    "prediction": {
+      "actor": "Samuel",
+      "derived": [],
+      "label": 6,
+      "probabilities": [
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.7582449941107184,
+        0.2393992932862191,
+        0.0002944640753828033,
+        0.0002944640753828033
+      ],
+      "sentence": "Samuel rested.",
+      "status": "predicted",
+      "support": [
+        [
+          9
+        ],
+        [],
+        []
+      ],
+      "theme": ""
+    }
+  },
+  {
+    "input": "Victoria showed Mia a small ring. Levi showed William a green plate. Ava gave John a large bag. Alice gave Aria a key.",
+    "target": "Aria read the key.",
+    "prediction": {
+      "actor": "Aria",
+      "derived": [
+        {
+          "arguments": [
+            "John",
+            "bag"
+          ],
+          "event": 10,
+          "predicate": "RECEIVED",
+          "rule": "give_receipt_v1",
+          "status": "entailed",
+          "support": [
+            10,
+            11,
+            12
+          ]
+        },
+        {
+          "arguments": [
+            "Aria",
+            "key"
+          ],
+          "event": 15,
+          "predicate": "RECEIVED",
+          "rule": "give_receipt_v1",
+          "status": "entailed",
+          "support": [
+            15,
+            16,
+            17
+          ]
+        }
+      ],
+      "label": 0,
+      "probabilities": [
+        0.7414948453608248,
+        0.25644329896907214,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866,
+        0.0002577319587628866
+      ],
+      "sentence": "Aria read the key.",
+      "status": "predicted",
+      "support": [
+        [
+          16
+        ],
+        [
+          17
+        ],
+        []
+      ],
+      "theme": "key"
+    }
+  },
+  {
+    "input": "Penelope showed Avery a red coin. Gabriel slept.",
+    "target": "Gabriel rested.",
+    "prediction": {
+      "actor": "Gabriel",
+      "derived": [],
+      "label": 6,
+      "probabilities": [
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.7582449941107184,
+        0.2393992932862191,
+        0.0002944640753828033,
+        0.0002944640753828033
+      ],
+      "sentence": "Gabriel rested.",
+      "status": "predicted",
+      "support": [
+        [
+          5
+        ],
+        [],
+        []
+      ],
+      "theme": ""
+    }
+  },
+  {
+    "input": "Ava took a brush. Ella took a old flute. Layla slept. Aria slept.",
+    "target": "Aria rested.",
+    "prediction": {
+      "actor": "Aria",
+      "derived": [],
+      "label": 6,
+      "probabilities": [
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.7582449941107184,
+        0.2393992932862191,
+        0.0002944640753828033,
+        0.0002944640753828033
+      ],
+      "sentence": "Aria rested.",
+      "status": "predicted",
+      "support": [
+        [
+          9
+        ],
+        [],
+        []
+      ],
+      "theme": ""
+    }
+  },
+  {
+    "input": "It rained. Joseph gave Evelyn a small letter. Scarlett gave Grace a bright plate. Scarlett took a bright drum.",
+    "target": "Scarlett used the drum.",
+    "prediction": {
+      "actor": "Scarlett",
+      "derived": [
+        {
+          "arguments": [
+            "Evelyn",
+            "letter"
+          ],
+          "event": 1,
+          "predicate": "RECEIVED",
+          "rule": "give_receipt_v1",
+          "status": "entailed",
+          "support": [
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "arguments": [
+            "Grace",
+            "plate"
+          ],
+          "event": 6,
+          "predicate": "RECEIVED",
+          "rule": "give_receipt_v1",
+          "status": "entailed",
+          "support": [
+            6,
+            7,
+            8
+          ]
+        }
+      ],
+      "label": 4,
+      "probabilities": [
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.741331096196868,
+        0.2564317673378076,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481,
+        0.0002796420581655481
+      ],
+      "sentence": "Scarlett used the drum.",
+      "status": "predicted",
+      "support": [
+        [
+          11
+        ],
+        [
+          12
+        ],
+        [
+          13
+        ]
+      ],
+      "theme": "drum"
+    }
+  },
+  {
+    "input": "It rained. Eleanor took a blue key. Lucas took a small key. James slept.",
+    "target": "James waited.",
+    "prediction": {
+      "actor": "James",
+      "derived": [],
+      "label": 6,
+      "probabilities": [
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.7582449941107184,
+        0.2393992932862191,
+        0.0002944640753828033,
+        0.0002944640753828033
+      ],
+      "sentence": "James rested.",
+      "status": "predicted",
+      "support": [
+        [
+          9
+        ],
+        [],
+        []
+      ],
+      "theme": ""
+    }
+  },
+  {
+    "input": "Ella slept. Avery showed Sebastian a red coat. Evelyn slept.",
+    "target": "Evelyn rested.",
+    "prediction": {
+      "actor": "Evelyn",
+      "derived": [],
+      "label": 6,
+      "probabilities": [
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.0002944640753828033,
+        0.7582449941107184,
+        0.2393992932862191,
+        0.0002944640753828033,
+        0.0002944640753828033
+      ],
+      "sentence": "Evelyn rested.",
+      "status": "predicted",
+      "support": [
+        [
+          7
+        ],
+        [],
+        []
+      ],
+      "theme": ""
+    }
+  }
+]

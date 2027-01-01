@@ -1,0 +1,62 @@
+import "./parser.lana" as parser;
+import "./graph.lana" as graph;
+import "./trainer.lana" as trainer;
+import "./inference.lana" as inference;
+import "./generator.lana" as generator;
+import "../../../integrations/lana/bridge.lana" as bridge;
+fn predict(model, g) {
+    let ctx = inference.context(g);
+    if (ctx.status != "ok") { return {status: ctx.status}; }
+    let probabilities = trainer.probabilities(model, ctx.key); let best = 0; let i = 1;
+    while (i < 10) { if (probabilities[i] > probabilities[best]) { best = i; } i = i + 1; }
+    return {status: "predicted", label: best, probabilities: probabilities, actor: ctx.actor, theme: ctx.theme, support: ctx.support, derived: inference.derive(g), sentence: generator.sentence(best, ctx.actor, ctx.theme)};
+}
+fn execute(request) {
+if (request.op == "parse_batch") {
+    let out = []; let i = 0;
+    while (i < array_length(request.rows)) { array_push(out, parser.parse(request.rows[i].text, request.lexicon)); i = i + 1; }
+    return out;
+}
+if (request.op == "parse") { return parser.parse(request.text, request.lexicon); }
+if (request.op == "train") {
+    let model = trainer.fresh(); let i = 0;
+    while (i < array_length(request.rows)) {
+        let row = request.rows[i]; let g = parser.parse(row.text, request.lexicon);
+        trainer.update(model, g, row.label); i = i + 1;
+    }
+    return model;
+}
+if (request.op == "predict") {
+    trainer.validate(request.model);
+    let output = []; let i = 0;
+    while (i < array_length(request.rows)) {
+        let g = input_graph(request.rows[i], request.oracle, request.lexicon);
+        let prediction = predict(request.model, g);
+        if (map_has(request.rows[i], "full_graph")) { graph.check_selection(g, request.rows[i].full_graph); map_set(prediction, "derived", inference.derive(request.rows[i].full_graph)); }
+        array_push(output, prediction); i = i + 1;
+    }
+    return output;
+}
+if (request.op == "graph_ops") {
+    let g = request.graph;
+    return {matches: graph.match(g, request.predicate, request.patterns), traversal: graph.traverse(g, request.starts, request.role, request.depth), query: inference.query(g, request.query)};
+}
+if (request.op == "kernel") {
+    let started = now(); let count = 0; let i = 0;
+    while (i < request.repeats) {
+        if (request.kind == "construct") { let g = parser.parse(request.text, request.lexicon); count = array_length(g.edges); }
+        if (request.kind == "traverse") { count = array_length(graph.traverse(request.graph, request.starts, request.role, request.depth)); }
+        if (request.kind == "match") { count = array_length(graph.match(request.graph, "GIVE", [[1,"a"],[2,"b"],[3,"x"]])); }
+        if (request.kind == "bind") { let b = graph.binding(request.graph, request.graph.events[0], 2); count = array_length(b.support); }
+        if (request.kind == "infer") { count = array_length(inference.derive(request.graph)); }
+        i = i + 1;
+    }
+    return {count: count, seconds: now()-started};
+}
+assert(false, "unsupported operation"); return null;
+}
+fn input_graph(row, oracle, lexicon) {
+    if (oracle) { graph.check_graph(row.graph); return row.graph; }
+    return parser.parse(row.text, lexicon);
+}
+let request = bridge.read_request(); bridge.write_response(execute(request));

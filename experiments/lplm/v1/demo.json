@@ -1,0 +1,216 @@
+{
+  "actions": [
+    {
+      "op": "entity",
+      "label": "Alice"
+    },
+    {
+      "op": "entity",
+      "label": "Bob"
+    },
+    {
+      "op": "parse",
+      "text": "Alice gave Bob a book.",
+      "referents": {
+        "Alice": 0,
+        "Bob": 1
+      },
+      "context": 0,
+      "time": "",
+      "source": "demo speaker",
+      "evidence": "demo utterance",
+      "event": null,
+      "theme": null
+    },
+    {
+      "op": "predicate",
+      "name": "RECEIVE"
+    },
+    {
+      "op": "rule",
+      "name": "completed_successful_transfer",
+      "version": "1",
+      "body": [
+        {
+          "predicate": 0,
+          "arguments": [
+            [
+              "recipient",
+              {
+                "kind": "variable",
+                "name": "b"
+              }
+            ],
+            [
+              "theme",
+              {
+                "kind": "variable",
+                "name": "x"
+              }
+            ],
+            [
+              "completed",
+              {
+                "kind": "value",
+                "value": true
+              }
+            ],
+            [
+              "successful",
+              {
+                "kind": "value",
+                "value": true
+              }
+            ]
+          ],
+          "polarity": true
+        }
+      ],
+      "head": {
+        "predicate": 1,
+        "arguments": [
+          [
+            "agent",
+            {
+              "kind": "variable",
+              "name": "b"
+            }
+          ],
+          [
+            "theme",
+            {
+              "kind": "variable",
+              "name": "x"
+            }
+          ]
+        ],
+        "polarity": true
+      }
+    },
+    {
+      "op": "infer",
+      "predicate": 1,
+      "context": 0,
+      "limit": 10000
+    },
+    {
+      "op": "generate",
+      "proposition": 1,
+      "limit": 10000
+    },
+    {
+      "op": "parse",
+      "text": "Bob read that book.",
+      "referents": {
+        "Alice": 0,
+        "Bob": 1
+      },
+      "context": 0,
+      "time": "",
+      "source": "demo speaker",
+      "evidence": "demo utterance",
+      "event": null,
+      "theme": 2
+    },
+    {
+      "op": "model"
+    },
+    {
+      "op": "learn_next",
+      "model": 0,
+      "history": [
+        0
+      ],
+      "target": 2,
+      "condition": "next"
+    },
+    {
+      "op": "learn_next",
+      "model": 0,
+      "history": [
+        0
+      ],
+      "target": 2,
+      "condition": "next"
+    },
+    {
+      "op": "learn_next",
+      "model": 0,
+      "history": [
+        0
+      ],
+      "target": 1,
+      "condition": "next"
+    },
+    {
+      "op": "predict_next",
+      "model": 0,
+      "history": [
+        0
+      ],
+      "condition": "next"
+    },
+    {
+      "op": "parse",
+      "text": "Alice did not give Bob that book.",
+      "referents": {
+        "Alice": 0,
+        "Bob": 1
+      },
+      "context": 0,
+      "time": "",
+      "source": "demo speaker",
+      "evidence": "demo utterance",
+      "event": 0,
+      "theme": 2
+    },
+    {
+      "op": "generate",
+      "proposition": 0,
+      "limit": 10000
+    },
+    {
+      "op": "infer",
+      "predicate": 1,
+      "context": 0,
+      "limit": 10000
+    },
+    {
+      "op": "resolve_dispute",
+      "proposition": 0,
+      "keep": [
+        0
+      ],
+      "source": "demo audit",
+      "evidence": "verified transfer recording"
+    },
+    {
+      "op": "generate",
+      "proposition": 1,
+      "limit": 10000
+    },
+    {
+      "op": "open_hypothetical",
+      "parent": 0,
+      "limit": 10000
+    },
+    {
+      "op": "assume",
+      "proposition": 3,
+      "polarity": false,
+      "source": "demo counterfactual",
+      "evidence": "suppose transfer did not occur"
+    },
+    {
+      "op": "infer",
+      "predicate": 1,
+      "context": 1,
+      "limit": 10000
+    },
+    {
+      "op": "generate",
+      "proposition": 1,
+      "limit": 10000
+    }
+  ]
+}

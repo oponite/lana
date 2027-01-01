@@ -1,0 +1,40 @@
+import "./core.lana" as core;
+import "./reason.lana" as reason;
+import "./language.lana" as language;
+import "./learning.lana" as learning;
+import "../../../integrations/lana/bridge.lana" as bridge;
+fn action(k, a) {
+    if (a["op"] == "entity") { return core.entity(k, a["label"]); }
+    if (a["op"] == "predicate") { return core.predicate(k, a["name"]); }
+    if (a["op"] == "event") { return core.event(k, a["predicate"]); }
+    if (a["op"] == "bind") { return core.bind(k, a["arguments"], a["role"], a["argument"]); }
+    if (a["op"] == "compose") { return core.compose(k, a["left"], a["right"]); }
+    if (a["op"] == "proposition") { return core.proposition(k, a["predicate"], a["arguments"], a["event"], a["time"], a["context"]); }
+    if (a["op"] == "query") { return core.query(k, a["predicate"], a["arguments"], a["context"]); }
+    if (a["op"] == "assert") { return reason.assert_proposition(k, a["proposition"], a["polarity"], a["source"], a["evidence"], a["uncertain"]); }
+    if (a["op"] == "rule") { return reason.rule(k, a["name"], a["version"], a["body"], a["head"]); }
+    if (a["op"] == "infer") { return reason.query_inference(k, a["predicate"], a["context"], a["limit"]); }
+    if (a["op"] == "open_hypothetical") { return reason.open_hypothetical(k, a["parent"], a["limit"]); }
+    if (a["op"] == "close_hypothetical") { return reason.close_hypothetical(k, a["context"]); }
+    if (a["op"] == "withdraw") { return reason.withdraw(k, a["assertion"], a["source"], a["evidence"]); }
+    if (a["op"] == "resolve_dispute") { return reason.resolve_dispute(k, a["proposition"], a["keep"], a["source"], a["evidence"]); }
+    if (a["op"] == "inspect_evidence") { return reason.inspect_evidence(k, a["proposition"], a["limit"]); }
+    if (a["op"] == "assume") { return reason.assume(k, a["proposition"], a["polarity"], a["source"], a["evidence"]); }
+    if (a["op"] == "query_relationship") { return reason.query_relationship(k, a["predicate"], a["arguments"], a["context"], a["limit"]); }
+    if (a["op"] == "stats") { return {evaluations: k.evaluations, cache_entries: array_length(k.cache)}; }
+    if (a["op"] == "parse") { return language.parse(k, a["text"], a["referents"], a["context"], a["time"], a["source"], a["evidence"], a["event"], a["theme"]); }
+    if (a["op"] == "generate") { return language.generate(k, a["proposition"], a["limit"]); }
+    if (a["op"] == "model") { let id = array_length(k.models); array_push(k.models, learning.fresh()); return id; }
+    if (a["op"] == "learn_next") { core.check_id(a["model"], k.models); return learning.update_model(k, k.models[a["model"]], a["history"], a["target"], a["condition"]); }
+    if (a["op"] == "correct_example") { core.check_id(a["model"], k.models); return learning.correct_example(k, k.models[a["model"]], a["example"], a["replacement"], a["source"], a["evidence"]); }
+    if (a["op"] == "predict_next") { core.check_id(a["model"], k.models); return learning.predict_next(k, k.models[a["model"]], a["history"], a["condition"]); }
+    assert(false, "unsupported operation"); return null;
+}
+fn execute(request) {
+    let k = core.fresh(); let out = []; let i = 0;
+    while (i < array_length(request.actions)) {
+        array_push(out, action(k, request.actions[i])); i = i + 1;
+    }
+    return {results: out, knowledge: k};
+}
+bridge.write_response(execute(bridge.read_request()));

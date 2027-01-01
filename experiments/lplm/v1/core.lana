@@ -1,0 +1,139 @@
+// Semantic IDs are separate from Lana's computational derivation IDs.
+fn fresh() {
+    return {entities: [], predicates: [], events: [], propositions: [], proposition_index: map_new(),
+        predicate_index: map_new(), proposition_scopes: map_new(), assertion_scopes: map_new(), rule_heads: map_new(),
+        contexts: [{id: 0, parent: -1, depth: 0, hypothetical: false, snapshot: [], closed: false}],
+        assertions: [], rules: [], resolutions: [], revision: 0, cache: [], evaluations: 0, models: []};
+}
+fn scope_key(context, predicate) { return json_stringify([context, predicate]); }
+fn indexed(index, key) { if (map_has(index, key)) { return map_get(index, key); } return []; }
+fn add_index(index, key, id) {
+    if (!map_has(index, key)) { map_set(index, key, []); } array_push(map_get(index, key), id); return true;
+}
+fn copy(value) {
+    if (type_of(value) == "array") {
+        let items = []; let i = 0;
+        while (i < array_length(value)) { array_push(items, copy(value[i])); i = i + 1; } return items;
+    }
+    if (type_of(value) == "map") {
+        let out = map_new(); let keys = map_keys(value); let i = 0;
+        while (i < array_length(keys)) { map_set(out, keys[i], copy(map_get(value, keys[i]))); i = i + 1; } return out;
+    }
+    return value;
+}
+fn check_id(id, values) {
+    assert(type_of(id) == "number", "ID must be numeric");
+    assert(id == floor(id), "ID must be integral");
+    assert(id >= 0, "negative ID"); assert(id < array_length(values), "invalid ID"); return true;
+}
+fn text(value) {
+    assert(type_of(value) == "string", "expected string");
+    assert(string_length(value) > 0, "empty identifier"); return value;
+}
+fn entity(k, label) {
+    text(label); let id = array_length(k.entities); array_push(k.entities, {id: id, label: label}); return id;
+}
+fn predicate(k, name) {
+    text(name); if (map_has(k.predicate_index, name)) { return map_get(k.predicate_index, name); }
+    let id = array_length(k.predicates); array_push(k.predicates, {id: id, name: name}); map_set(k.predicate_index, name, id); return id;
+}
+fn event(k, predicate_id) {
+    check_id(predicate_id, k.predicates); let id = array_length(k.events);
+    array_push(k.events, {id: id, predicate: predicate_id}); return id;
+}
+fn argument(k, arg) {
+    assert(type_of(arg) == "map", "argument must be tagged");
+    if (arg.kind == "entity") { check_id(arg.id, k.entities); return ["entity", arg.id]; }
+    assert(arg.kind == "value", "unknown argument kind"); let kind = type_of(arg.value);
+    let valid = false;
+    if (kind == "string") { valid = true; } if (kind == "number") { valid = true; }
+    if (kind == "bool") { valid = true; } if (kind == "null") { valid = true; }
+    assert(valid, "value must be a JSON scalar");
+    return [kind, arg.value];
+}
+fn bind(k, arguments, role, arg) {
+    text(role); argument(k, arg); let out = []; let i = 0; let seen = map_new();
+    while (i < array_length(arguments)) {
+        assert(array_length(arguments[i]) == 2, "argument needs role and value"); text(arguments[i][0]); argument(k, arguments[i][1]);
+        assert(!map_has(seen, arguments[i][0]), "duplicate argument role"); map_set(seen, arguments[i][0], true);
+        assert(arguments[i][0] != role, "role already bound"); array_push(out, copy(arguments[i])); i = i + 1;
+    }
+    array_push(out, [role, copy(arg)]); return out;
+}
+fn compose(k, left, right) {
+    let out = []; let i = 0;
+    while (i < array_length(left)) { out = bind(k, out, left[i][0], left[i][1]); i = i + 1; }
+    i = 0;
+    while (i < array_length(right)) {
+        let found = false; let j = 0;
+        while (j < array_length(out)) {
+            if (out[j][0] == right[i][0]) {
+                assert(json_stringify(argument(k, out[j][1])) == json_stringify(argument(k, right[i][1])), "incompatible composition"); found = true;
+            }
+            j = j + 1;
+        }
+        if (!found) { out = bind(k, out, right[i][0], right[i][1]); } i = i + 1;
+    }
+    return out;
+}
+fn before(a, b) {
+    let i = 0;
+    let length = string_length(a); if (string_length(b) < length) { length = string_length(b); }
+    while (i < length) {
+        let x = string_byte_at(a, i); let y = string_byte_at(b, i);
+        if (x != y) { return x < y; } i = i + 1;
+    }
+    return string_length(a) < string_length(b);
+}
+fn ordered_arguments(k, arguments) {
+    let validated = compose(k, [], arguments); let out = []; let i = 0;
+    while (i < array_length(validated)) {
+        let pair = copy(validated[i]); array_push(out, pair);
+        let j = array_length(out) - 1;
+        while (j > 0) {
+            if (!before(out[j][0], out[j-1][0])) { j = 0; }
+            else { let prior_pair = out[j-1]; out[j-1] = out[j]; out[j] = prior_pair; j = j - 1; }
+        }
+        i = i + 1;
+    }
+    assert(array_length(validated) == array_length(arguments), "duplicate argument role"); return out;
+}
+fn canonical_arguments(k, arguments) {
+    let ordered = ordered_arguments(k, arguments); let out = []; let i = 0;
+    while (i < array_length(ordered)) { array_push(out, [ordered[i][0], argument(k, ordered[i][1])]); i = i + 1; }
+    return out;
+}
+fn proposition(k, predicate_id, arguments, event_id, time, context) {
+    check_id(predicate_id, k.predicates); check_id(context, k.contexts);
+    assert(!k.contexts[context].closed, "context is closed"); assert(type_of(time) == "string", "time must be an explicit string");
+    if (event_id != null) { check_id(event_id, k.events); }
+    let canonical = canonical_arguments(k, arguments);
+    let key = json_stringify([context, time, event_id, predicate_id, canonical]);
+    if (map_has(k.proposition_index, key)) { return map_get(k.proposition_index, key); }
+    let id = array_length(k.propositions);
+    array_push(k.propositions, {id: id, predicate: predicate_id, arguments: ordered_arguments(k, arguments), event: event_id, time: time, context: context, key: key});
+    map_set(k.proposition_index, key, id); add_index(k.proposition_scopes, scope_key(context, predicate_id), id); return id;
+}
+fn matches(k, prop, predicate_id, pattern, context) {
+    if (prop.predicate != predicate_id) { return false; } if (prop.context != context) { return false; }
+    let i = 0;
+    while (i < array_length(pattern)) {
+        let found = false; let j = 0;
+        while (j < array_length(prop.arguments)) {
+            if (prop.arguments[j][0] == pattern[i][0]) {
+                if (json_stringify(argument(k, prop.arguments[j][1])) == json_stringify(argument(k, pattern[i][1]))) { found = true; }
+            }
+            j = j + 1;
+        }
+        if (!found) { return false; } i = i + 1;
+    }
+    return true;
+}
+fn query(k, predicate_id, pattern, context) {
+    check_id(predicate_id, k.predicates); check_id(context, k.contexts); canonical_arguments(k, pattern);
+    let out = []; let i = 0; let ids = indexed(k.proposition_scopes, scope_key(context, predicate_id));
+    while (i < array_length(ids)) {
+        let p = k.propositions[ids[i]]; if (matches(k, p, predicate_id, pattern, context)) { array_push(out, copy(p)); } i = i + 1;
+    }
+    return out;
+}

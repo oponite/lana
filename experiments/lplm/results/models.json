@@ -1,0 +1,17 @@
+{
+  "transformer_parameters": 63333,
+  "embedding": 64,
+  "heads": 4,
+  "feedforward": 128,
+  "blocks": 1,
+  "lplm_count_cells": 80,
+  "lplm_contexts": 8,
+  "lplm_free_probability_parameters": 72,
+  "lplm_serialized_bytes": 493,
+  "output_domain": [
+    10,
+    66,
+    25
+  ],
+  "probability_floor_mixture": 1e-06
+}
